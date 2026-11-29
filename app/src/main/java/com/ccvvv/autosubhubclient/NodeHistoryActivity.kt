@@ -12,6 +12,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
@@ -19,8 +21,10 @@ import java.io.File
 class NodeHistoryActivity : Activity() {
     private lateinit var query: EditText
     private lateinit var results: LinearLayout
+    private lateinit var receiptPicker: Spinner
     private var rows = listOf<Row>()
-    private data class Row(val text: String, val endpoint: String?)
+    private var selectedReceipt = -1
+    private data class Row(val receiptIndex: Int, val text: String, val endpoint: String?)
 
     private data class Endpoint(val server: String, val port: String, val protocol: String)
 
@@ -36,6 +40,8 @@ class NodeHistoryActivity : Activity() {
             text = "搜索本机保留的回执，可按名称、节点 ID、状态、失败阶段、任务编号、IP/域名、端口或协议查找。仅显示连接元数据，不显示认证信息。清除应用数据或卸载后删除的记录无法恢复。"
             textSize = 13f
         })
+        receiptPicker = Spinner(this)
+        root.addView(receiptPicker)
         query = EditText(this).apply {
             hint = "名称、ID、状态、任务编号、IP/域名、端口、协议"
             setSingleLine(true)
@@ -54,9 +60,14 @@ class NodeHistoryActivity : Activity() {
     }
 
     private fun loadHistory() {
-        val dirs = File(filesDir, "receipts").listFiles().orEmpty().filter { it.isDirectory }
+        val dirs = File(filesDir, "receipts").listFiles().orEmpty().filter { it.isDirectory && File(it, "receipt.json").isFile }.sortedByDescending { it.lastModified() }
+        receiptPicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("全部回执") + dirs.map { it.name })
+        receiptPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { selectedReceipt = -1; render(query.text.toString()) }
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { selectedReceipt = position - 1; render(query.text.toString()) }
+        }
         val found = mutableListOf<Row>()
-        dirs.sortedByDescending { it.lastModified() }.forEach { dir ->
+        dirs.forEachIndexed { receiptIndex, dir ->
             val receiptFile = File(dir, "receipt.json")
             if (!receiptFile.isFile) return@forEach
             try {
@@ -81,10 +92,10 @@ class NodeHistoryActivity : Activity() {
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))
                     }
-                    found += Row(details, endpoint?.let { it.server + ":" + it.port })
+                    found += Row(receiptIndex, details, endpoint?.let { it.server + ":" + it.port })
                 }
             } catch (_: Exception) {
-                found += Row("任务：${dir.name}\n回执读取失败（文件可能不完整）", null)
+                found += Row(receiptIndex, "任务：${dir.name}\n回执读取失败（文件可能不完整）", null)
             }
         }
         rows = found
@@ -164,8 +175,33 @@ class NodeHistoryActivity : Activity() {
     }
 
     private fun render(term: String) {
-        val filtered = if (term.isBlank()) rows else rows.filter { it.contains(term.trim(), ignoreCase = true) }
-        results.text = "找到 ${filtered.size} 条 / 共 ${rows.size} 条历史节点记录\n\n" +
-            filtered.take(500).joinToString("\n\n--------------------\n\n").ifEmpty { "没有匹配记录" }
+        val scoped = if (selectedReceipt < 0) rows else rows.filter { it.receiptIndex == selectedReceipt }
+        val filtered = if (term.isBlank()) scoped else scoped.filter { it.text.contains(term.trim(), ignoreCase = true) }
+        results.removeAllViews()
+        results.addView(TextView(this).apply {
+            text = "找到 ${filtered.size} 条 / 当前回执范围共 ${scoped.size} 条历史节点记录"
+            textSize = 14f
+            setPadding(0, 12, 0, 12)
+        })
+        if (filtered.isEmpty()) {
+            results.addView(TextView(this).apply { text = "没有匹配记录"; setPadding(0, 12, 0, 12) })
+            return
+        }
+        filtered.take(500).forEach { row ->
+            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 12) }
+            card.addView(TextView(this).apply { text = row.text; textSize = 13f })
+            row.endpoint?.let { endpoint ->
+                card.addView(Button(this).apply {
+                    text = "复制端点：$endpoint"
+                    setOnClickListener {
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("节点端点", endpoint))
+                        text = "已复制：$endpoint"
+                    }
+                })
+            }
+            results.addView(card, LinearLayout.LayoutParams(-1, -2))
+            results.addView(View(this), LinearLayout.LayoutParams(-1, 1))
+        }
     }
 }
