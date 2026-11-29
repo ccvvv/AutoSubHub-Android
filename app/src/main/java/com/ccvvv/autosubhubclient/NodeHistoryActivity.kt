@@ -199,6 +199,14 @@ class NodeHistoryActivity : Activity() {
                     }
                 })
             }
+            card.addView(Button(this).apply {
+                text = "复制完整回执信息"
+                setOnClickListener {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("节点回执信息", row.text))
+                    text = "已复制完整回执信息"
+                }
+            })
             card.addView(TextView(this).apply { text = row.text; textSize = 13f })
             results.addView(card, LinearLayout.LayoutParams(-1, -2))
             results.addView(View(this), LinearLayout.LayoutParams(-1, 1))
