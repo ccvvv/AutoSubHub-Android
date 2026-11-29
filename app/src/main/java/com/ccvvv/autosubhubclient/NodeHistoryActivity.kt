@@ -17,6 +17,8 @@ class NodeHistoryActivity : Activity() {
     private lateinit var results: TextView
     private var rows = listOf<String>()
 
+    private data class Endpoint(val server: String, val port: String, val protocol: String)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad = (resources.displayMetrics.density * 16).toInt()
@@ -24,23 +26,18 @@ class NodeHistoryActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
+        root.addView(TextView(this).apply { text = "历史节点查询"; textSize = 22f })
         root.addView(TextView(this).apply {
-            text = "历史节点查询"
-            textSize = 22f
-        })
-        root.addView(TextView(this).apply {
-            text = "搜索本机保留的回执，可按节点名称、节点 ID、状态、失败阶段或任务编号查找。IP、端口和协议暂不支持。清除应用数据或卸载后删除的记录无法恢复。"
+            text = "搜索本机保留的回执，可按名称、节点 ID、状态、失败阶段、任务编号、IP/域名、端口或协议查找。仅显示连接元数据，不显示认证信息。清除应用数据或卸载后删除的记录无法恢复。"
             textSize = 13f
         })
         query = EditText(this).apply {
-            hint = "节点名称、节点 ID、状态、失败阶段、任务编号"
+            hint = "名称、ID、状态、任务编号、IP/域名、端口、协议"
             setSingleLine(true)
         }
         root.addView(query)
         results = TextView(this).apply { textSize = 14f }
-        val scroll = ScrollView(this).apply {
-            addView(results, ViewGroup.LayoutParams(-1, -2))
-        }
+        val scroll = ScrollView(this).apply { addView(results, ViewGroup.LayoutParams(-1, -2)) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         query.addTextChangedListener(object : TextWatcher {
@@ -60,21 +57,25 @@ class NodeHistoryActivity : Activity() {
             try {
                 val receipt = JSONObject(receiptFile.readText())
                 val namesById = readNamesById(File(dir, "receipt.manifest.json"))
+                val endpointsByName = readEndpoints(File(dir, "receipt.candidate.yaml"))
                 val items = receipt.optJSONArray("results") ?: return@forEach
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
                     val nodeId = item.optString("node_id", "未知")
                     val nodeName = namesById[nodeId] ?: "未能从 manifest 还原名称"
-                    val detail = buildString {
+                    val endpoint = namesById[nodeId]?.let(endpointsByName::get)
+                    found += buildString {
                         append("任务：").append(dir.name).append('\n')
                         append("节点名称：").append(nodeName).append('\n')
                         append("节点 ID：").append(nodeId).append('\n')
+                        append("服务器：").append(endpoint?.server ?: "未知/无法解析").append('\n')
+                        append("端口：").append(endpoint?.port ?: "未知/无法解析").append('\n')
+                        append("协议：").append(endpoint?.protocol ?: "未知/无法解析").append('\n')
                         append("状态：").append(item.optString("status", "未知")).append('\n')
                         if (item.has("failure_stage")) append("失败阶段：").append(item.optString("failure_stage")).append('\n')
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))
                     }
-                    found += detail
                 }
             } catch (_: Exception) {
                 found += "任务：${dir.name}\n回执读取失败（文件可能不完整）"
@@ -97,9 +98,68 @@ class NodeHistoryActivity : Activity() {
         return names
     }
 
+    // Read only the top-level proxies list and safe endpoint fields. Never retain credentials.
+    private fun readEndpoints(file: File): Map<String, Endpoint> {
+        if (!file.isFile()) return emptyMap()
+        val output = HashMap<String, Endpoint>()
+        var inProxies = false
+        var currentName: String? = null
+        var server: String? = null
+        var port: String? = null
+        var protocol: String? = null
+        fun save() {
+            val name = currentName
+            if (!name.isNullOrBlank() && !server.isNullOrBlank() && !port.isNullOrBlank() && !protocol.isNullOrBlank()) {
+                output[name] = Endpoint(server!!, port!!, protocol!!)
+            }
+        }
+        try {
+            file.forEachLine { line ->
+                if (line == "proxies:") {
+                    inProxies = true
+                    return@forEachLine
+                }
+                if (!inProxies) return@forEachLine
+                if (line.isNotBlank() && !line.startsWith(" ") && !line.startsWith("-")) {
+                    save()
+                    inProxies = false
+                    currentName = null
+                    return@forEachLine
+                }
+                val trimmed = line.trim()
+                if (trimmed.startsWith("- name:")) {
+                    save()
+                    currentName = scalar(trimmed.substringAfter(":"))
+                    server = null; port = null; protocol = null
+                } else if (currentName != null && ':' in trimmed) {
+                    val key = trimmed.substringBefore(":").trim()
+                    val value = scalar(trimmed.substringAfter(":"))
+                    when (key) {
+                        "server" -> server = value
+                        "port" -> port = value
+                        "type" -> protocol = value
+                    }
+                }
+            }
+            save()
+        } catch (_: Exception) {
+            // Partial parse is useful; absent fields remain explicitly unknown.
+        }
+        return output
+    }
+
+    private fun scalar(raw: String): String {
+        val value = raw.trim().substringBefore(" #").trim()
+        return when {
+            value.length >= 2 && value.first() == '\'' && value.last() == '\'' -> value.substring(1, value.length - 1).replace("''", "'")
+            value.length >= 2 && value.first() == '"' && value.last() == '"' -> value.substring(1, value.length - 1)
+            else -> value
+        }
+    }
+
     private fun render(term: String) {
         val filtered = if (term.isBlank()) rows else rows.filter { it.contains(term.trim(), ignoreCase = true) }
         results.text = "找到 ${filtered.size} 条 / 共 ${rows.size} 条历史节点记录\n\n" +
-            (filtered.take(500).joinToString("\n\n--------------------\n\n").ifEmpty { "没有匹配记录" })
+            filtered.take(500).joinToString("\n\n--------------------\n\n").ifEmpty { "没有匹配记录" }
     }
 }
