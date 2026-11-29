@@ -100,7 +100,7 @@ class NodeHistoryActivity : Activity() {
 
     // Read only the top-level proxies list and safe endpoint fields. Never retain credentials.
     private fun readEndpoints(file: File): Map<String, Endpoint> {
-        if (!file.isFile()) return emptyMap()
+        if (!file.isFile) return emptyMap()
         val output = HashMap<String, Endpoint>()
         var inProxies = false
         var currentName: String? = null
