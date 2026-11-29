@@ -142,7 +142,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (process?.isAlive == true) process?.destroyForcibly()
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "pending_streaming" } }
-            val streamNames = basePassed.map { it.optString("name") }
+            val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
                 val streamWorkers = minOf(24, maxOf(1, workers), streamNames.size)
