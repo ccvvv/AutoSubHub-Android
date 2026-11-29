@@ -2,6 +2,10 @@
 
 Native Android client for testing candidate proxy nodes from AutoSubHub and uploading phone-test receipts.
 
+## Related project
+
+This app is the phone-side testing and receipt-upload companion to [AutoSubHub](https://github.com/ccvvv/AutoSubHub). See the [AutoSubHub README](https://github.com/ccvvv/AutoSubHub#readme) for subscription formats, candidate-versus-final guidance, and public-credential risks. Check [Releases](https://github.com/ccvvv/AutoSubHub-Android/releases) for published versions; the current `v0.1.0` release has no APK asset attached, so it is not a direct APK download.
+
 ## Subscription links
 
 These links are different artifacts and are **not interchangeable**:
