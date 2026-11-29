@@ -134,14 +134,14 @@ class NodeHistoryActivity : Activity() {
             file.forEachLine { line ->
                 if (line == "proxies:") {
                     inProxies = true
-                    return@forEachIndexedLine
+                    return@forEachLine
                 }
-                if (!inProxies) return@forEachIndexedLine
+                if (!inProxies) return@forEachLine
                 if (line.isNotBlank() && !line.startsWith(" ") && !line.startsWith("-")) {
                     save()
                     inProxies = false
                     currentName = null
-                    return@forEachIndexedLine
+                    return@forEachLine
                 }
                 val trimmed = line.trim()
                 if (trimmed.startsWith("- name:")) {
