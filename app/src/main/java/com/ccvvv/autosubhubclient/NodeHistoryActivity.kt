@@ -29,11 +29,11 @@ class NodeHistoryActivity : Activity() {
             textSize = 22f
         })
         root.addView(TextView(this).apply {
-            text = "仅搜索本机仍保留的测速回执；卸载或清除应用数据后删除的记录无法恢复。"
+            text = "搜索本机保留的回执，可按节点名称、节点 ID、状态、失败阶段或任务编号查找。IP、端口和协议暂不支持。清除应用数据或卸载后删除的记录无法恢复。"
             textSize = 13f
         })
         query = EditText(this).apply {
-            hint = "搜索节点名称、IP、端口、协议、状态或任务编号"
+            hint = "节点名称、节点 ID、状态、失败阶段、任务编号"
             setSingleLine(true)
         }
         root.addView(query)
@@ -59,12 +59,16 @@ class NodeHistoryActivity : Activity() {
             if (!receiptFile.isFile) return@forEach
             try {
                 val receipt = JSONObject(receiptFile.readText())
+                val namesById = readNamesById(File(dir, "receipt.manifest.json"))
                 val items = receipt.optJSONArray("results") ?: return@forEach
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
+                    val nodeId = item.optString("node_id", "未知")
+                    val nodeName = namesById[nodeId] ?: "未能从 manifest 还原名称"
                     val detail = buildString {
                         append("任务：").append(dir.name).append('\n')
-                        append("节点 ID：").append(item.optString("node_id", "未知")).append('\n')
+                        append("节点名称：").append(nodeName).append('\n')
+                        append("节点 ID：").append(nodeId).append('\n')
                         append("状态：").append(item.optString("status", "未知")).append('\n')
                         if (item.has("failure_stage")) append("失败阶段：").append(item.optString("failure_stage")).append('\n')
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
@@ -78,6 +82,19 @@ class NodeHistoryActivity : Activity() {
         }
         rows = found
         render(query.text.toString())
+    }
+
+    private fun readNamesById(manifestFile: File): Map<String, String> {
+        if (!manifestFile.isFile) return emptyMap()
+        val nodes = JSONObject(manifestFile.readText()).optJSONArray("nodes") ?: return emptyMap()
+        val names = HashMap<String, String>()
+        for (i in 0 until nodes.length()) {
+            val node = nodes.optJSONObject(i) ?: continue
+            val id = node.optString("node_id").takeIf { it.isNotBlank() } ?: continue
+            val name = node.optString("name").takeIf { it.isNotBlank() } ?: continue
+            names[id] = name
+        }
+        return names
     }
 
     private fun render(term: String) {
