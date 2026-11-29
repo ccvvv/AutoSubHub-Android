@@ -189,10 +189,9 @@ class NodeHistoryActivity : Activity() {
         }
         filtered.take(500).forEach { row ->
             val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 12, 12, 12) }
-            card.addView(TextView(this).apply { text = row.text; textSize = 13f })
             row.endpoint?.let { endpoint ->
                 card.addView(Button(this).apply {
-                    text = "复制端点：$endpoint"
+                    text = "复制服务器:端口（$endpoint）"
                     setOnClickListener {
                         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("节点端点", endpoint))
@@ -200,6 +199,7 @@ class NodeHistoryActivity : Activity() {
                     }
                 })
             }
+            card.addView(TextView(this).apply { text = row.text; textSize = 13f })
             results.addView(card, LinearLayout.LayoutParams(-1, -2))
             results.addView(View(this), LinearLayout.LayoutParams(-1, 1))
         }
