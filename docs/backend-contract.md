@@ -35,6 +35,6 @@ Credentials and private keys must never be embedded in source or committed files
 
 The Android client implements immutable candidate snapshot download/verification, native probing and local receipt creation, SSH receipt upload, and post-push remote verification of the receipt and sidecars. Upload acknowledgement is kept distinct from cloud processing/publication confirmation; local artifacts are retained until the app verifies the durable processed record.
 
-The app currently records a `name` alongside each result because the probe engine uses the manifest name to select Mihomo proxies and associate the later streaming phase with the corresponding result. The full `node_id` is also recorded and is the stable manifest identity. Do not remove or rename receipt fields without checking compatibility with the backend consumer and migrating internal name-based associations first.
+The probe engine uses manifest names internally to select Mihomo proxies, but associates each result and the later streaming phase by the full `node_id`. Receipt result rows therefore carry `node_id` without duplicating the manifest `name`. The manifest remains the authoritative mapping from node IDs to proxy names.
 
 Python/SSH/Mihomo runtime packaging and full on-device end-to-end operation still require validation. The existing Termux workflow remains the operational fallback until real-device compatibility and recovery tests are complete.
