@@ -69,12 +69,12 @@ class NodeHistoryActivity : Activity() {
         val found = mutableListOf<Row>()
         dirs.forEachIndexed { receiptIndex, dir ->
             val receiptFile = File(dir, "receipt.json")
-            if (!receiptFile.isFile) return@forEach
+            if (!receiptFile.isFile) return@forEachIndexed
             try {
                 val receipt = JSONObject(receiptFile.readText())
                 val namesById = readNamesById(File(dir, "receipt.manifest.json"))
                 val endpointsByName = readEndpoints(File(dir, "receipt.candidate.yaml"))
-                val items = receipt.optJSONArray("results") ?: return@forEach
+                val items = receipt.optJSONArray("results") ?: return@forEachIndexed
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
                     val nodeId = item.optString("node_id", "未知")
@@ -134,14 +134,14 @@ class NodeHistoryActivity : Activity() {
             file.forEachLine { line ->
                 if (line == "proxies:") {
                     inProxies = true
-                    return@forEachLine
+                    return@forEachIndexedLine
                 }
-                if (!inProxies) return@forEachLine
+                if (!inProxies) return@forEachIndexedLine
                 if (line.isNotBlank() && !line.startsWith(" ") && !line.startsWith("-")) {
                     save()
                     inProxies = false
                     currentName = null
-                    return@forEachLine
+                    return@forEachIndexedLine
                 }
                 val trimmed = line.trim()
                 if (trimmed.startsWith("- name:")) {
