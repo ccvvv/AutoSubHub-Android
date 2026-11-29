@@ -124,7 +124,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 if (category == "rejected") row.put("failure_stage", "download_threshold")
                             }
                         } catch (e: Exception) {
-                            row.put("error", e.javaClass.simpleName).put("message", (e.message ?: "").take(500))
+                            row.put("error", e.javaClass.simpleName)
                                 .put("failure_stage", stage)
                         }
                         row.put("stage_timings_ms", stageTimes)
@@ -190,7 +190,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     val row = results.first { it.optString("name") == name }
                                     row.put("streaming_checks", JSONObject().put("error", JSONObject()
                                         .put("status", "error").put("confidence", "low")
-                                        .put("detail", e.javaClass.simpleName + ": " + (e.message ?: "").take(160))))
+                                        .put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
                                         .put("status", "failed").put("failure_stage", "streaming_checks")
@@ -331,15 +331,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 check(sample > 0) { "$name returned empty body" }
                 check(type.contains("text/html") || type.contains("application/xhtml+xml")) { "$name content type invalid: $type" }
             }
-            val result = JSONObject().put("status", "passed").put("status_code", code).put("final_url", url.toString())
-                .put("redirect_count", redirects).put("content_type", type).put("sample_bytes", sample)
+            val result = JSONObject().put("status", "passed").put("status_code", code).put("redirect_count", redirects).put("content_type", type).put("sample_bytes", sample)
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
             active?.disconnect()
             result
         } catch (e: Exception) {
             active?.disconnect()
             JSONObject().put("status", "failed").put("error", e.javaClass.simpleName)
-                .put("message", (e.message ?: "").take(500))
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
         }
     }
@@ -364,7 +362,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         } catch (e: Exception) {
             active?.disconnect()
             JSONObject().put("status", "error").put("confidence", "low")
-                .put("detail", e.javaClass.simpleName + ": " + (e.message ?: "").take(160))
+                .put("detail", e.javaClass.simpleName)
         }
     }
 
