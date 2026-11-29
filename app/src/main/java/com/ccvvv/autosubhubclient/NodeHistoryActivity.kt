@@ -1,10 +1,14 @@
 package com.ccvvv.autosubhubclient
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.view.View
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -14,8 +18,9 @@ import java.io.File
 
 class NodeHistoryActivity : Activity() {
     private lateinit var query: EditText
-    private lateinit var results: TextView
-    private var rows = listOf<String>()
+    private lateinit var results: LinearLayout
+    private var rows = listOf<Row>()
+    private data class Row(val text: String, val endpoint: String?)
 
     private data class Endpoint(val server: String, val port: String, val protocol: String)
 
@@ -36,7 +41,7 @@ class NodeHistoryActivity : Activity() {
             setSingleLine(true)
         }
         root.addView(query)
-        results = TextView(this).apply { textSize = 14f }
+        results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { addView(results, ViewGroup.LayoutParams(-1, -2)) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -50,7 +55,7 @@ class NodeHistoryActivity : Activity() {
 
     private fun loadHistory() {
         val dirs = File(filesDir, "receipts").listFiles().orEmpty().filter { it.isDirectory }
-        val found = mutableListOf<String>()
+        val found = mutableListOf<Row>()
         dirs.sortedByDescending { it.lastModified() }.forEach { dir ->
             val receiptFile = File(dir, "receipt.json")
             if (!receiptFile.isFile) return@forEach
@@ -64,7 +69,7 @@ class NodeHistoryActivity : Activity() {
                     val nodeId = item.optString("node_id", "未知")
                     val nodeName = namesById[nodeId] ?: "未能从 manifest 还原名称"
                     val endpoint = namesById[nodeId]?.let(endpointsByName::get)
-                    found += buildString {
+                    val details = buildString {
                         append("任务：").append(dir.name).append('\n')
                         append("节点名称：").append(nodeName).append('\n')
                         append("节点 ID：").append(nodeId).append('\n')
@@ -76,9 +81,10 @@ class NodeHistoryActivity : Activity() {
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))
                     }
+                    found += Row(details, endpoint?.let { it.server + ":" + it.port })
                 }
             } catch (_: Exception) {
-                found += "任务：${dir.name}\n回执读取失败（文件可能不完整）"
+                found += Row("任务：${dir.name}\n回执读取失败（文件可能不完整）", null)
             }
         }
         rows = found
