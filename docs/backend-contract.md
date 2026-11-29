@@ -21,7 +21,7 @@ The client resolves the latest commit touching `candidate/subscription.yaml` fir
 
 This design trusts the backend-generated manifest as the source of per-node identities. It does not claim that the Android client independently recomputes each node fingerprint from YAML.
 
-The client does not enumerate historical candidate commits, merge snapshots, or advance the backend candidate cursor. Those responsibilities remain in the existing AutoSubHub/Termux flow until a separately versioned mobile receipt contract is implemented.
+The client does not enumerate historical candidate commits, merge snapshots, or advance the backend candidate cursor. Those responsibilities remain in the existing AutoSubHub/Termux flow.
 
 ## Receipt upload and confirmation
 
@@ -33,6 +33,8 @@ Credentials and private keys must never be embedded in source or committed files
 
 ## Current implementation status
 
-The Android client supports public-read connection checks and immutable candidate snapshot download/verification. Candidate YAML is passed through unchanged to Mihomo; the Android app does not use a second YAML parser for candidate identity checks.
+The Android client implements immutable candidate snapshot download/verification, native probing and local receipt creation, SSH receipt upload, and post-push remote verification of the receipt and sidecars. Upload acknowledgement is kept distinct from cloud processing/publication confirmation; local artifacts are retained until the app verifies the durable processed record.
 
-SSH key management, receipt upload, remote receipt verification, Python/SSH/Mihomo runtime packaging, and full on-device end-to-end operation remain incomplete. The existing Termux workflow remains the operational fallback.
+The app currently records a `name` alongside each result because the probe engine uses the manifest name to select Mihomo proxies and associate the later streaming phase with the corresponding result. The full `node_id` is also recorded and is the stable manifest identity. Do not remove or rename receipt fields without checking compatibility with the backend consumer and migrating internal name-based associations first.
+
+Python/SSH/Mihomo runtime packaging and full on-device end-to-end operation still require validation. The existing Termux workflow remains the operational fallback until real-device compatibility and recovery tests are complete.
