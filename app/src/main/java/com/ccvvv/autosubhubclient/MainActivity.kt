@@ -585,13 +585,13 @@ class MainActivity : Activity() {
                                 status.status == "processed" && status.verified -> {
                                     processedCount++
                                     appendMihomoLog(
-                                        "UPLOAD_QUEUE_SKIP task=\${directory.name} reason=processed sha256=\${status.receiptSha256}"
+                                        "UPLOAD_QUEUE_SKIP task=${directory.name} reason=processed sha256=${status.receiptSha256}"
                                     )
                                 }
                                 status.status == "uploaded_pending" && status.verified -> {
                                     uploadedPending = localReceipt
                                     appendMihomoLog(
-                                        "UPLOAD_QUEUE_BLOCK task=\${directory.name} reason=uploaded_pending sha256=\${status.receiptSha256}"
+                                        "UPLOAD_QUEUE_BLOCK task=${directory.name} reason=uploaded_pending sha256=${status.receiptSha256}"
                                     )
                                 }
                                 else -> unprocessedReceipts += localReceipt
@@ -600,7 +600,7 @@ class MainActivity : Activity() {
 
                         if (uploadedPending != null) {
                             throw IllegalStateException(
-                                "GitHub 已确认本地回执 \${uploadedPending!!.parentFile?.name} 上传成功，正在等待 Auto 云端处理。" +
+                                "GitHub 已确认本地回执 ${uploadedPending!!.parentFile?.name} 上传成功，正在等待 Auto 云端处理。" +
                                     "为避免覆盖尚未消费的回执，本次不上传后续任务。请等待处理完成后刷新状态再上传。"
                             )
                         }
@@ -611,16 +611,16 @@ class MainActivity : Activity() {
                             )
                         val packageInfo = packageManager.getPackageInfo(packageName, 0)
                         appendMihomoLog(
-                            "UPLOAD_TRACE versionName=\${packageInfo.versionName} " +
-                                "versionCode=\${packageInfo.longVersionCode} package=$packageName " +
-                                "task=\${receipt.parentFile?.name} receipt=\${receipt.name} " +
+                            "UPLOAD_TRACE versionName=${packageInfo.versionName} " +
+                                "versionCode=${packageInfo.longVersionCode} package=$packageName " +
+                                "task=${receipt.parentFile?.name} receipt=${receipt.name} " +
                                 "processedSkipped=$processedCount uploader=manifest-validation"
                         )
                         val result = SshReceiptUploader(config, filesDir).upload(receipt)
                         val remaining = File(filesDir, "receipts").listFiles()
                             ?.count { it.isDirectory && File(it, "receipt.json").isFile } ?: 0
-                        val message = "SSH 上传并远端 SHA 核验成功。\\n回执：\${result.receiptId}\\n远端提交：\${result.commit}\\n" +
-                            "本次跳过已处理回执：$processedCount 份。\\n本地回执及两个快照文件均已保留；请刷新 GitHub 状态，确认 processed SHA 后再清理。\\n本地回执数：$remaining"
+                        val message = "SSH 上传并远端 SHA 核验成功。\n回执：${result.receiptId}\n远端提交：${result.commit}\n" +
+                            "本次跳过已处理回执：$processedCount 份。\n本地回执及两个快照文件均已保留；请刷新 GitHub 状态，确认 processed SHA 后再清理。\n本地回执数：$remaining"
                         appendMihomoLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
@@ -630,8 +630,8 @@ class MainActivity : Activity() {
                         }
                     } catch (error: Exception) {
                         val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("SSH 上传异常完整堆栈：\\n$detail")
-                        val message = "SSH 上传未执行或失败，本地回执完整保留：\${error.message ?: error.javaClass.simpleName}\\n详细异常堆栈已写入运行日志。"
+                        appendMihomoLog("SSH 上传异常完整堆栈：\n$detail")
+                        val message = "SSH 上传未执行或失败，本地回执完整保留：${error.message ?: error.javaClass.simpleName}\n详细异常堆栈已写入运行日志。"
                         appendMihomoLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
