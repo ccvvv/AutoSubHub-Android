@@ -193,7 +193,7 @@ class SshReceiptUploader(
             val commitSha = uploadedCommit.name
             return UploadResult(commitSha, receiptId, 0)
         } catch (error: Exception) {
-            throw IllegalStateException("SSH 上传失败阶段：$stage；原始异常：${error.javaClass.simpleName}: ${error.message ?: "无详细信息"}", error)
+            throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
         } finally {
             git?.close()
             factory.close()
