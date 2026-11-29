@@ -1,51 +1,50 @@
 # AutoSubHub Android
 
-Standalone native Android client for AutoSubHub-compatible backends.
+Native Android client for testing candidate proxy nodes from AutoSubHub and uploading phone-test receipts.
 
-## Project principles
+## Subscription links
 
-- This repository owns the Android client and its runtime integration.
-- The AutoSubHub backend remains independent; the app communicates through a versioned data contract.
-- No backend source tree is vendored or copied into this repository.
-- Secrets (SSH private keys, tokens, credentials) must never be committed.
-- First supported ABI target: `arm64-v8a`.
-- Preserve the existing probe behavior and validate 300-worker operation on-device before claiming performance parity.
+These links are different artifacts and are **not interchangeable**:
 
-## Current status
+- **Candidate subscription** — nodes awaiting phone testing: [candidate/subscription.yaml](https://raw.githubusercontent.com/ccvvv/AutoSubHub/published-subscriptions/candidate/subscription.yaml). Use this as test input; it is not the final usable-node list.
+- **Final Mihomo/Clash subscription** — phone-tested nodes in YAML: [final/latest.yaml](https://raw.githubusercontent.com/ccvvv/AutoSubHub/published-subscriptions/final/latest.yaml).
+- **Final V2Ray share-link subscription** — the same phone-tested final nodes encoded as share links/Base64: [final/latest-v2raytun.txt](https://raw.githubusercontent.com/ccvvv/AutoSubHub/published-subscriptions/final/latest-v2raytun.txt). Unsupported protocols may be omitted from this format.
 
-The Android client currently has a native UI, a SQLite task/artifact journal, remote-proof-gated local cleanup, a versioned backend boundary, a bounded process runner, and a basic ARM64 execution probe.
+Do not use a candidate link as a final subscription, or treat a receipt as a subscription.
 
-The candidate download path is being aligned with the original AutoSubHub data contract: the app reads `published-subscriptions/candidate/subscription.yaml` directly. It must not depend on the removed `candidate/pending.yaml`, `pending-manifest.json`, or `pending-meta.json` files.
+## Public credential warning
 
-The app now exposes a locally persisted probe-concurrency setting (default 50, allowed range 1–300). This setting is configuration only until the real probe engine is integrated; it is not yet evidence that the phone can execute that many concurrent probes.
+The repository and subscription data branch are public. Anyone who obtains these links can read the proxy server addresses and credentials embedded in the published data, use the proxies, or redistribute the links. Treat these credentials as publicly exposed and potentially temporary/one-time-use. Do not put personal, paid, or otherwise sensitive credentials into public sources unless you explicitly accept that exposure. Public links can be copied and cached; removing a file later cannot guarantee that existing copies disappear.
 
-Receipt upload, remote receipt verification, SSH key management, and the bundled Python/SSH/Mihomo runtime are still incomplete. The existing Termux workflow remains the operational fallback until the new app passes a full on-device end-to-end test.
-## Build
+## Verified
 
-The project uses Gradle, Android Gradle Plugin and JDK 17. CI builds a debug APK on pushes and pull requests.
+The Android app has been used successfully for phone-side probing and receipt upload. The following environment details must be completed from the author's actual test record; they are intentionally not inferred:
 
-## Planned modules
+| Item | Verified value |
+| --- | --- |
+| Device model | Please author fill in |
+| Android version / vendor OS | Please author fill in |
+| Termux version and source | Please author fill in |
+| Mihomo version / build | Please author fill in |
+| Verification date | Please author fill in |
+| Scenarios covered (probe, upload, remote confirmation, recovery) | Please author fill in |
 
-- `:app`: native Android UI and application lifecycle
-- `:core:contract`: versioned backend protocol models
-- `:core:security`: local SSH key lifecycle and encrypted backup boundary
-- `:core:runtime`: runtime capability detection and process supervision
-- `:core:tasks`: persistent task state and worker controls
-- `:core:storage`: local artifact lifecycle, remote-confirmed cleanup and crash recovery
+A successful run on one device does not establish compatibility with every Android device or OS build.
 
-Modules will be introduced incrementally; the initial build keeps a single app module to reduce setup risk.
+## Known limitations
 
-## Validation gates
+- Android may stop background work because of process management, memory pressure, or vendor-specific battery optimization. Keep the app unrestricted from battery optimization where appropriate, and check task status after returning to it.
+- Long-running work may be interrupted if the app process is killed or the device restarts. Recovery behavior depends on the task state and whether local artifacts were durably recorded.
+- If receipt upload or remote verification fails, the app is expected to retain the unconfirmed batch locally for retry. Do not delete app data or uninstall the app while a batch is pending if you need to preserve it.
+- Device, Android version, vendor power management, ABI, and runtime packaging can affect compatibility. The currently configured native ABI target is arm64-v8a; other ABIs are not claimed to be supported.
+- Probe throughput and high concurrency depend on device thermal, memory, network, and runtime conditions. A configured concurrency value is not a guarantee of sustained performance.
 
-- CI runs Kotlin unit tests before assembling the debug APK.
-- Storage cleanup tests must prove that local probe completion or a Git push exit code alone cannot authorize deletion.
-- The Android ELF execution gate is documented in [runtime execution validation](docs/runtime-execution.md); it is not yet passed.
-- The GitHub read transport now verifies and downloads the cloud-prepared queue; receipt upload and full end-to-end verification remain pending.
+## Help and maintenance
 
-## Security
-
-Do not add private keys, access tokens, subscription URLs containing credentials, or personal receipts to Git. Local secrets belong in Android Keystore-backed storage. Public keys may be displayed for the user to add to GitHub.
+- [Termux probe guide](docs/TERMUX_PROBE.md)
+- [Contributor guide](CONTRIBUTING.md)
+- [Architecture and data-flow notes](docs/ARCHITECTURE.md)
 
 ## License
 
-License selection is pending before public distribution of third-party-derived runtime components.
+License selection for third-party-derived runtime components is pending before public distribution.
