@@ -35,6 +35,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val names = ArrayList<String>()
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
+        val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
@@ -84,7 +85,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val selector = "PHONE-%02d".format(worker)
                     val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                     batch.forEach { name ->
-                        val row = JSONObject().put("node_id", ids[name]).put("name", name)
+                        val row = JSONObject().put("node_id", ids[name])
                             .put("status", "failed").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
@@ -175,7 +176,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 targets.forEach { (key, url) -> streams.put(key, checkStreaming(key, url, proxy)) }
                                 val yes = targets.keys.count { streams.optJSONObject(it)?.optString("status") == "yes" }
                                 synchronized(results) {
-                                    val row = results.first { it.optString("name") == name }
+                                    val row = results.first { it.optString("node_id") == ids[name] }
                                     row.put("streaming_checks", streams).put("streaming_verdict", if (yes > 0) "passed" else "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (yes > 0) "passed" else "failed"))
                                         .put("status", if (yes > 0) "passed" else "failed")
@@ -187,7 +188,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         streamJobs.forEach { (name, future) ->
                             try { future.get() } catch (e: Exception) {
                                 synchronized(results) {
-                                    val row = results.first { it.optString("name") == name }
+                                    val row = results.first { it.optString("node_id") == ids[name] }
                                     row.put("streaming_checks", JSONObject().put("error", JSONObject()
                                         .put("status", "error").put("confidence", "low")
                                         .put("detail", e.javaClass.simpleName)))
@@ -205,7 +206,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     streamConfig.delete()
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
-            val ordered = synchronized(results) { results.sortedBy { names.indexOf(it.optString("name")) } }
+            val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
             val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
