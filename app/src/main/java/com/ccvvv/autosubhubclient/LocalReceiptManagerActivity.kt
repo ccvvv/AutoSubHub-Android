@@ -1,0 +1,116 @@
+package com.ccvvv.autosubhubclient
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.ccvvv.autosubhubclient.backend.BackendConfig
+import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
+import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
+import java.io.File
+import java.util.concurrent.Executors
+
+class LocalReceiptManagerActivity : Activity() {
+    private val executor = Executors.newSingleThreadExecutor()
+    private lateinit var list: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        root.addView(TextView(this).apply { text = "本地回执管理"; textSize = 22f })
+        root.addView(TextView(this).apply {
+            text = "逐份选择操作。删除只影响本机；上传成功后仍保留，直到云端处理完成。"
+            textSize = 14f
+        })
+        root.addView(Button(this).apply { text = "刷新列表"; setOnClickListener { render() } })
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        render()
+    }
+
+    private fun render() {
+        list.removeAllViews()
+        val dirs = File(filesDir, "receipts").listFiles()
+            ?.filter { it.isDirectory && File(it, "receipt.json").isFile }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (dirs.isEmpty()) {
+            list.addView(TextView(this).apply { text = "没有本地回执。" })
+            return
+        }
+        dirs.forEach { dir ->
+            val receipt = File(dir, "receipt.json")
+            val candidate = File(dir, "receipt.candidate.yaml")
+            val manifest = File(dir, "receipt.manifest.json")
+            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 20, 0, 20) }
+            card.addView(TextView(this).apply {
+                text = "任务：${dir.name}\n回执：${receipt.length()} 字节\n快照文件：${if (candidate.isFile && manifest.isFile) "齐全" else "缺失"}"
+                textSize = 14f
+            })
+            card.addView(Button(this).apply {
+                text = "上传此回执（SSH）"
+                setOnClickListener {
+                    isEnabled = false
+                    executor.execute {
+                        try {
+                            val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
+                                .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
+                            SshReceiptUploader(config, filesDir).upload(receipt)
+                            runOnUiThread {
+                                Toast.makeText(this@LocalReceiptManagerActivity, "上传并远端内容核验成功；本地保留，等待云端处理", Toast.LENGTH_LONG).show()
+                                render()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                Toast.makeText(this@LocalReceiptManagerActivity, "上传失败：${e.message}", Toast.LENGTH_LONG).show()
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            })
+            card.addView(Button(this).apply {
+                text = "删除此回执及关联快照（仅本机）"
+                setOnClickListener {
+                    val removed = dir.deleteRecursively()
+                    Toast.makeText(this@LocalReceiptManagerActivity, if (removed) "已删除本地任务文件" else "删除失败，文件仍保留", Toast.LENGTH_LONG).show()
+                    render()
+                }
+            })
+            card.addView(Button(this).apply {
+                text = "核验 GitHub 状态"
+                setOnClickListener {
+                    isEnabled = false
+                    executor.execute {
+                        val result = runCatching {
+                            val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
+                                .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
+                            GitHubReadOnlyTransport(config).inspectLocalReceipt(receipt)
+                        }
+                        runOnUiThread {
+                            val status = result.getOrNull()
+                            Toast.makeText(this@LocalReceiptManagerActivity,
+                                status?.let { "${it.status}；verified=${it.verified}；${it.detail}" } ?: "核验失败：${result.exceptionOrNull()?.message}",
+                                Toast.LENGTH_LONG).show()
+                            isEnabled = true
+                        }
+                    }
+                }
+            })
+            list.addView(card)
+            list.addView(TextView(this).apply { text = "────────────────────" })
+        }
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+}
