@@ -197,7 +197,7 @@ class SubscriptionSourcesActivity : Activity() {
                 val sourceName = name.text.toString().trim()
                 val sourceUrl = url.text.toString().trim()
                 val newSource = SubscriptionSource(
-                    id = SubscriptionSourceRegistryCodec.nextId(current.registry.sources),
+                    id = SubscriptionSourceRegistryCodec.nextId(current.registry.sources, current.registry.nextId),
                     name = sourceName,
                     url = sourceUrl
                 )
