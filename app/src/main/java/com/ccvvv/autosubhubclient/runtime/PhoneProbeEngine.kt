@@ -320,11 +320,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val body = try { stream?.use { bounded(it, 8192) } ?: ByteArray(0) }
             catch (e: Exception) { throw ProbeInfrastructureException("读取 Mihomo 延迟测试响应失败", e) }
             val detail = String(body, Charsets.UTF_8).take(500)
-            if (code in 401..403 || code == 404 || code >= 500) {
+            // Mihomo reports a failed node URLTest as 503 and a probe timeout as
+            // 504 (some versions may use 408). These are node-level failures.
+            // Authentication, routing, malformed-request, rate-limit and internal
+            // server errors indicate a controller/configuration problem instead.
+            if (code in setOf(400, 401, 403, 404, 429, 500, 501, 502) || code >= 505) {
                 throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
             }
             if (code !in 200..299) {
-                return JSONObject().put("status", "failed").put("error", "url_test_failed")
+                return JSONObject().put("status", "failed")
+                    .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
                     .put("http_status", code).put("timeout_ms", timeoutMs)
                     .put("test_url", testUrl).put("detail", detail)
             }
