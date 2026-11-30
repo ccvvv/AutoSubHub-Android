@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
 import android.widget.ScrollView
 import android.os.Bundle
@@ -61,6 +62,13 @@ class MainActivity : Activity() {
             setPadding(0, padding / 3, 0, padding)
         }
         root.addView(subtitle)
+
+        root.addView(Button(this).apply {
+            text = "查询历史节点"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, NodeHistoryActivity::class.java))
+            }
+        })
 
         val backendLabel = TextView(this).apply {
             text = "后端仓库地址"
