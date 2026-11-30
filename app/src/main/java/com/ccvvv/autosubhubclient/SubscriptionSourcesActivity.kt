@@ -40,7 +40,7 @@ class SubscriptionSourcesActivity : Activity() {
             val prefs = getSharedPreferences("client_settings", MODE_PRIVATE)
             return BackendConfig(
                 repositoryUrl = prefs.getString(
-                    "backend_repository_url",
+                    "backend_url",
                     "https://github.com/ccvvv/AutoSubHub"
                 ) ?: "https://github.com/ccvvv/AutoSubHub"
             ).also { it.validate() }
