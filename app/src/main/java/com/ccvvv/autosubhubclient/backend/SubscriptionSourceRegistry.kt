@@ -67,14 +67,22 @@ object SubscriptionSourceRegistryCodec {
         require(source.id.matches(Regex("^source-[0-9]{3,}$"))) { "订阅源 ID 格式无效" }
         require(source.name.isNotBlank() && source.name.length <= 80) { "名称不能为空且不能超过 80 个字符" }
         require(source.url.length <= 4096) { "订阅地址过长" }
-        val uri = URI(source.url.trim())
+        val originalUrl = source.url.trim()
+        val validationUrl = originalUrl
+            .replace("{Ymd}", "20000101")
+            .replace("{Y}", "2000")
+            .replace("{mm}", "01")
+        require(!validationUrl.contains("{") && !validationUrl.contains("}")) {
+            "订阅地址包含不支持的占位符"
+        }
+        val uri = URI(validationUrl)
         require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) {
             "目前只允许 HTTPS 订阅地址"
         }
         require(uri.userInfo == null && uri.fragment == null) {
             "不能添加包含用户名、密码或片段的 URL"
         }
-        val sensitiveQueryKeys = Regex("(?i)(^|[&;])(token|access_token|api[_-]?key|secret|password|passwd|auth|authorization|signature|sig)=?")
+        val sensitiveQueryKeys = Regex("(?i)(^|[&;])(token|access_token|api[_-]?key|key|secret|password|passwd|auth|authorization|signature|sig)=?")
         require(uri.rawQuery.isNullOrBlank() || !sensitiveQueryKeys.containsMatchIn(uri.rawQuery)) {
             "URL 查询参数疑似包含访问凭据。为避免公开泄露，不能保存到公开订阅源仓库"
         }
