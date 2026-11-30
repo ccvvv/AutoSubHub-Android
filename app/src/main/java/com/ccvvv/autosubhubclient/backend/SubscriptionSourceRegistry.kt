@@ -17,7 +17,8 @@ data class SubscriptionSource(
 
 data class SubscriptionSourceRegistry(
     val sources: List<SubscriptionSource>,
-    val updatedAt: String? = null
+    val updatedAt: String? = null,
+    val nextId: Int = 1
 )
 
 object SubscriptionSourceRegistryCodec {
@@ -39,7 +40,14 @@ object SubscriptionSourceRegistryCodec {
         }
         require(sources.map { it.id }.toSet().size == sources.size) { "订阅源 ID 重复" }
         require(sources.map { it.url }.toSet().size == sources.size) { "订阅地址重复" }
-        return SubscriptionSourceRegistry(sources, root.optString("updated_at").takeIf { it.isNotBlank() && it != "null" })
+        val maxId = sources.mapNotNull { it.id.removePrefix("source-").toIntOrNull() }.maxOrNull() ?: 0
+        val nextId = maxOf(root.optInt("next_id", maxId + 1), maxId + 1)
+        require(nextId > 0) { "订阅源 next_id 无效" }
+        return SubscriptionSourceRegistry(
+            sources,
+            root.optString("updated_at").takeIf { it.isNotBlank() && it != "null" },
+            nextId
+        )
     }
 
     fun serialize(registry: SubscriptionSourceRegistry): ByteArray {
@@ -57,6 +65,7 @@ object SubscriptionSourceRegistryCodec {
         return JSONObject()
             .put("schema_version", 1)
             .put("updated_at", registry.updatedAt)
+            .put("next_id", maxOf(registry.nextId, (registry.sources.mapNotNull { it.id.removePrefix("source-").toIntOrNull() }.maxOrNull() ?: 0) + 1))
             .put("sources", array)
             .toString(2)
             .plus("\n")
@@ -89,9 +98,9 @@ object SubscriptionSourceRegistryCodec {
         require(uri.host.lowercase() !in setOf("localhost", "127.0.0.1")) { "不允许本机地址" }
     }
 
-    fun nextId(sources: List<SubscriptionSource>): String {
+    fun nextId(sources: List<SubscriptionSource>, nextIdFloor: Int = 1): String {
         val max = sources.mapNotNull { it.id.removePrefix("source-").toIntOrNull() }.maxOrNull() ?: 0
-        return "source-" + (max + 1).toString().padStart(3, '0')
+        return "source-" + maxOf(max + 1, nextIdFloor).toString().padStart(3, '0')
     }
 
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
