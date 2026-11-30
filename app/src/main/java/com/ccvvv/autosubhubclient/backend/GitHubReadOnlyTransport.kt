@@ -56,7 +56,7 @@ class GitHubReadOnlyTransport(
         var manifestBytes: ByteArray? = null
         var manifest: JSONObject? = null
         var actualHash = ""
-        repeat(CANDIDATE_SNAPSHOT_ATTEMPTS) {
+        for (attempt in 0 until CANDIDATE_SNAPSHOT_ATTEMPTS) {
             val yaml = request(rawBranchUrl("candidate/subscription.yaml"), GITHUB_RAW)
             val manifestData = request(rawBranchUrl("candidate/manifest.json"), GITHUB_RAW)
             try {
@@ -81,7 +81,7 @@ class GitHubReadOnlyTransport(
                 manifest = parsed
                 actualHash = hash
                 lastMismatch = null
-                return@repeat
+                break
             } catch (error: IllegalArgumentException) {
                 lastMismatch = error
             }
