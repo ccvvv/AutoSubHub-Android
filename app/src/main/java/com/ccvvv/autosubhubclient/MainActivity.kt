@@ -70,6 +70,13 @@ class MainActivity : Activity() {
             }
         })
 
+        root.addView(Button(this).apply {
+            text = "订阅源管理（查看 / 添加 / 删除）"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SubscriptionSourcesActivity::class.java))
+            }
+        })
+
         val backendLabel = TextView(this).apply {
             text = "后端仓库地址"
             textSize = 16f
