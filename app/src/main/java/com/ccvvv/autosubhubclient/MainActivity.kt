@@ -128,10 +128,10 @@ class MainActivity : Activity() {
                 ioExecutor.execute {
                     try {
                         val latest = GitHubReadOnlyTransport(config).readLatestReceipt()
-                        val message = if (latest.receiptCommit == null) {
+                        val message = if (latest.receiptId == null) {
                             "仓库连接成功；当前数据分支尚无最新回执"
                         } else {
-                            "仓库连接成功\n最新回执状态：${latest.status ?: "未知"}\n候选版本：${latest.candidateCommit ?: "未知"}\n回执标识：${latest.receiptId?.take(12) ?: "未知"}\n远端回执提交：${latest.receiptCommit}"
+                            "仓库连接成功\n最新回执状态：${latest.status ?: "未知"}\n候选版本：${latest.candidateCommit ?: "未知"}\n回执标识：${latest.receiptId.take(12)}\n远端提交号：已跳过 REST 查询（避免 API 限流）"
                         }
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
