@@ -29,12 +29,8 @@ class GitHubReadOnlyTransportTest {
                 requestOverride = { url, accept ->
                     requests += url
                     when {
-                        url.contains("/commits?") -> {
-                            assertEquals("application/vnd.github+json", accept)
-                            """[{"sha":"$commit"}]""".toByteArray()
-                        }
                         else -> {
-                            assertTrue("Unexpected raw snapshot URL: $url", url.startsWith("https://raw.githubusercontent.com/owner/repository/$commit/"))
+                            assertTrue("Unexpected raw branch URL: $url", url.startsWith("https://raw.githubusercontent.com/owner/repository/published-subscriptions/"))
                             assertEquals("application/vnd.github.raw+json", accept)
                             if (url.contains("manifest.json")) manifest else YAML
                         }
@@ -47,13 +43,13 @@ class GitHubReadOnlyTransportTest {
                 println("CANDIDATE_TEST_DIAGNOSTIC: ${error.message}; requests=${requests.joinToString(" || ")}")
                 throw AssertionError("Candidate snapshot test failed: ${error.message}", error)
             }
-            assertEquals(commit, bundle.candidateCommit)
+            assertEquals(MessageDigest.getInstance("SHA-1").digest(YAML).joinToString("") { "%02x".format(it) }, bundle.candidateCommit)
             assertEquals(2, bundle.candidateCount)
             assertEquals(YAML.size, bundle.byteCount)
             assertEquals(sha256(YAML), bundle.candidateSha256)
             assertTrue(bundle.candidateFile.readBytes().contentEquals(YAML))
             assertTrue(bundle.manifestFile.readBytes().contentEquals(manifest))
-            assertEquals(3, requests.size)
+            assertEquals(2, requests.size)
         } finally {
             workspace.deleteRecursively()
         }
@@ -71,7 +67,6 @@ class GitHubReadOnlyTransportTest {
                 config = config,
                 requestOverride = { url, _ ->
                     when {
-                        url.contains("/commits?") -> """[{"sha":"$commit"}]""".toByteArray()
                         url.contains("manifest.json") -> manifest
                         else -> emptyYaml
                     }
@@ -102,7 +97,7 @@ class GitHubReadOnlyTransportTest {
                             """[{"sha":"$commit"}]""".toByteArray()
                         url.contains("manifest.json") -> manifest
                         else -> {
-                            assertTrue("Unexpected raw snapshot URL: $url", url.startsWith("https://raw.githubusercontent.com/owner/repository/$commit/"))
+                            assertTrue("Unexpected raw branch URL: $url", url.startsWith("https://raw.githubusercontent.com/owner/repository/published-subscriptions/"))
                             YAML
                         }
                     }
@@ -155,8 +150,6 @@ class GitHubReadOnlyTransportTest {
                 requestOverride = { url, _ ->
                     requests += url
                     when {
-                        url.contains("/commits?") ->
-                            """[{"sha":"$remoteCommit"}]""".toByteArray()
                         url.contains("manifest.json") -> remoteManifest
                         else -> remoteYaml
                     }
@@ -164,13 +157,13 @@ class GitHubReadOnlyTransportTest {
             )
 
             val initial = transport.fetchCandidateSubscription(workspace)
-            assertEquals(oldCommit, initial.candidateCommit)
+            assertEquals(MessageDigest.getInstance("SHA-1").digest(YAML).joinToString("") { "%02x".format(it) }, initial.candidateCommit)
             assertEquals(2, initial.candidateCount)
             assertEquals(3, requests.size)
 
             // An unchanged candidate-file commit reuses the verified local snapshot.
             val cached = transport.fetchCandidateSubscription(workspace)
-            assertEquals(oldCommit, cached.candidateCommit)
+            assertEquals(initial.candidateCommit, cached.candidateCommit)
             assertEquals(2, cached.candidateCount)
             assertEquals(4, requests.size)
 
@@ -179,10 +172,10 @@ class GitHubReadOnlyTransportTest {
             remoteYaml = refreshedYaml
             remoteManifest = manifestFor(refreshedYaml)
             val refreshed = transport.fetchCandidateSubscription(workspace)
-            assertEquals(newCommit, refreshed.candidateCommit)
+            assertEquals(MessageDigest.getInstance("SHA-1").digest(refreshedYaml).joinToString("") { "%02x".format(it) }, refreshed.candidateCommit)
             assertEquals(3, refreshed.candidateCount)
             assertTrue(refreshed.candidateFile.readBytes().contentEquals(refreshedYaml))
-            assertEquals(7, requests.size)
+            assertEquals(6, requests.size)
         } finally {
             workspace.deleteRecursively()
         }
