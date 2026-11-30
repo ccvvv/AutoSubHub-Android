@@ -158,29 +158,9 @@ class GitHubReadOnlyTransport(
         val current = ReceiptStatusVerifier.verify(localBytes, pending, processed)
         if (current.verified) return current
 
-        // Backward compatibility: prove old receipts from the consume commit's parent tree.
-        val historyUrl = "https://api.github.com/repos/$owner/$repository/commits" +
-            "?sha=${encodeQuery(config.dataBranch)}&path=receipts/latest.json&per_page=100&page=1"
-        val history = JSONArray(String(request(historyUrl, GITHUB_JSON), Charsets.UTF_8))
-        for (index in 0 until history.length()) {
-            val item = history.optJSONObject(index) ?: continue
-            if (!item.optJSONObject("commit")?.optString("message", "").orEmpty()
-                    .contains("Consume successfully processed phone receipt")) continue
-            val parents = item.optJSONArray("parents") ?: continue
-            val parent = parents.optJSONObject(0)?.optString("sha").orEmpty()
-            if (!parent.matches(Regex("(?i)^[a-f0-9]{40}$"))) continue
-            val oldUrl = "https://raw.githubusercontent.com/$owner/$repository/$parent/receipts/latest.json"
-            val oldBytes = requestOptional(oldUrl, GITHUB_RAW) ?: continue
-            if (!sha256(oldBytes).equals(digest, true)) continue
-            val oldReceipt = JSONObject(String(oldBytes, Charsets.UTF_8))
-            require(oldReceipt.optString("candidate_commit") == local.optString("candidate_commit")) {
-                "Legacy processed receipt candidate commit mismatch"
-            }
-            return RemoteReceiptStatus(
-                "processed", true, digest, local.optString("candidate_commit"),
-                "Verified from legacy GitHub consume commit history"
-            )
-        }
+        // Do not fall back to the GitHub REST commits API: raw-file verification is
+        // authoritative for current receipts. Legacy history without an immutable
+        // processed/<sha>.json proof remains unverified and is safely retained locally.
         return current
     }
 
@@ -200,35 +180,25 @@ class GitHubReadOnlyTransport(
     }
 
     private fun readLatestReceiptRequired(): LatestReceipt {
-        // Verify the repository and configured branch first. A missing receipt must not
-        // make a nonexistent repository or mistyped branch look like a successful connection.
-        val branchUrl = GitHubBackendEndpoints.branch(config)
-        request(branchUrl, GITHUB_JSON)
-
-        val contentsUrl = GitHubBackendEndpoints.contentsFile(
-            config, "receipts/latest.json", config.dataBranch
-        )
-        val contents = JSONObject(String(request(contentsUrl, GITHUB_JSON), Charsets.UTF_8))
-        val encoded = contents.optString("content", "").replace("\n", "").replace("\r", "").trim()
-        require(encoded.isNotEmpty()) { "GitHub returned an empty latest receipt file" }
-        val receiptBytes = java.util.Base64.getMimeDecoder().decode(encoded)
-        val receipt = JSONObject(String(receiptBytes, Charsets.UTF_8))
+        // Read the public data-branch file directly. This avoids branch, Contents and
+        // commit-history REST calls, which are subject to the unauthenticated API quota.
         val (owner, repository) = config.ownerAndRepository
-        val historyUrl = "https://api.github.com/repos/$owner/$repository/commits" +
-            "?sha=${encodeQuery(config.dataBranch)}&path=receipts/latest.json&per_page=1&page=1"
-        val history = JSONArray(String(request(historyUrl, GITHUB_JSON), Charsets.UTF_8))
-        val receiptCommit = if (history.length() > 0) {
-            history.getJSONObject(0).optString("sha").takeIf { it.isNotBlank() }
-        } else null
+        val url = "https://raw.githubusercontent.com/$owner/$repository/${encodePathSegment(config.dataBranch)}/receipts/latest.json"
+        val bytes = requestOptional(url, GITHUB_RAW)
+            ?: return LatestReceipt(null, null, null, null, null)
+        require(bytes.isNotEmpty()) { "GitHub returned an empty latest receipt file" }
+        val receipt = JSONObject(String(bytes, Charsets.UTF_8))
         return LatestReceipt(
-            // The current Termux receipt schema has no receipt_id field; use its exact-byte SHA256.
-            receiptId = sha256(receiptBytes),
+            receiptId = sha256(bytes),
             candidateCommit = receipt.optString("candidate_commit").takeIf { it.isNotBlank() },
             candidateSha256 = receipt.optString("candidate_sha256").takeIf { it.isNotBlank() },
             status = receipt.optString("status").takeIf { it.isNotBlank() },
-            receiptCommit = receiptCommit
+            receiptCommit = null
         )
     }
+
+    private fun encodePathSegment(value: String): String =
+        java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
     private fun rawBranchUrl(path: String): String {
         val (owner, repository) = config.ownerAndRepository
