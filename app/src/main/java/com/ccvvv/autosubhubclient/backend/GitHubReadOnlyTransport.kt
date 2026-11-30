@@ -48,87 +48,59 @@ class GitHubReadOnlyTransport(
         require(workspace.exists() || workspace.mkdirs()) { "Cannot create candidate workspace" }
         require(workspace.isDirectory) { "Candidate workspace is not a directory" }
 
-        // Resolve the latest queue commit before considering a local snapshot.
-        // Pin the phone queue to the commit that last changed this exact file,
-        // not the data-branch HEAD. Source snapshot metadata and receipt commits
-        // may advance the branch without changing the queue; those commits must
-        // not cause the Android app to re-test the same nodes.
-        val (owner, repository) = config.ownerAndRepository
-        val historyUrl = "https://api.github.com/repos/$owner/$repository/commits" +
-            "?sha=${encodeQuery(config.dataBranch)}&path=${encodeQuery("candidate/subscription.yaml")}&per_page=1&page=1"
-        val history = JSONArray(String(request(historyUrl, GITHUB_JSON), Charsets.UTF_8))
-        val candidateCommit = history.optJSONObject(0)?.optString("sha", "")?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: throw IllegalArgumentException("GitHub has no candidate subscription commit")
-        require(candidateCommit.matches(Regex("(?i)^[a-f0-9]{40}$"))) {
-            "GitHub returned an invalid candidate subscription commit"
-        }
-
-        // Reuse only a fully validated snapshot pinned to this exact candidate-file commit.
-        // Old caches without a matching commit marker are ignored and refreshed below.
-        workspace.listFiles()?.filter { it.isDirectory && it.name.startsWith("candidate-") }
-            ?.sortedByDescending { it.lastModified() }?.forEach { cached ->
-                val yamlFile = File(cached, "subscription.yaml")
-                val manifestFile = File(cached, "manifest.json")
-                val commitFile = File(cached, "candidate-commit.txt")
-                if (!yamlFile.isFile || !manifestFile.isFile || !commitFile.isFile) return@forEach
-                val cachedCommit = runCatching { commitFile.readText(Charsets.UTF_8).trim() }.getOrNull()
-                    ?: return@forEach
-                if (!cachedCommit.equals(candidateCommit, ignoreCase = true)) return@forEach
-                val bytes = runCatching { yamlFile.readBytes() }.getOrNull() ?: return@forEach
-                val hash = sha256(bytes)
-                if (cached.name != "candidate-$hash") return@forEach
-                val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
-                    ?: return@forEach
-                if (manifest.optString("candidate_sha256").lowercase() != hash) return@forEach
-                // A corrupt or incompatible local cache must not block a fresh remote fetch.
-                // Treat validation failures as cache misses and remove only this cache directory.
-                val cacheValid = runCatching {
-                    NodeIdentity.validateManifest(manifest)
-                }.isSuccess
-                if (!cacheValid) {
-                    cached.deleteRecursively()
-                    return@forEach
+        // Read both files from the moving data branch, then validate their relationship.
+        // If the branch advances between the two raw reads, retry instead of caching a
+        // mixed snapshot. No GitHub REST API commit-history request is needed.
+        var lastMismatch: IllegalArgumentException? = null
+        var candidateBytes: ByteArray? = null
+        var manifestBytes: ByteArray? = null
+        var manifest: JSONObject? = null
+        var actualHash = ""
+        repeat(CANDIDATE_SNAPSHOT_ATTEMPTS) {
+            val yaml = request(rawBranchUrl("candidate/subscription.yaml"), GITHUB_RAW)
+            val manifestData = request(rawBranchUrl("candidate/manifest.json"), GITHUB_RAW)
+            try {
+                require(yaml.isNotEmpty()) { "Candidate subscription file is empty" }
+                val text = String(manifestData, Charsets.UTF_8)
+                val parsed = JSONObject(text)
+                val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
+                    .find(text)?.groupValues?.getOrNull(1)
+                val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
+                    ?.let { runCatching { it.intValueExact() }.getOrNull() }
+                require(schemaVersion == 1) { "Unsupported candidate manifest schema (token=$schemaToken)" }
+                val hashToken = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
+                    .find(text)?.groupValues?.getOrNull(1)
+                val expectedHash = hashToken?.lowercase().orEmpty()
+                val hash = sha256(yaml)
+                require(expectedHash.matches(Regex("^[a-f0-9]{64}$")) && expectedHash == hash) {
+                    "Candidate subscription and manifest changed during download or SHA256 does not match"
                 }
-                val nodes = manifest.optJSONArray("nodes") ?: return@forEach
-                val count = nodes.length()
-                if (count <= 0) return@forEach
-                return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, bytes.size, count)
+                NodeIdentity.validateManifest(parsed)
+                candidateBytes = yaml
+                manifestBytes = manifestData
+                manifest = parsed
+                actualHash = hash
+                lastMismatch = null
+                return@repeat
+            } catch (error: IllegalArgumentException) {
+                lastMismatch = error
             }
-
-        fun readSnapshot(path: String): ByteArray = request(
-            rawSnapshotUrl(path, candidateCommit),
-            GITHUB_RAW
-        ).also { require(it.isNotEmpty()) { "Candidate snapshot file is empty: $path" } }
-
-        val candidateBytes = readSnapshot("candidate/subscription.yaml")
-        val manifestBytes = readSnapshot("candidate/manifest.json")
-        val manifestText = String(manifestBytes, Charsets.UTF_8)
-        val manifest = JSONObject(manifestText)
-        // Android's lightweight local-test JSONObject may not expose opt(key) reliably;
-        // read this required scalar directly from the validated JSON text.
-        val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
-            .find(manifestText)?.groupValues?.getOrNull(1)
-        val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
-            ?.let { runCatching { it.intValueExact() }.getOrNull() }
-        require(schemaVersion == 1) {
-            "Unsupported candidate manifest schema (token=$schemaToken)"
         }
-        val hashToken = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
-            .find(manifestText)?.groupValues?.getOrNull(1)
-        val expectedHash = hashToken?.lowercase().orEmpty()
-        val actualHash = sha256(candidateBytes)
-        require(expectedHash.matches(Regex("^[a-f0-9]{64}$")) && expectedHash == actualHash) {
-            "Candidate subscription SHA256 does not match its manifest"
+        if (candidateBytes == null || manifestBytes == null || manifest == null) {
+            throw lastMismatch ?: IllegalStateException("Unable to obtain a consistent candidate snapshot")
         }
-        val nodeArray = manifest.optJSONArray("nodes")
+
+        val yamlBytes = candidateBytes!!
+        val manifestData = manifestBytes!!
+        val parsedManifest = manifest!!
+        val nodeArray = parsedManifest.optJSONArray("nodes")
             ?: throw IllegalArgumentException("Candidate manifest is missing nodes")
-        NodeIdentity.validateManifest(manifest)
         val candidateCount = nodeArray.length()
-        if (candidateCount == 0) {
-            throw IllegalStateException("当前没有新增待测速节点")
-        }
+        if (candidateCount == 0) throw IllegalStateException("当前没有新增待测速节点")
 
+        // Preserve the existing 40-hex candidate_commit contract. This is now a
+        // deterministic content batch ID (SHA-1 of the exact YAML bytes), not a Git commit.
+        val candidateCommit = sha1(yamlBytes)
         val target = File(workspace, "candidate-$actualHash")
         val candidateFile = File(target, "subscription.yaml")
         val manifestFile = File(target, "manifest.json")
@@ -136,8 +108,8 @@ class GitHubReadOnlyTransport(
         val existingIsValid = target.isDirectory &&
             candidateFile.isFile && manifestFile.isFile && commitFile.isFile &&
             sha256(candidateFile.readBytes()) == actualHash &&
-            manifestFile.readBytes().contentEquals(manifestBytes) &&
-            commitFile.readText(Charsets.UTF_8).trim().equals(candidateCommit, ignoreCase = true)
+            manifestFile.readBytes().contentEquals(manifestData) &&
+            commitFile.readText(Charsets.UTF_8).trim() == candidateCommit
         if (!existingIsValid) {
             if (target.exists()) require(target.deleteRecursively()) {
                 "Cannot replace incomplete local candidate snapshot"
@@ -148,8 +120,8 @@ class GitHubReadOnlyTransport(
             }
             require(staging.mkdirs()) { "Cannot create candidate staging directory" }
             try {
-                atomicWrite(File(staging, "subscription.yaml"), candidateBytes)
-                atomicWrite(File(staging, "manifest.json"), manifestBytes)
+                atomicWrite(File(staging, "subscription.yaml"), yamlBytes)
+                atomicWrite(File(staging, "manifest.json"), manifestData)
                 atomicWrite(File(staging, "candidate-commit.txt"), candidateCommit.toByteArray(Charsets.UTF_8))
                 try {
                     java.nio.file.Files.move(
@@ -165,7 +137,7 @@ class GitHubReadOnlyTransport(
         }
         return CandidateSubscriptionBundle(
             candidateCommit, candidateFile, manifestFile, actualHash,
-            candidateBytes.size, candidateCount
+            yamlBytes.size, candidateCount
         )
     }
 
@@ -258,6 +230,16 @@ class GitHubReadOnlyTransport(
         )
     }
 
+    private fun rawBranchUrl(path: String): String {
+        val (owner, repository) = config.ownerAndRepository
+        val encodedBranch = java.net.URLEncoder.encode(config.dataBranch, Charsets.UTF_8.name())
+            .replace("+", "%20")
+        val encodedPath = path.split('/').joinToString("/") {
+            java.net.URLEncoder.encode(it, Charsets.UTF_8.name()).replace("+", "%20")
+        }
+        return "https://raw.githubusercontent.com/$owner/$repository/$encodedBranch/$encodedPath"
+    }
+
     private fun rawSnapshotUrl(path: String, commit: String): String {
         val (owner, repository) = config.ownerAndRepository
         val encodedPath = path.split('/').joinToString("/") {
@@ -335,6 +317,10 @@ class GitHubReadOnlyTransport(
         }
     }
 
+    private fun sha1(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-1").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
@@ -346,6 +332,7 @@ class GitHubReadOnlyTransport(
     companion object {
         private const val MAX_RESPONSE_BYTES = 32 * 1024 * 1024
         private const val REQUEST_ATTEMPTS = 3
+        private const val CANDIDATE_SNAPSHOT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 500L
         private const val GITHUB_JSON = "application/vnd.github+json"
         private const val GITHUB_RAW = "application/vnd.github.raw+json"
