@@ -51,7 +51,7 @@ object PhoneNodeStatusClassifier {
             return if (controlNodeAvailable) "confirmed_dead" else "insufficient_data"
         }
 
-        if (passedApps > 0) return "service_restricted"
+        if (passedApps in 1 until requiredApplicationPasses) return "service_restricted"
         return "temporarily_failed"
     }
 }
