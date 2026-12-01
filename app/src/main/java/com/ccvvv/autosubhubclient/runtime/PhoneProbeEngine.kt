@@ -297,7 +297,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
-                .put("service_timeout_seconds", 3).put("streaming_timeout_seconds", 8)
+                .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
@@ -498,6 +498,21 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     }
 
     private fun checkApp(name: String, target: String, proxy: Proxy): JSONObject {
+        val started = System.nanoTime()
+        val first = checkAppAttempt(name, target, proxy)
+        if (first.optString("status") != "timeout") {
+            return first.put("attempt_count", 1)
+                .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+        }
+        // Retry only transient timeouts once; policy/HTTP rejections are not retried.
+        val second = checkAppAttempt(name, target, proxy)
+        return second.put("attempt_count", 2)
+            .put("retry_reason", "first_attempt_timeout")
+            .put("first_attempt", first)
+            .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+    }
+
+    private fun checkAppAttempt(name: String, target: String, proxy: Proxy): JSONObject {
         val start = System.nanoTime()
         var active: HttpURLConnection? = null
         return try {
@@ -506,7 +521,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             while (true) {
                 c = url.openConnection(proxy) as HttpURLConnection
                 active = c
-                c.instanceFollowRedirects = false; c.connectTimeout = 3000; c.readTimeout = 3000
+                c.instanceFollowRedirects = false; c.connectTimeout = 5000; c.readTimeout = 5000
                 c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
                 val code = c.responseCode
                 if (code in REDIRECTS && redirects < 8 && c.getHeaderField("Location") != null) {
