@@ -22,7 +22,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Native port of the Termux probe: five-site gate, six streaming checks, 5 MiB download. */
+/** Native phone probe: nine application checks, independent streaming checks, and transfer validation. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
@@ -142,15 +142,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
                             stage = "download"
                             stageStart = System.nanoTime()
+                            val transferBytes = if (appPassed.size >= 3) 5242880L else 262144L
+                            row.put("download_probe_bytes", transferBytes)
                             val downloadResult = try {
-                                val (bytes, seconds) = download(proxy)
+                                val (bytes, seconds) = download(proxy, transferBytes)
                                 val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
                                 val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
-                                row.put("downloaded_bytes", bytes).put("expected_download_bytes", 5242880)
+                                row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                                     .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
                                     .put("speed_category", category)
                                 JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
-                                    .put("expected_download_bytes", 5242880).put("elapsed_seconds", seconds)
+                                    .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
                                     .put("download_speed_bps", speed).put("speed_category", category)
                             } catch (e: Exception) {
                                 JSONObject().put("status", classifyProbeException(e))
@@ -597,25 +599,25 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return JSONObject().put("status", status).put("confidence", confidence).put("detail", detail).put("http_status", code)
     }
 
-    private fun download(proxy: Proxy): Pair<Long, Double> {
-        val c = URL("https://speed.cloudflare.com/__down?bytes=5242880").openConnection(proxy) as HttpURLConnection
+    private fun download(proxy: Proxy, expectedBytes: Long = 5242880L): Pair<Long, Double> {
+        val c = URL("https://speed.cloudflare.com/__down?bytes=$expectedBytes").openConnection(proxy) as HttpURLConnection
         c.connectTimeout = 5000; c.readTimeout = 5000
         c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1"); c.setRequestProperty("Accept-Encoding", "identity")
         val start = System.nanoTime()
         try {
             check(c.responseCode == 200) { "下载测速 HTTP " + c.responseCode }
             val length = c.getHeaderField("Content-Length")?.toLongOrNull()
-            if (length != null) check(length >= 5242880)
+            if (length != null) check(length >= expectedBytes)
             var bytes = 0L
             c.inputStream.use { input ->
                 val buffer = ByteArray(65536)
-                while (bytes < 5242880) {
-                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), 5242880 - bytes).toInt())
+                while (bytes < expectedBytes) {
+                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), expectedBytes - bytes).toInt())
                     if (n < 0) break
                     bytes += n
                 }
             }
-            check(bytes == 5242880L) { "下载不完整：$bytes/5242880" }
+            check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
             return bytes to ((System.nanoTime() - start) / 1_000_000_000.0)
         } finally { c.disconnect() }
     }
