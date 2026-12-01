@@ -11,7 +11,7 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "confirmed_dead",
             PhoneNodeStatusClassifier.classify(
-                delayPassCounts = listOf(0, 0),
+                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
@@ -37,7 +37,7 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "temporarily_failed",
             PhoneNodeStatusClassifier.classify(
-                delayPassCounts = listOf(0),
+                delayTransportFailureCounts = listOf(5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
