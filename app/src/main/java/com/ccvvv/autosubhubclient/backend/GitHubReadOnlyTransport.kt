@@ -145,6 +145,42 @@ class GitHubReadOnlyTransport(
      * Reconcile a saved local receipt against GitHub's authoritative pending file or
      * immutable processed/<sha>.json record. Local flags are never treated as proof.
      */
+    /** Loads the newest complete, hash-verified candidate snapshot without network access. */
+    fun loadLatestLocalCandidateSnapshot(workspace: File): CandidateSubscriptionBundle {
+        require(workspace.isDirectory) { "请先点击“下载待测池快照”" }
+        val candidates = workspace.listFiles()
+            ?.filter { it.isDirectory && it.name.matches(Regex("^candidate-[a-f0-9]{64}$")) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        for (directory in candidates) {
+            val yamlFile = File(directory, "subscription.yaml")
+            val manifestFile = File(directory, "manifest.json")
+            val commitFile = File(directory, "candidate-commit.txt")
+            if (!yamlFile.isFile || !manifestFile.isFile || !commitFile.isFile) continue
+            val yaml = yamlFile.readBytes()
+            val manifestBytes = manifestFile.readBytes()
+            val hash = sha256(yaml)
+            if (directory.name != "candidate-$hash") continue
+            val text = String(manifestBytes, Charsets.UTF_8)
+            val parsed = runCatching { JSONObject(text) }.getOrNull() ?: continue
+            val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
+                .find(text)?.groupValues?.getOrNull(1)
+            val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
+                ?.let { runCatching { it.intValueExact() }.getOrNull() }
+            if (schemaVersion != 1) continue
+            val expectedHash = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
+                .find(text)?.groupValues?.getOrNull(1)?.lowercase()
+            if (expectedHash != hash) continue
+            if (runCatching { NodeIdentity.validateManifest(parsed) }.isFailure) continue
+            val count = parsed.optJSONArray("nodes")?.length() ?: continue
+            if (count <= 0) continue
+            val candidateCommit = sha1(yaml)
+            if (commitFile.readText(Charsets.UTF_8).trim() != candidateCommit) continue
+            return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, yaml.size, count)
+        }
+        throw IllegalStateException("没有可用的本地待测池快照，请先联网下载并校验快照")
+    }
+
     fun inspectLocalReceipt(receiptFile: File): RemoteReceiptStatus {
         require(receiptFile.isFile) { "本地回执文件不存在" }
         val localBytes = receiptFile.readBytes()
