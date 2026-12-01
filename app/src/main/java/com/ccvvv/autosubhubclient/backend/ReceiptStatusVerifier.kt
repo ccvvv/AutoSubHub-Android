@@ -20,8 +20,8 @@ object ReceiptStatusVerifier {
     ): RemoteReceiptStatus {
         require(localReceiptBytes.isNotEmpty()) { "Local receipt is empty" }
         val local = JSONObject(String(localReceiptBytes, Charsets.UTF_8))
-        require(local.optInt("schema_version") == 1 && local.optString("status") == "completed") {
-            "Local receipt is not a completed schema-v1 receipt"
+        require(local.optInt("schema_version") in setOf(1, 2) && local.optString("status") == "completed") {
+            "Local receipt is not a completed schema-v1/v2 receipt"
         }
         val digest = sha256(localReceiptBytes)
         val candidate = local.optString("candidate_commit").takeIf { it.isNotBlank() }
