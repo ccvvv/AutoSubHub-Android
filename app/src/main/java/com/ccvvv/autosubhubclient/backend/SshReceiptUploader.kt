@@ -66,11 +66,19 @@ class SshReceiptUploader(
         val manifestNames = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("name") }
         val nodeIds = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("node_id") }
         val resultIds = (0 until results.length()).map { results.getJSONObject(it).getString("node_id") }
+        val resultStatuses = (0 until results.length()).map { results.getJSONObject(it).getString("status") }
+        val allowedStatuses = setOf(
+            "passed", "failed", "temporarily_failed", "service_restricted",
+            "test_error", "insufficient_data", "confirmed_dead"
+        )
         require(manifestNames.all { it.isNotBlank() } &&
             manifestNames.size == manifestNames.toSet().size &&
             nodeIds.size == nodeIds.toSet().size &&
             resultIds.size == resultIds.toSet().size && resultIds.toSet() == nodeIds.toSet()) {
             "manifest 和测速结果节点映射不完整或重复"
+        }
+        require(resultStatuses.all { it in allowedStatuses }) {
+            "回执包含未知节点状态，拒绝上传"
         }
 
         // Upload every complete receipt regardless of node outcomes. Auto treats
