@@ -290,7 +290,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
-            val receipt = JSONObject().put("schema_version", 1).put("status", if (ordered.size == names.size) "completed" else "partial")
+            val receipt = JSONObject().put("schema_version", 2).put("status", if (ordered.size == names.size) "completed" else "partial")
                 .put("task_id", task).put("created_at", now).put("completed_at", now)
                 .put("candidate_sha256", hash).put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
