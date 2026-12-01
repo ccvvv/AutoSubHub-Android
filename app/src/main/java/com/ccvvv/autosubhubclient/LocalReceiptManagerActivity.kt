@@ -131,6 +131,39 @@ class LocalReceiptManagerActivity : Activity() {
         }
     }
 
+    @Deprecated("Use Activity Result APIs when modernizing this screen")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_EXPORT_RECEIPT) return
+        val dir = pendingExportDir
+        pendingExportDir = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null || dir == null) return
+        executor.execute {
+            val result = runCatching {
+                val entries = listOf("receipt.json", "receipt.manifest.json", "receipt.candidate.yaml")
+                contentResolver.openOutputStream(uri, "w")?.use { output ->
+                    ZipOutputStream(output).use { zip ->
+                        entries.forEach { name ->
+                            val source = File(dir, name)
+                            check(source.isFile) { "导出期间文件缺失：$name" }
+                            zip.putNextEntry(ZipEntry(name))
+                            source.inputStream().use { input -> input.copyTo(zip) }
+                            zip.closeEntry()
+                        }
+                    }
+                } ?: error("无法打开目标文件")
+            }
+            runOnUiThread {
+                Toast.makeText(
+                    this@LocalReceiptManagerActivity,
+                    if (result.isSuccess) "回执 ZIP 导出成功；本地原始文件和上传状态未改变" else "导出失败：" + (result.exceptionOrNull()?.message ?: "未知错误"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     override fun onDestroy() {
         executor.shutdownNow()
         super.onDestroy()
