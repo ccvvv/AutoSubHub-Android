@@ -60,6 +60,34 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
+    fun twoApplicationsAndSuccessfulTransferAreServiceRestricted() {
+        val statuses = listOf("passed", "passed") + List(7) { "connection_failed" }
+        assertEquals(
+            "service_restricted",
+            PhoneNodeStatusClassifier.classify(
+                delayTransportFailureCounts = listOf(0),
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = false
+            )
+        )
+    }
+
+    @Test
+    fun threeApplicationsButFailedFullTransferIsRetryable() {
+        val statuses = listOf("passed", "passed", "passed") + List(6) { "connection_failed" }
+        assertEquals(
+            "temporarily_failed",
+            PhoneNodeStatusClassifier.classify(
+                delayTransportFailureCounts = listOf(0),
+                applicationStatuses = statuses,
+                downloadStatus = "timeout",
+                controlNodeAvailable = true
+            )
+        )
+    }
+
+    @Test
     fun threeApplicationsAndCompleteTransferPass() {
         val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
         assertEquals(
