@@ -10,6 +10,10 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.net.URL
 import android.util.Log
 import java.security.MessageDigest
@@ -86,57 +90,97 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                     batch.forEach { name ->
                         val row = JSONObject().put("node_id", ids[name])
-                            .put("status", "failed").put("download_speed_bps", 0)
+                            .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
                         try {
                             var stageStart = System.nanoTime()
                             select(api, secret, selector, name)
                             stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+
                             stage = "delay_test"
                             stageStart = System.nanoTime()
                             val delayResult = testDelay(api, secret, name)
                             stageTimes.put("delay_test_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                             row.put("delay_test", delayResult)
-                            if (delayResult.optString("status") != "passed") {
-                                row.put("failure_stage", "delay_test")
-                            } else {
-                                stage = "application_checks"
-                                stageStart = System.nanoTime()
-                                val appTargets = linkedMapOf(
-                                    "youtube" to "https://www.youtube.com/",
-                                    "telegram" to "https://web.telegram.org/",
-                                    "google" to "https://www.google.com/generate_204",
-                                    "chatgpt" to "https://chatgpt.com/",
-                                    "github" to "https://github.com/"
-                                )
-                                val apps = JSONObject()
-                                appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
-                                stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                                val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
-                                row.put("application_checks", apps).put("application_gate",
-                                    JSONObject().put("required_passes", 1).put("passed_count", appPassed.size)
-                                        .put("passed_services", JSONArray(appPassed))
-                                        .put("status", if (appPassed.isNotEmpty()) "passed" else "failed"))
 
-                                if (appPassed.isEmpty()) row.put("failure_stage", "application_checks")
-                                else {
-                                    stage = "download"
-                                    stageStart = System.nanoTime()
-                                    val (bytes, seconds) = download(proxy)
-                                    stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                                    val speed = (bytes / seconds).toLong()
-                                    val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
-                                    row.put("downloaded_bytes", bytes).put("expected_download_bytes", 5242880)
-                                        .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                                        .put("speed_category", category).put("status", if (category == "rejected") "failed" else "pending_streaming")
-                                    if (category == "rejected") row.put("failure_stage", "download_threshold")
-                                }
+                            var retryDelayResult: JSONObject? = null
+                            if (delayResult.optString("status") != "passed") {
+                                stage = "delay_test_retry"
+                                Thread.sleep(350)
+                                select(api, secret, selector, name)
+                                stageStart = System.nanoTime()
+                                retryDelayResult = testDelay(api, secret, name)
+                                stageTimes.put("delay_test_retry_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                                row.put("delay_test_retry", retryDelayResult)
+                            } else {
+                                row.put("delay_test_retry", JSONObject().put("status", "skipped")
+                                    .put("reason", "first delay round passed"))
                             }
+
+                            stage = "application_checks"
+                            stageStart = System.nanoTime()
+                            val appTargets = linkedMapOf(
+                                "youtube" to "https://www.youtube.com/",
+                                "telegram" to "https://web.telegram.org/",
+                                "google" to "https://www.google.com/generate_204",
+                                "chatgpt" to "https://chatgpt.com/",
+                                "github" to "https://github.com/",
+                                "wikipedia" to "https://www.wikipedia.org/",
+                                "discord" to "https://discord.com/",
+                                "reddit" to "https://www.reddit.com/",
+                                "x" to "https://x.com/"
+                            )
+                            val apps = JSONObject()
+                            appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
+                            stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                            val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
+                            row.put("application_checks", apps).put("application_gate",
+                                JSONObject().put("required_passes", 3).put("passed_count", appPassed.size)
+                                    .put("passed_services", JSONArray(appPassed))
+                                    .put("status", if (appPassed.size >= 3) "passed" else "insufficient"))
+
+                            stage = "download"
+                            stageStart = System.nanoTime()
+                            val downloadResult = try {
+                                val (bytes, seconds) = download(proxy)
+                                val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
+                                val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
+                                row.put("downloaded_bytes", bytes).put("expected_download_bytes", 5242880)
+                                    .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
+                                    .put("speed_category", category)
+                                JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
+                                    .put("expected_download_bytes", 5242880).put("elapsed_seconds", seconds)
+                                    .put("download_speed_bps", speed).put("speed_category", category)
+                            } catch (e: Exception) {
+                                JSONObject().put("status", classifyProbeException(e))
+                                    .put("error_type", e.javaClass.simpleName)
+                                    .put("error_message", e.message.orEmpty().take(500))
+                            }
+                            stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                            row.put("download_check", downloadResult)
+
+                            val delayFailureCounts = JSONArray()
+                                .put(delayTransportFailureCount(delayResult))
+                            if (retryDelayResult != null) {
+                                delayFailureCounts.put(delayTransportFailureCount(retryDelayResult))
+                            }
+                            row.put("delay_transport_failure_counts", delayFailureCounts)
+                            val appStatuses = appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" }
+                            val status = PhoneNodeStatusClassifier.classify(
+                                delayTransportFailureCounts.toIntList(),
+                                appStatuses,
+                                downloadResult.optString("status", "test_error"),
+                                controlNodeAvailable = false
+                            )
+                            row.put("status", status)
                         } catch (e: ProbeInfrastructureException) {
                             throw e
                         } catch (e: Exception) {
-                            row.put("error", e.javaClass.simpleName)
+                            row.put("status", "test_error")
+                                .put("error", e.javaClass.simpleName)
+                                .put("error_message", e.message.orEmpty().take(500))
+                                .put("download_check", JSONObject().put("status", "test_error"))
                                 .put("failure_stage", stage)
                         }
                         row.put("stage_timings_ms", stageTimes)
@@ -149,6 +193,27 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 })
             }
             futures.forEach { it.get() }
+            val controlNodeAvailable = synchronized(results) {
+                results.any { it.optString("status") == "passed" }
+            }
+            synchronized(results) {
+                results.forEach { row ->
+                    val delayCounts = row.optJSONArray("delay_transport_failure_counts")
+                    val apps = row.optJSONObject("application_checks")
+                    val downloadCheck = row.optJSONObject("download_check")
+                    if (delayCounts != null && apps != null && downloadCheck != null) {
+                        val appNames = listOf("youtube", "telegram", "google", "chatgpt", "github",
+                            "wikipedia", "discord", "reddit", "x")
+                        val appStatuses = appNames.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" }
+                        row.put("status", PhoneNodeStatusClassifier.classify(
+                            delayCounts.toIntList(),
+                            appStatuses,
+                            downloadCheck.optString("status", "test_error"),
+                            controlNodeAvailable
+                        )).put("control_node_available", controlNodeAvailable)
+                    }
+                }
+            }
             process?.destroy()
             if (process?.isAlive == true) process?.destroyForcibly()
             process = null
