@@ -449,7 +449,7 @@ class MainActivity : Activity() {
         }
         root.addView(probeStatus)
         val formalProbeButton = Button(this).apply {
-            text = "开始正式测速（生成本地回执）"
+            text = "使用本地快照正式测速（生成本地回执）"
             setOnClickListener {
                 val config = try {
                     BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
@@ -460,12 +460,12 @@ class MainActivity : Activity() {
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 isEnabled = false
-                probeStatus.text = "正在准备正式测速；并发 $workers"
-                appendMihomoLog("开始正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
+                appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
-                        val candidate = transport.fetchCandidateSubscription(File(filesDir, "candidate-subscriptions"))
+                        val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             runOnUiThread {
