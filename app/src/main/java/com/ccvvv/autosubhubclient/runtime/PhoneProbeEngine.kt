@@ -170,7 +170,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             row.put("delay_transport_failure_counts", delayFailureCounts)
                             val appStatuses = appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" }
                             val status = PhoneNodeStatusClassifier.classify(
-                                delayTransportFailureCounts.toIntList(),
+                                delayFailureCounts.toIntList(),
                                 appStatuses,
                                 downloadResult.optString("status", "test_error"),
                                 controlNodeAvailable = false
