@@ -73,9 +73,8 @@ class SshReceiptUploader(
             "manifest 和测速结果节点映射不完整或重复"
         }
 
-        // Upload every complete receipt, including batches where all nodes failed.
-        // The backend records failures as completed probe results while leaving
-        // final/latest.yaml untouched when no node passes the publication gates.
+        // Upload every complete receipt regardless of node outcomes. Auto treats
+        // only an explicit confirmed_dead result as a removal instruction.
 
         val receiptId = receipt.optString("task_id").ifBlank { UUID.randomUUID().toString() }
         val (owner, repoName) = config.ownerAndRepository
