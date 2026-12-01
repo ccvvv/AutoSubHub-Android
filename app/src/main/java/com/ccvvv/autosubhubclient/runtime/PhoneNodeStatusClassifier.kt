@@ -14,7 +14,7 @@ object PhoneNodeStatusClassifier {
     )
 
     fun classify(
-        delayPassCounts: List<Int>,
+        delayTransportFailureCounts: List<Int>,
         applicationStatuses: List<String>,
         downloadStatus: String,
         controlNodeAvailable: Boolean,
@@ -26,7 +26,8 @@ object PhoneNodeStatusClassifier {
             return "passed"
         }
 
-        if (applicationStatuses.any { it == "service_restricted" || it == "http_rejected" }) {
+        if (applicationStatuses.any { it == "service_restricted" || it == "http_rejected" } ||
+            downloadStatus == "service_restricted" || downloadStatus == "http_rejected") {
             return "service_restricted"
         }
 
@@ -38,7 +39,10 @@ object PhoneNodeStatusClassifier {
             return "test_error"
         }
 
-        val repeatedDelayFailure = delayPassCounts.size >= 2 && delayPassCounts.all { it == 0 }
+        // Each round must independently fail all five connectivity URLs with
+        // transport timeouts; HTTP rejections do not count as node death.
+        val repeatedDelayFailure = delayTransportFailureCounts.size >= 2 &&
+            delayTransportFailureCounts.all { it == 5 }
         val allApplicationsTransportFailed = applicationStatuses.size == 9 &&
             applicationStatuses.all { it in transportFailures }
         val transferTransportFailed = downloadStatus in transportFailures
