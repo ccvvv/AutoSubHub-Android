@@ -441,6 +441,37 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
     }
 
+    private fun delayTransportFailureCount(result: JSONObject): Int {
+        val checks = result.optJSONObject("checks") ?: return 0
+        return checks.keys().asSequence().count {
+            checks.optJSONObject(it)?.optString("error") == "node_timeout_or_unreachable"
+        }
+    }
+
+    private fun classifyProbeException(error: Throwable): String {
+        val message = error.message.orEmpty()
+        val httpCode = Regex("""HTTP\\s+(\\d{3})""").find(message)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (httpCode == 403 || httpCode == 429) return "service_restricted"
+        if (httpCode != null) return "http_rejected"
+        if (message.contains("redirected to unexpected host", true) ||
+            message.contains("content type invalid", true) ||
+            message.contains("empty body", true)) return "http_rejected"
+
+        var current: Throwable? = error
+        while (current != null) {
+            when (current) {
+                is SocketTimeoutException -> return "timeout"
+                is UnknownHostException -> return "dns_failed"
+                is SSLException -> return "tls_failed"
+                is SocketException -> return "connection_failed"
+            }
+            current = current.cause
+        }
+        if (message.contains("下载不完整")) return "incomplete"
+        return "test_error"
+    }
+
     private fun select(api: String, secret: String, group: String, name: String) {
         apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
         val selected = JSONObject(String(apiCall("$api/proxies/$group", secret, "GET"), Charsets.UTF_8))
@@ -481,12 +512,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 } else break
             }
             val code = c.responseCode
-            check(code == if (name == "google") 204 else 200) { "$name returned HTTP $code" }
+            val expectedCode = if (name == "google") 204 else 200
+            if (code != expectedCode) {
+                val resultStatus = if (code == 403 || code == 429) "service_restricted" else "http_rejected"
+                active?.disconnect()
+                return JSONObject().put("status", resultStatus).put("http_status", code)
+                    .put("error_type", "http_rejected")
+                    .put("error_message", "$name returned HTTP $code")
+                    .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+            }
             val host = url.host.removePrefix("www.").lowercase()
             val original = URL(target).host.removePrefix("www.").lowercase()
-            val allowed = mapOf("youtube" to setOf("youtube.com", "youtube-nocookie.com"),
-                "telegram" to setOf("telegram.org"), "google" to setOf("google.com"),
-                "chatgpt" to setOf("chatgpt.com", "openai.com"), "github" to setOf("github.com"))[name].orEmpty()
+            val allowed = mapOf(
+                "youtube" to setOf("youtube.com", "youtube-nocookie.com"),
+                "telegram" to setOf("telegram.org"),
+                "google" to setOf("google.com"),
+                "chatgpt" to setOf("chatgpt.com", "openai.com"),
+                "github" to setOf("github.com"),
+                "wikipedia" to setOf("wikipedia.org"),
+                "discord" to setOf("discord.com"),
+                "reddit" to setOf("reddit.com"),
+                "x" to setOf("x.com", "twitter.com")
+            )[name].orEmpty()
             check(host == original || host.endsWith(".$original") || allowed.any { host == it || host.endsWith(".$it") }) {
                 "$name redirected to unexpected host: $host"
             }
@@ -502,7 +549,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             result
         } catch (e: Exception) {
             active?.disconnect()
-            JSONObject().put("status", "failed").put("error", e.javaClass.simpleName)
+            JSONObject().put("status", classifyProbeException(e))
+                .put("error", e.javaClass.simpleName)
+                .put("error_type", e.javaClass.simpleName)
+                .put("error_message", e.message.orEmpty().take(500))
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
         }
     }
