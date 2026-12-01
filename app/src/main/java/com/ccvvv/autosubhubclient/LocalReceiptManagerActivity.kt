@@ -168,4 +168,8 @@ class LocalReceiptManagerActivity : Activity() {
         executor.shutdownNow()
         super.onDestroy()
     }
+
+    companion object {
+        private const val REQUEST_EXPORT_RECEIPT = 4107
+    }
 }
