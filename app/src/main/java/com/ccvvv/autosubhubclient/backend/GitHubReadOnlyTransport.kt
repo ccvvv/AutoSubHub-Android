@@ -101,39 +101,38 @@ class GitHubReadOnlyTransport(
         // Preserve the existing 40-hex candidate_commit contract. This is now a
         // deterministic content batch ID (SHA-1 of the exact YAML bytes), not a Git commit.
         val candidateCommit = sha1(yamlBytes)
-        val target = File(workspace, "candidate-$actualHash")
+        val target = File(workspace, "current")
         val candidateFile = File(target, "subscription.yaml")
         val manifestFile = File(target, "manifest.json")
         val commitFile = File(target, "candidate-commit.txt")
-        val existingIsValid = target.isDirectory &&
-            candidateFile.isFile && manifestFile.isFile && commitFile.isFile &&
-            sha256(candidateFile.readBytes()) == actualHash &&
-            manifestFile.readBytes().contentEquals(manifestData) &&
-            commitFile.readText(Charsets.UTF_8).trim() == candidateCommit
-        if (!existingIsValid) {
+        val staging = File(workspace, ".current.tmp")
+        if (staging.exists()) require(staging.deleteRecursively()) {
+            "Cannot remove interrupted candidate staging directory"
+        }
+        require(staging.mkdirs()) { "Cannot create candidate staging directory" }
+        try {
+            atomicWrite(File(staging, "subscription.yaml"), yamlBytes)
+            atomicWrite(File(staging, "manifest.json"), manifestData)
+            atomicWrite(File(staging, "candidate-commit.txt"), candidateCommit.toByteArray(Charsets.UTF_8))
             if (target.exists()) require(target.deleteRecursively()) {
-                "Cannot replace incomplete local candidate snapshot"
+                "Cannot replace previous local candidate snapshot"
             }
-            val staging = File(workspace, ".candidate-$actualHash.tmp")
-            if (staging.exists()) require(staging.deleteRecursively()) {
-                "Cannot remove interrupted candidate staging directory"
-            }
-            require(staging.mkdirs()) { "Cannot create candidate staging directory" }
             try {
-                atomicWrite(File(staging, "subscription.yaml"), yamlBytes)
-                atomicWrite(File(staging, "manifest.json"), manifestData)
-                atomicWrite(File(staging, "candidate-commit.txt"), candidateCommit.toByteArray(Charsets.UTF_8))
-                try {
-                    java.nio.file.Files.move(
-                        staging.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                    )
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    java.nio.file.Files.move(staging.toPath(), target.toPath())
-                }
-            } finally {
-                if (staging.exists()) staging.deleteRecursively()
+                java.nio.file.Files.move(
+                    staging.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(staging.toPath(), target.toPath())
             }
+            // Remove legacy hash-named snapshots so only the single current snapshot remains.
+            workspace.listFiles().orEmpty()
+                .filter { it.isDirectory && it.name.matches(Regex("^candidate-[a-f0-9]{64}$")) }
+                .forEach { oldSnapshot ->
+                    require(oldSnapshot.deleteRecursively()) { "Cannot remove legacy candidate snapshot" }
+                }
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
         }
         return CandidateSubscriptionBundle(
             candidateCommit, candidateFile, manifestFile, actualHash,
@@ -145,40 +144,40 @@ class GitHubReadOnlyTransport(
      * Reconcile a saved local receipt against GitHub's authoritative pending file or
      * immutable processed/<sha>.json record. Local flags are never treated as proof.
      */
-    /** Loads the newest complete, hash-verified candidate snapshot without network access. */
+    /** Loads the single complete, hash-verified local candidate snapshot without network access. */
     fun loadLatestLocalCandidateSnapshot(workspace: File): CandidateSubscriptionBundle {
-        require(workspace.isDirectory) { "请先点击“下载待测池快照”" }
-        val candidates = workspace.listFiles()
-            ?.filter { it.isDirectory && it.name.matches(Regex("^candidate-[a-f0-9]{64}$")) }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
-        for (directory in candidates) {
-            val yamlFile = File(directory, "subscription.yaml")
-            val manifestFile = File(directory, "manifest.json")
-            val commitFile = File(directory, "candidate-commit.txt")
-            if (!yamlFile.isFile || !manifestFile.isFile || !commitFile.isFile) continue
-            val yaml = yamlFile.readBytes()
-            val manifestBytes = manifestFile.readBytes()
-            val hash = sha256(yaml)
-            if (directory.name != "candidate-$hash") continue
-            val text = String(manifestBytes, Charsets.UTF_8)
-            val parsed = runCatching { JSONObject(text) }.getOrNull() ?: continue
-            val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
-                .find(text)?.groupValues?.getOrNull(1)
-            val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
-                ?.let { runCatching { it.intValueExact() }.getOrNull() }
-            if (schemaVersion != 1) continue
-            val expectedHash = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
-                .find(text)?.groupValues?.getOrNull(1)?.lowercase()
-            if (expectedHash != hash) continue
-            if (runCatching { NodeIdentity.validateManifest(parsed) }.isFailure) continue
-            val count = parsed.optJSONArray("nodes")?.length() ?: continue
-            if (count <= 0) continue
-            val candidateCommit = sha1(yaml)
-            if (commitFile.readText(Charsets.UTF_8).trim() != candidateCommit) continue
-            return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, yaml.size, count)
+        val directory = File(workspace, "current")
+        require(directory.isDirectory) { "未找到本地快照，请先下载待测池快照" }
+        val yamlFile = File(directory, "subscription.yaml")
+        val manifestFile = File(directory, "manifest.json")
+        val commitFile = File(directory, "candidate-commit.txt")
+        require(yamlFile.isFile && manifestFile.isFile && commitFile.isFile) {
+            "本地快照不完整，请重新下载待测池快照"
         }
-        throw IllegalStateException("没有可用的本地待测池快照，请先联网下载并校验快照")
+        val yaml = yamlFile.readBytes()
+        val manifestBytes = manifestFile.readBytes()
+        val hash = sha256(yaml)
+        require(hash.matches(Regex("^[a-f0-9]{64}$"))) { "本地快照 SHA-256 无效，请重新下载" }
+        val text = String(manifestBytes, Charsets.UTF_8)
+        val parsed = runCatching { JSONObject(text) }.getOrElse {
+            throw IllegalStateException("本地快照 manifest 无效，请重新下载", it)
+        }
+        val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
+            .find(text)?.groupValues?.getOrNull(1)
+        val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
+            ?.let { runCatching { it.intValueExact() }.getOrNull() }
+        require(schemaVersion == 1) { "本地快照 schema 不受支持，请重新下载" }
+        val expectedHash = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
+            .find(text)?.groupValues?.getOrNull(1)?.lowercase()
+        require(expectedHash == hash) { "本地快照校验失败，请重新下载" }
+        NodeIdentity.validateManifest(parsed)
+        val count = parsed.optJSONArray("nodes")?.length() ?: 0
+        require(count > 0) { "本地快照没有待测速节点，请重新下载" }
+        val candidateCommit = sha1(yaml)
+        require(commitFile.readText(Charsets.UTF_8).trim() == candidateCommit) {
+            "本地快照批次标识不匹配，请重新下载"
+        }
+        return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, yaml.size, count)
     }
 
     fun inspectLocalReceipt(receiptFile: File): RemoteReceiptStatus {
