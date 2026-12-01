@@ -266,12 +266,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         // Each worker only tests its own modulo-partitioned batch. Keep its
         // selector limited to that batch instead of repeating all 2,285 names
         // on one enormous YAML flow line for every worker.
-        val groups = (0 until workers).joinToString("\n") { i ->
-            val batch = names.filterIndexed { index, _ -> index % workers == i }
+        val activeWorkers = minOf(workers, names.size)
+        val groups = (0 until activeWorkers).joinToString("\n") { i ->
+            val batch = names.filterIndexed { index, _ -> index % activeWorkers == i }
             val proxyEntries = batch.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
             "  - name: PHONE-%02d\n    type: select\n    proxies:\n%s".format(i, proxyEntries)
         }
-        val listeners = (0 until workers).joinToString("\n") { i ->
+        val listeners = (0 until activeWorkers).joinToString("\n") { i ->
             "  - name: phone-%02d\n    type: mixed\n    listen: 127.0.0.1\n    port: %d\n    proxy: PHONE-%02d".format(i, base + i, i)
         }
         return candidate.trimEnd() + "\n" + "allow-lan: false\nmode: rule\nlog-level: error\nipv6: false\n" +
