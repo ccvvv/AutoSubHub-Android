@@ -217,7 +217,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             process?.destroy()
             if (process?.isAlive == true) process?.destroyForcibly()
             process = null
-            val basePassed = synchronized(results) { results.filter { it.optString("status") == "pending_streaming" } }
+            val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
@@ -255,8 +255,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     val row = results.first { it.optString("node_id") == ids[name] }
                                     row.put("streaming_checks", streams).put("streaming_verdict", if (yes > 0) "passed" else "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (yes > 0) "passed" else "failed"))
-                                        .put("status", if (yes > 0) "passed" else "failed")
-                                    if (yes == 0) row.put("failure_stage", "streaming_checks") else row.remove("failure_stage")
+                                         
+                                    if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
                                 onProgress("流媒体进度：" + streamProgress.incrementAndGet() + "/" + streamNames.size + "，当前节点：" + name)
                             })
@@ -270,7 +270,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                         .put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
-                                        .put("status", "failed").put("failure_stage", "streaming_checks")
+                                         
                                 }
                             }
                         }
@@ -283,6 +283,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
+            val passedCount = ordered.count { it.optString("status") == "passed" }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
             val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
@@ -295,20 +296,24 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 3).put("streaming_timeout_seconds", 8)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1)
+                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
                     .put("microsoft", "https://www.msftconnecttest.com/connecttest.txt")
                     .put("apple", "http://captive.apple.com/hotspot-detect.html")
                     .put("github", "https://github.com/"))
-                .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
-                    .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/").put("github", "https://github.com/"))
+                 .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
+                    .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
+                    .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
+                    .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
+                    .put("x", "https://x.com/"))
                 .put("download_url", "https://speed.cloudflare.com/__down?bytes=5242880").put("max_download_bytes", 5242880)
                 .put("streaming_urls", JSONObject().put("netflix", "https://www.netflix.com/title/80018499")
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
-                .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", high + normal).put("failed", ordered.size - high - normal).put("high", high).put("normal", normal))
+                 .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
@@ -317,7 +322,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
-            return Outcome(task, receiptFile, ordered.size, names.size, high + normal, high, normal,
+            return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             pool.shutdownNow()
@@ -326,6 +331,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             config.delete()
         }
     }
+
+    private fun JSONArray.toIntList(): List<Int> =
+        (0 until length()).map { optInt(it, 0) }
 
     private fun makeConfig(candidate: String, names: List<String>, workers: Int, apiPort: Int, base: Int, secret: String): String {
         // Each worker only tests its own modulo-partitioned batch. Keep its
