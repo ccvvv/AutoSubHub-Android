@@ -450,7 +450,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     private fun classifyProbeException(error: Throwable): String {
         val message = error.message.orEmpty()
-        val httpCode = Regex("""HTTP\\s+(\\d{3})""").find(message)
+        val httpCode = Regex("""HTTP\s+(\d{3})""").find(message)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (httpCode == 403 || httpCode == 429) return "service_restricted"
         if (httpCode != null) return "http_rejected"
