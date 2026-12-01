@@ -1,6 +1,7 @@
 package com.ccvvv.autosubhubclient
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,11 +13,14 @@ import com.ccvvv.autosubhubclient.backend.BackendConfig
 import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.concurrent.Executors
 
 class LocalReceiptManagerActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var list: LinearLayout
+    private var pendingExportDir: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +57,24 @@ class LocalReceiptManagerActivity : Activity() {
             card.addView(TextView(this).apply {
                 text = "任务：${dir.name}\n回执：${receipt.length()} 字节\n快照文件：${if (candidate.isFile && manifest.isFile) "齐全" else "缺失"}"
                 textSize = 14f
+            })
+            card.addView(Button(this).apply {
+                text = "导出完整回执（ZIP）"
+                setOnClickListener {
+                    val required = listOf(receipt, candidate, manifest)
+                    val missing = required.filterNot { it.isFile }
+                    if (missing.isNotEmpty()) {
+                        Toast.makeText(this@LocalReceiptManagerActivity, "导出失败：缺少 " + missing.joinToString { it.name }, Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    pendingExportDir = dir
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_TITLE, "autosubhub-receipt-${dir.name}.zip")
+                    }
+                    startActivityForResult(intent, REQUEST_EXPORT_RECEIPT)
+                }
             })
             card.addView(Button(this).apply {
                 text = "上传此回执（SSH）"
