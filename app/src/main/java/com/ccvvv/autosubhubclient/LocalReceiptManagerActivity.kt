@@ -1,6 +1,7 @@
 package com.ccvvv.autosubhubclient
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,11 +13,14 @@ import com.ccvvv.autosubhubclient.backend.BackendConfig
 import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.concurrent.Executors
 
 class LocalReceiptManagerActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var list: LinearLayout
+    private var pendingExportDir: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +57,24 @@ class LocalReceiptManagerActivity : Activity() {
             card.addView(TextView(this).apply {
                 text = "任务：${dir.name}\n回执：${receipt.length()} 字节\n快照文件：${if (candidate.isFile && manifest.isFile) "齐全" else "缺失"}"
                 textSize = 14f
+            })
+            card.addView(Button(this).apply {
+                text = "导出完整回执（ZIP）"
+                setOnClickListener {
+                    val required = listOf(receipt, candidate, manifest)
+                    val missing = required.filterNot { it.isFile }
+                    if (missing.isNotEmpty()) {
+                        Toast.makeText(this@LocalReceiptManagerActivity, "导出失败：缺少 " + missing.joinToString { it.name }, Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    pendingExportDir = dir
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_TITLE, "autosubhub-receipt-${dir.name}.zip")
+                    }
+                    startActivityForResult(intent, REQUEST_EXPORT_RECEIPT)
+                }
             })
             card.addView(Button(this).apply {
                 text = "上传此回执（SSH）"
@@ -109,8 +131,45 @@ class LocalReceiptManagerActivity : Activity() {
         }
     }
 
+    @Deprecated("Use Activity Result APIs when modernizing this screen")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_EXPORT_RECEIPT) return
+        val dir = pendingExportDir
+        pendingExportDir = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null || dir == null) return
+        executor.execute {
+            val result = runCatching {
+                val entries = listOf("receipt.json", "receipt.manifest.json", "receipt.candidate.yaml")
+                contentResolver.openOutputStream(uri, "w")?.use { output ->
+                    ZipOutputStream(output).use { zip ->
+                        entries.forEach { name ->
+                            val source = File(dir, name)
+                            check(source.isFile) { "导出期间文件缺失：$name" }
+                            zip.putNextEntry(ZipEntry(name))
+                            source.inputStream().use { input -> input.copyTo(zip) }
+                            zip.closeEntry()
+                        }
+                    }
+                } ?: error("无法打开目标文件")
+            }
+            runOnUiThread {
+                Toast.makeText(
+                    this@LocalReceiptManagerActivity,
+                    if (result.isSuccess) "回执 ZIP 导出成功；本地原始文件和上传状态未改变" else "导出失败：" + (result.exceptionOrNull()?.message ?: "未知错误"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     override fun onDestroy() {
         executor.shutdownNow()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_EXPORT_RECEIPT = 4107
     }
 }
