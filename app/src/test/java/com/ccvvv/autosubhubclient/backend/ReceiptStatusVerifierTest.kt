@@ -13,9 +13,17 @@ class ReceiptStatusVerifierTest {
 
     private val candidate = "a".repeat(40)
 
-    private fun receipt(): ByteArray =
-        """{"schema_version":1,"status":"completed","candidate_commit":"$candidate"}"""
+    private fun receipt(schemaVersion: Int = 2): ByteArray =
+        """{"schema_version":$schemaVersion,"status":"completed","candidate_commit":"$candidate"}"""
             .toByteArray(Charsets.UTF_8)
+
+    @Test
+    fun legacySchemaV1ReceiptRemainsVerifiable() {
+        val local = receipt(schemaVersion = 1)
+        val status = ReceiptStatusVerifier.verify(local, local.copyOf(), null)
+        assertEquals("uploaded_pending", status.status)
+        assertTrue(status.verified)
+    }
 
     @Test
     fun exactRemotePendingBytesAreVerifiedAsUploadedPending() {

@@ -41,7 +41,7 @@ class SshReceiptUploader(
         require(receiptBytes.isNotEmpty() && candidateBytes.isNotEmpty() && manifestBytes.isNotEmpty())
         val receipt = org.json.JSONObject(String(receiptBytes, Charsets.UTF_8))
         val manifest = org.json.JSONObject(String(manifestBytes, Charsets.UTF_8))
-        require(receipt.optInt("schema_version") == 1 && receipt.optString("status") == "completed") {
+        require(receipt.optInt("schema_version") in setOf(1, 2) && receipt.optString("status") == "completed") {
             "只有完整完成的测速回执可以上传"
         }
         val candidateHash = sha256(candidateBytes)
@@ -66,16 +66,23 @@ class SshReceiptUploader(
         val manifestNames = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("name") }
         val nodeIds = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("node_id") }
         val resultIds = (0 until results.length()).map { results.getJSONObject(it).getString("node_id") }
+        val resultStatuses = (0 until results.length()).map { results.getJSONObject(it).getString("status") }
+        val allowedStatuses = setOf(
+            "passed", "failed", "temporarily_failed", "service_restricted",
+            "test_error", "insufficient_data", "confirmed_dead"
+        )
         require(manifestNames.all { it.isNotBlank() } &&
             manifestNames.size == manifestNames.toSet().size &&
             nodeIds.size == nodeIds.toSet().size &&
             resultIds.size == resultIds.toSet().size && resultIds.toSet() == nodeIds.toSet()) {
             "manifest 和测速结果节点映射不完整或重复"
         }
+        require(resultStatuses.all { it in allowedStatuses }) {
+            "回执包含未知节点状态，拒绝上传"
+        }
 
-        // Upload every complete receipt, including batches where all nodes failed.
-        // The backend records failures as completed probe results while leaving
-        // final/latest.yaml untouched when no node passes the publication gates.
+        // Upload every complete receipt regardless of node outcomes. Auto treats
+        // only an explicit confirmed_dead result as a removal instruction.
 
         val receiptId = receipt.optString("task_id").ifBlank { UUID.randomUUID().toString() }
         val (owner, repoName) = config.ownerAndRepository
