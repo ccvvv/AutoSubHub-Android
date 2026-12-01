@@ -41,7 +41,7 @@ class SshReceiptUploader(
         require(receiptBytes.isNotEmpty() && candidateBytes.isNotEmpty() && manifestBytes.isNotEmpty())
         val receipt = org.json.JSONObject(String(receiptBytes, Charsets.UTF_8))
         val manifest = org.json.JSONObject(String(manifestBytes, Charsets.UTF_8))
-        require(receipt.optInt("schema_version") == 1 && receipt.optString("status") == "completed") {
+        require(receipt.optInt("schema_version") in setOf(1, 2) && receipt.optString("status") == "completed") {
             "只有完整完成的测速回执可以上传"
         }
         val candidateHash = sha256(candidateBytes)
