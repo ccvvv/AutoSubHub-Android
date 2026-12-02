@@ -451,6 +451,8 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
         }
         root.addView(probeStatus)
+        lateinit var formalProbeButton: Button
+        var probeTaskActive = false
         val resumeProbeButton = Button(this).apply {
             text = "继续上次中断的测速任务"
             isEnabled = probeTaskJournal.latestResumableTaskId() != null
@@ -469,7 +471,10 @@ class MainActivity : Activity() {
                 }
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
-                isEnabled = false
+                if (probeTaskActive) return@setOnClickListener
+                probeTaskActive = true
+                resumeProbeButton.isEnabled = false
+                formalProbeButton.isEnabled = false
                 probeStatus.text = "正在核验原候选快照并恢复任务：$taskId"
                 ioExecutor.execute {
                     try {
@@ -490,7 +495,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
-                                isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                probeTaskActive = false
+                                formalProbeButton.isEnabled = true
+                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     } catch (error: Exception) {
@@ -499,7 +506,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "续测失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                probeTaskActive = false
+                                formalProbeButton.isEnabled = true
+                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     }
@@ -508,9 +517,10 @@ class MainActivity : Activity() {
         }
         root.addView(resumeProbeButton)
 
-        val formalProbeButton = Button(this).apply {
+        formalProbeButton = Button(this).apply {
             text = "使用本地快照正式测速（生成本地回执）"
             setOnClickListener {
+                if (probeTaskActive) return@setOnClickListener
                 val config = try {
                     BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
                 } catch (error: Exception) {
@@ -519,7 +529,9 @@ class MainActivity : Activity() {
                 }
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
-                isEnabled = false
+                probeTaskActive = true
+                formalProbeButton.isEnabled = false
+                resumeProbeButton.isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
                 appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
@@ -540,7 +552,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
-                                isEnabled = true
+                                probeTaskActive = false
+                                formalProbeButton.isEnabled = true
+                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     } catch (error: Exception) {
@@ -549,7 +563,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
+                                probeTaskActive = false
+                                formalProbeButton.isEnabled = true
+                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     }
