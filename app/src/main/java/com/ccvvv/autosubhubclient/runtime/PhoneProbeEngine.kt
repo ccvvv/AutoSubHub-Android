@@ -55,7 +55,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         if (resumeTaskId != null) {
-            val savedRows = taskJournal.resume(task, hash, bundle.candidateCommit, names.size)
+            val savedRows = taskJournal.resume(task, hash, bundle.candidateCommit, names.size, workers)
             for (i in 0 until savedRows.length()) results.add(savedRows.getJSONObject(i))
             onProgress("恢复任务 " + task + "：已保存 " + results.size + "/" + names.size + " 个节点；仅补测未完成节点")
         } else {
@@ -308,7 +308,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     process = null
                     streamConfig.delete()
                 }
-            } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
+            } else if (basePassed.isEmpty()) onProgress("基础测速没有通过节点，跳过流媒体阶段")
+            else onProgress("已有节点的流媒体结果均已保存，无需重复检测")
             val completedRows = synchronized(results) { results.toList() }
             val completedIds = completedRows.map { it.optString("node_id") }
             check(completedRows.size == names.size) {
