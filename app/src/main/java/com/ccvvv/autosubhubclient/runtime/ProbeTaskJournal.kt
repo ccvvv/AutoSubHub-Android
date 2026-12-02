@@ -56,6 +56,50 @@ class ProbeTaskJournal(filesDir: File) {
     }
 
     @Synchronized
+    fun latestResumableTaskId(): String? =
+        root.listFiles { file -> file.isFile && file.extension == "json" }.orEmpty()
+            .sortedByDescending { it.lastModified() }
+            .firstNotNullOfOrNull { file ->
+                try {
+                    val document = JSONObject(file.readText())
+                    if (document.optString("status") in setOf("interrupted", "failed")) {
+                        document.optString("task_id").takeIf { it.isNotBlank() }
+                    } else null
+                } catch (_: Exception) { null }
+            }
+
+    @Synchronized
+    fun resume(taskId: String, candidateSha256: String, candidateCommit: String, total: Int): JSONArray {
+        val document = read(taskId)
+        require(document.optString("status") in setOf("interrupted", "failed")) {
+            "Only interrupted or failed probe tasks can be resumed"
+        }
+        require(document.optString("candidate_sha256").equals(candidateSha256, true)) {
+            "Candidate snapshot SHA changed; refusing to resume this task"
+        }
+        require(document.optString("candidate_commit") == candidateCommit && document.optInt("total") == total) {
+            "Candidate snapshot identity or node count changed; refusing to resume this task"
+        }
+        val results = document.optJSONArray("results") ?: JSONArray()
+        val ids = HashSet<String>()
+        for (i in 0 until results.length()) {
+            val row = results.getJSONObject(i)
+            val nodeId = row.optString("node_id")
+            require(nodeId.matches(Regex("(?i)^[a-f0-9]{64}$")) && ids.add(nodeId)) {
+                "Saved probe checkpoint contains an invalid or duplicate node_id"
+            }
+            require(row.optInt("node_index") in 1..total) {
+                "Saved probe checkpoint contains an out-of-range node index"
+            }
+        }
+        require(results.length() <= total) { "Saved probe checkpoint exceeds candidate node count" }
+        document.put("status", "running").put("resumed_at_epoch_ms", System.currentTimeMillis())
+            .put("updated_at_epoch_ms", System.currentTimeMillis())
+        write(taskId, document)
+        return JSONArray(results.toString())
+    }
+
+    @Synchronized
     fun finish(taskId: String, status: String, error: String? = null) {
         require(status in setOf("completed", "failed", "interrupted"))
         val document = read(taskId)
