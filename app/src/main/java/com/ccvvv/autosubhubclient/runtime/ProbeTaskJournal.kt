@@ -3,7 +3,7 @@ package com.ccvvv.autosubhubclient.runtime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
+import android.util.AtomicFile
 
 /** Crash-tolerant local journal. Each completed node is atomically persisted. */
 class ProbeTaskJournal(filesDir: File) {
@@ -116,12 +116,14 @@ class ProbeTaskJournal(filesDir: File) {
     }
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
-        val temporary = File(target.parentFile, target.name + ".tmp")
-        FileOutputStream(temporary).use { output ->
+        val atomic = AtomicFile(target)
+        val output = atomic.startWrite()
+        try {
             output.write(bytes)
-            output.fd.sync()
+            atomic.finishWrite(output)
+        } catch (error: Exception) {
+            atomic.failWrite(output)
+            throw error
         }
-        if (target.exists() && !target.delete()) throw IllegalStateException("Cannot replace probe journal")
-        if (!temporary.renameTo(target)) throw IllegalStateException("Cannot commit probe journal")
     }
 }
