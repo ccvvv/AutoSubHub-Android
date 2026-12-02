@@ -472,7 +472,7 @@ class MainActivity : Activity() {
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             runOnUiThread {
-                                if (!isFinishing && !isDestroyed) probeStatus.text = "$progress\\n\\n任务状态：${probeTaskJournal.latestSummary()}"
+                                if (!isFinishing && !isDestroyed) probeStatus.text = "$progress\n\n任务状态：${probeTaskJournal.latestSummary()}"
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
