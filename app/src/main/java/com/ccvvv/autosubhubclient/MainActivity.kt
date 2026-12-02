@@ -476,9 +476,9 @@ class MainActivity : Activity() {
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) {
                                         probeStatus.text =
-                                            "测速环境初始化完成：已终止 $result.terminatedProcesses 个残留 Mihomo 进程；删除 $result.deletedFiles 个临时文件，释放 $formatBytes(result.deletedBytes)。\n" +
+                                            "测速环境初始化完成：已终止 ${result.terminatedProcesses} 个残留 Mihomo 进程；删除 ${result.deletedFiles} 个临时文件，释放 ${formatBytes(result.deletedBytes)}。\n" +
                                                 "进程已确认退出，临时端口已释放；回执和候选快照均已保留。下一次正式测速将创建新任务，从第 1 个节点开始。"
-                                        appendMihomoLog("初始化完成：终止残留进程 $result.terminatedProcesses 个；删除 probe 临时文件 $result.deletedFiles 个，释放 $formatBytes(result.deletedBytes)；本地回执、待上传回执和候选快照保留")
+                                        appendMihomoLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
@@ -486,8 +486,8 @@ class MainActivity : Activity() {
                             } catch (error: Exception) {
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) {
-                                        probeStatus.text = "测速环境初始化失败：$error.message ?: error.javaClass.simpleName。未确认清理完成，不应开始测速。"
-                                        appendMihomoLog("初始化失败：$android.util.Log.getStackTraceString(error)")
+                                        probeStatus.text = "测速环境初始化失败：${error.message ?: error.javaClass.simpleName}。未确认清理完成，不应开始测速。"
+                                        appendMihomoLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
