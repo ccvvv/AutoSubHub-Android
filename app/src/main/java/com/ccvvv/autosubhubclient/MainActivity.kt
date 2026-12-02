@@ -451,7 +451,7 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
         }
         root.addView(probeStatus)
-        lateinit var formalProbeButton: Button
+        val formalProbeButtonRef = arrayOfNulls<Button>(1)
         var probeTaskActive = false
         val resumeProbeButton = Button(this).apply {
             text = "继续上次中断的测速任务"
@@ -474,7 +474,7 @@ class MainActivity : Activity() {
                 if (probeTaskActive) return@setOnClickListener
                 probeTaskActive = true
                 resumeProbeButton.isEnabled = false
-                formalProbeButton.isEnabled = false
+                formalProbeButtonRef[0]?.isEnabled = false
                 probeStatus.text = "正在核验原候选快照并恢复任务：$taskId"
                 ioExecutor.execute {
                     try {
@@ -496,7 +496,7 @@ class MainActivity : Activity() {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
                                 probeTaskActive = false
-                                formalProbeButton.isEnabled = true
+                                formalProbeButtonRef[0]?.isEnabled = true
                                 resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
@@ -517,7 +517,7 @@ class MainActivity : Activity() {
         }
         root.addView(resumeProbeButton)
 
-        formalProbeButton = Button(this).apply {
+        val formalProbeButton = Button(this).apply {
             text = "使用本地快照正式测速（生成本地回执）"
             setOnClickListener {
                 if (probeTaskActive) return@setOnClickListener
@@ -572,6 +572,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        formalProbeButtonRef[0] = formalProbeButton
         root.addView(formalProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
