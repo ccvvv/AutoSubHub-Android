@@ -452,6 +452,7 @@ class MainActivity : Activity() {
         }
         root.addView(probeStatus)
         val formalProbeButtonRef = arrayOfNulls<Button>(1)
+        val resumeProbeButtonRef = arrayOfNulls<Button>(1)
         var probeTaskActive = false
         val resumeProbeButton = Button(this).apply {
             text = "继续上次中断的测速任务"
@@ -473,7 +474,7 @@ class MainActivity : Activity() {
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 if (probeTaskActive) return@setOnClickListener
                 probeTaskActive = true
-                resumeProbeButton.isEnabled = false
+                resumeProbeButtonRef[0]?.isEnabled = false
                 formalProbeButtonRef[0]?.isEnabled = false
                 probeStatus.text = "正在核验原候选快照并恢复任务：$taskId"
                 ioExecutor.execute {
@@ -497,7 +498,7 @@ class MainActivity : Activity() {
                                 probeStatus.text = message
                                 probeTaskActive = false
                                 formalProbeButtonRef[0]?.isEnabled = true
-                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     } catch (error: Exception) {
@@ -507,7 +508,7 @@ class MainActivity : Activity() {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "续测失败：${error.message ?: error.javaClass.simpleName}"
                                 probeTaskActive = false
-                                formalProbeButton.isEnabled = true
+                                formalProbeButtonRef[0]?.isEnabled = true
                                 resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
@@ -515,6 +516,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        resumeProbeButtonRef[0] = resumeProbeButton
         root.addView(resumeProbeButton)
 
         val formalProbeButton = Button(this).apply {
