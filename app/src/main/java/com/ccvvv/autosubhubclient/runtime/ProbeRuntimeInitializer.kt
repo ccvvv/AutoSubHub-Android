@@ -51,12 +51,36 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
 
         // Only delete probe runtime files after all matching processes have exited.
         val files = probeDir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("probe-") }
-            .orEmpty()
+            ?.filter {
+                it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
+                    it.name.startsWith("probe-")
+            }
+            ?: error("无法读取 Mihomo 临时文件目录")
+
+        // atomicWrite() may leave only these staging fragments after force-stop.
+        // Preserve every completed receipt and every non-temporary receipt artifact.
+        val receiptRoot = File(filesDir, "receipts")
+        val receiptTemps = if (!receiptRoot.exists()) {
+            emptyList()
+        } else {
+            require(receiptRoot.isDirectory) { "本地回执路径不是文件夹" }
+            val taskDirs = receiptRoot.listFiles()
+                ?: error("无法读取本地回执目录")
+            taskDirs.filter { it.isDirectory && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                .flatMap { taskDir ->
+                    val children = taskDir.listFiles()
+                        ?: error("无法读取回执任务目录：$taskDir.name")
+                    children.filter {
+                        it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
+                            it.name in RECEIPT_TEMP_FILES
+                    }
+                }
+        }
+
         var deleted = 0
         var bytes = 0L
         val failures = mutableListOf<String>()
-        files.forEach { file ->
+        (files + receiptTemps).forEach { file ->
             val size = file.length()
             if (file.delete() && !file.exists()) {
                 deleted++
@@ -65,7 +89,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
                 failures += file.name
             }
         }
-        check(failures.isEmpty()) { "无法删除临时测速文件：${failures.joinToString()}" }
+        check(failures.isEmpty()) { "无法删除测速临时文件：$failures.joinToString()" }
         return Result(terminated, deleted, bytes)
     }
 
@@ -107,4 +131,11 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         Regex("(?m)^Uid:\\s+(\\d+)").find(status)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
     }.getOrNull()
+    companion object {
+        private val RECEIPT_TEMP_FILES = setOf(
+            "receipt.json.tmp",
+            "receipt.candidate.yaml.tmp",
+            "receipt.manifest.json.tmp"
+        )
+    }
 }
