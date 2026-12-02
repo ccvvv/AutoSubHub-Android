@@ -513,7 +513,7 @@ class MainActivity : Activity() {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
-                        appendMihomoLog("测速输入已锁定：候选提交 \${candidate.candidateCommit}；节点数 \${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
+                        appendMihomoLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
