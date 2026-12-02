@@ -20,6 +20,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
 /** Native phone probe: nine application checks, independent streaming checks, and transfer validation. */
@@ -286,8 +287,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                            stopProcess(process)
-            process = null
+                    stopExecutor(streamPool)
+                    stopProcess(process)
+                    process = null
                     streamConfig.delete()
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
@@ -334,9 +336,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
-            pool.shutdownNow()
+            stopExecutor(pool)
             stopProcess(process)
             config.delete()
+        }
+    }
+
+    /** Stop probe workers before tearing down the Mihomo instance they use. */
+    private fun stopExecutor(executor: ExecutorService) {
+        executor.shutdownNow()
+        check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
+            "测速工作线程未能在 10 秒内退出；拒绝释放 Mihomo 运行环境"
         }
     }
 
