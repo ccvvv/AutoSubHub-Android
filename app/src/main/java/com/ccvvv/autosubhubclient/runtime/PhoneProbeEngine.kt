@@ -104,19 +104,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
             val api = "http://127.0.0.1:$apiPort"
             waitApi(api, secret, process)
-            // Dynamic work distribution: keep one Mihomo selector/proxy per worker,
-            // but let idle workers claim the next node instead of waiting on a fixed modulo batch.
-            val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
+            // Each PHONE-xx selector contains exactly the nodes whose original
+            // manifest index is congruent to xx modulo workers. Keep scheduling
+            // aligned with makeConfig(); dynamic claiming can select a node that
+            // does not belong to this worker's selector and falsely mark it failed.
             val activeWorkers = minOf(workers, names.size)
             val futures = (0 until activeWorkers).map { worker ->
                 pool.submit(Callable {
                     val selector = "PHONE-%02d".format(worker)
                     val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
-                    while (true) {
-                        val nodeIndex = nextNodeIndex.getAndIncrement()
-                        if (nodeIndex >= names.size) break
+                    var nodeIndex = worker
+                    while (nodeIndex < names.size) {
                         val name = names[nodeIndex]
-                        if (ids.getValue(name) in completedBeforeRun) continue
+                        if (ids.getValue(name) !in completedBeforeRun) {
                         val row = JSONObject().put("node_id", ids[name])
                             .put("node_index", nodeIndex + 1)
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
@@ -222,6 +222,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             onProgress("基础测速完成：" + results.size + "/" + names.size +
                                 "；刚完成节点 #" + (nodeIndex + 1) + "/" + names.size + "：" + name)
                         }
+                        }
+                        nodeIndex += workers
                     }
                 })
             }
@@ -531,9 +533,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     }
 
     private fun select(api: String, secret: String, group: String, name: String) {
-        apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
-        val selected = JSONObject(String(apiCall("$api/proxies/$group", secret, "GET"), Charsets.UTF_8))
-        check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
+        try {
+            apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
+            val selected = JSONObject(String(apiCall("$api/proxies/$group", secret, "GET"), Charsets.UTF_8))
+            if (selected.optString("now") != name) {
+                throw ProbeInfrastructureException("Mihomo 选择器 $group 未切换到节点 $name，实际为 ${selected.optString("now")}")
+            }
+        } catch (e: ProbeInfrastructureException) {
+            throw e
+        } catch (e: Exception) {
+            throw ProbeInfrastructureException("Mihomo 选择器 $group 无法选择节点 $name；停止任务以避免生成错误回执", e)
+        }
     }
 
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
