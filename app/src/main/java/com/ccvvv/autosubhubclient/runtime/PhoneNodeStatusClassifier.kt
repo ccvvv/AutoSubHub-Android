@@ -27,7 +27,7 @@ object PhoneNodeStatusClassifier {
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
             // A completed transfer below the declared 200 KB/s minimum is not a usable pass.
             if (downloadSpeedBps != null && downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
-                return "speed_rejected"
+                return "temporarily_failed"
             }
             return "passed"
         }
