@@ -40,6 +40,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
         val namesById = ids.entries.associate { (name, id) -> id to name }
+        require(namesById.size == names.size) { "节点清单与 node_id 映射数量不一致" }
+        val nodeIndexById = names.mapIndexed { index, name -> ids[name] to (index + 1) }.toMap()
+        onProgress("节点顺序核验：共 ${names.size} 个；首节点 #1 ${names.first()}；末节点 #${names.size} ${names.last()}；从第 1 个节点开始")
         val task = "phone-" + UUID.randomUUID().toString()
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
@@ -96,6 +99,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         if (nodeIndex >= names.size) break
                         val name = names[nodeIndex]
                         val row = JSONObject().put("node_id", ids[name])
+                            .put("node_index", nodeIndex + 1)
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
@@ -195,7 +199,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
                             results.add(row)
-                            onProgress("测速进度：" + results.size + "/" + names.size + "，当前节点：" + name)
+                            onProgress("基础测速完成：" + results.size + "/" + names.size +
+                                "；刚完成节点 #" + (nodeIndex + 1) + "/" + names.size + "：" + name)
                         }
                     }
                 })
@@ -290,7 +295,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     streamConfig.delete()
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
-            val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
+            val completedRows = synchronized(results) { results.toList() }
+            val completedIds = completedRows.map { it.optString("node_id") }
+            check(completedRows.size == names.size) {
+                "测速结果不完整：完成 ${completedRows.size}/${names.size}，拒绝生成 completed 回执"
+            }
+            check(completedIds.toSet().size == completedIds.size) {
+                "测速结果存在重复 node_id，拒绝生成 completed 回执"
+            }
+            val expectedIds = names.map { ids[it] }.toSet()
+            check(completedIds.toSet() == expectedIds) {
+                "测速结果与快照节点清单不一致，存在遗漏或越界节点，拒绝生成 completed 回执"
+            }
+            val ordered = completedRows.sortedBy { nodeIndexById[it.optString("node_id")] ?: Int.MAX_VALUE }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
             val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
@@ -301,6 +318,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_sha256", hash).put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
+                .put("node_order", JSONObject().put("first_index", 1).put("last_index", names.size)
+                    .put("index_base", 1).put("order_source", "candidate manifest nodes array"))
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
