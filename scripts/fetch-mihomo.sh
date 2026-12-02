@@ -2,7 +2,8 @@
 set -euo pipefail
 
 MIHOMO_VERSION="1.19.34"
-ASSET_NAME="mihomo-android-arm64-v8-v${MIHOMO_VERSION}.gz"
+UPSTREAM_ASSET_NAME="mihomo-android-arm64-v8-v${MIHOMO_VERSION}.gz"
+ASSET_NAME="mihomo-android-arm64-v8-v${MIHOMO_VERSION}.bin"
 ASSET_SHA256="48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5"
 ASSET_DIR="app/src/main/assets"
 mkdir -p "$ASSET_DIR"
