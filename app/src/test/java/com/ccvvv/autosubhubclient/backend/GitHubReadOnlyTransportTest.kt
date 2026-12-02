@@ -98,6 +98,26 @@ class GitHubReadOnlyTransportTest {
         }
     }
 
+    @Test
+    fun loadsVerifiedLocalSnapshotWithoutNetwork() {
+        val workspace = Files.createTempDirectory("candidate-offline").toFile()
+        try {
+            val manifestBytes = manifest(YAML)
+            val downloader = GitHubReadOnlyTransport(config, requestOverride = { url, _ ->
+                if (url.contains("manifest.json")) manifestBytes else YAML
+            })
+            val downloaded = downloader.fetchCandidateSubscription(workspace)
+            val offline = GitHubReadOnlyTransport(config, requestOverride = { _, _ ->
+                throw AssertionError("Local snapshot loading must not make network requests")
+            }).loadLatestLocalCandidateSnapshot(workspace)
+            assertEquals(downloaded.candidateCommit, offline.candidateCommit)
+            assertEquals(downloaded.candidateSha256, offline.candidateSha256)
+            assertEquals(downloaded.candidateCount, offline.candidateCount)
+        } finally {
+            workspace.deleteRecursively()
+        }
+    }
+
     companion object {
         private val YAML = """proxies:
 - name: node-one
