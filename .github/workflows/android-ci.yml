@@ -59,6 +59,16 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
+      - name: Download and verify bundled Mihomo core
+        run: bash scripts/fetch-mihomo.sh
+
+      - name: Verify Mihomo asset is present before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s app/src/main/assets/mihomo-android-arm64-v8-v1.19.34.gz
+          test -s app/src/main/assets/Mihomo-GPL-3.0.txt
+
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
