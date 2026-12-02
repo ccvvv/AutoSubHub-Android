@@ -56,7 +56,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         if (resumeTaskId != null) {
             val savedRows = taskJournal.resume(task, hash, bundle.candidateCommit, names.size, workers)
-            for (i in 0 until savedRows.length()) results.add(savedRows.getJSONObject(i))
+            for (i in 0 until savedRows.length()) {
+                val row = savedRows.getJSONObject(i)
+                val nodeId = row.optString("node_id")
+                val expectedIndex = nodeIndexById[nodeId]
+                    ?: throw IllegalStateException("保存的任务结果包含不属于当前快照的 node_id")
+                require(row.optInt("node_index") == expectedIndex) {
+                    "保存的任务结果节点序号与当前 manifest 不一致"
+                }
+                results.add(row)
+            }
             onProgress("恢复任务 " + task + "：已保存 " + results.size + "/" + names.size + " 个节点；仅补测未完成节点")
         } else {
             taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
