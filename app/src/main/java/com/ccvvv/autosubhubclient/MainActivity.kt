@@ -531,7 +531,7 @@ class MainActivity : Activity() {
                                 progress.startsWith("首个实际领取节点已确认：")) {
                                 appendMihomoLog(progress)
                             }
-                            // Always show the first completion and then every tenth/final update.
+                            // Keep the on-screen status synchronized with each completed node.
                             // The progress line is the live status for the probe screen.
                             // Refresh it for every completed node so concurrent completion
                             // order is visible immediately instead of appearing to jump by 10.
