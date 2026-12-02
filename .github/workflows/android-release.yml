@@ -93,6 +93,18 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
+      - name: Verify Mihomo payload inside APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          EXPECTED="48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5"
+          ACTUAL="$(unzip -p "$APK" assets/mihomo-android-arm64-v8-v1.19.34.gz | sha256sum | awk '{print $1}')"
+          echo "Expected bundled Mihomo SHA-256: $EXPECTED"
+          echo "Actual bundled Mihomo SHA-256:   $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+          unzip -l "$APK" | grep -q 'assets/Mihomo-GPL-3.0.txt'
+
       - name: Sign APK with stable key
         shell: bash
         run: |
