@@ -166,7 +166,10 @@ class GitHubReadOnlyTransport(
         val candidateFile = File(target, "subscription.yaml")
         val manifestFile = File(target, "manifest.json")
         val commitFile = File(target, "candidate-commit.txt")
-
+        return CandidateSubscriptionBundle(
+            candidateCommit, candidateFile, manifestFile, actualHash,
+            yamlBytes.size, candidateCount
+        )
     }
 
     /**
