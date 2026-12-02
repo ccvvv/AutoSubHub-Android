@@ -94,7 +94,7 @@ class ProbeTaskJournal(filesDir: File) {
                 "completed" -> "已完成"
                 else -> "状态未知"
             }
-            "\u0024status：\u0024{doc.optInt(\"completed_count\")}/\u0024{doc.optInt(\"total\")} 个节点\\n任务：\u0024{doc.optString(\"task_id\")}\\n快照：\u0024{doc.optString(\"candidate_commit\")}"
+            "$status：${doc.optInt("completed_count")}/${doc.optInt("total")} 个节点\n任务：${doc.optString("task_id")}\n快照：${doc.optString("candidate_commit")}"
         } catch (_: Exception) {
             "测速任务记录损坏，原文件已保留：${latest.name}"
         }
