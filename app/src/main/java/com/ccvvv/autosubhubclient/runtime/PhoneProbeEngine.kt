@@ -40,6 +40,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
         val namesById = ids.entries.associate { (name, id) -> id to name }
+        // Every button press is a brand-new full run: never load or merge an older receipt.
         val task = "phone-" + UUID.randomUUID().toString()
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
@@ -320,8 +321,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("streaming_urls", JSONObject().put("netflix", "https://www.netflix.com/title/80018499")
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
-                 .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal))
+                 .put("run_mode", "fresh_from_start")
+                .put("previous_results_reused", false)
+                .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal)
+                    .put("fresh_run", true)
+                    .put("status_counts", JSONObject().apply {
+                        listOf("passed", "confirmed_dead", "temporarily_failed", "service_restricted",
+                            "insufficient_data", "test_error").forEach { status ->
+                            put(status, ordered.count { it.optString("status") == status })
+                        }
+                    }))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
