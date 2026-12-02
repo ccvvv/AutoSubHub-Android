@@ -27,7 +27,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
 
-    fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
+    fun run(bundle: CandidateSubscriptionBundle, workers: Int, resumeTaskId: String? = null, onProgress: (String) -> Unit = {}): Outcome {
         require(workers in 1..300)
         val candidateBytes = bundle.candidateFile.readBytes()
         val hash = sha256(candidateBytes)
@@ -43,7 +43,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         require(namesById.size == names.size) { "节点清单与 node_id 映射数量不一致" }
         val nodeIndexById = names.mapIndexed { index, name -> ids.getValue(name) to (index + 1) }.toMap()
         onProgress("节点顺序核验：共 ${names.size} 个；首节点 #1 ${names.first()}；末节点 #${names.size} ${names.last()}；从第 1 个节点开始")
-        val task = "phone-" + UUID.randomUUID().toString()
+        val task = resumeTaskId ?: ("phone-" + UUID.randomUUID().toString())
         val taskJournal = ProbeTaskJournal(filesDir)
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
@@ -54,8 +54,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+        if (resumeTaskId != null) {
+            val savedRows = taskJournal.resume(task, hash, bundle.candidateCommit, names.size)
+            for (i in 0 until savedRows.length()) results.add(savedRows.getJSONObject(i))
+            onProgress("恢复任务 " + task + "：已保存 " + results.size + "/" + names.size + " 个节点；仅补测未完成节点")
+        } else {
+            taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
+        }
+        val completedBeforeRun = synchronized(results) { results.map { it.optString("node_id") }.toSet() }
         var process: Process? = null
-        taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
         try {
             core.startVersionCheck()
             val binary = core.executable
@@ -100,6 +107,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val nodeIndex = nextNodeIndex.getAndIncrement()
                         if (nodeIndex >= names.size) break
                         val name = names[nodeIndex]
+                        if (ids.getValue(name) in completedBeforeRun) continue
                         val row = JSONObject().put("node_id", ids[name])
                             .put("node_index", nodeIndex + 1)
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
@@ -235,7 +243,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (process?.isAlive == true) process?.destroyForcibly()
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
-            val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
+            val streamNames = basePassed.filter { !it.has("streaming_checks") }
+                .map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
                 val streamWorkers = minOf(24, maxOf(1, workers), streamNames.size)
