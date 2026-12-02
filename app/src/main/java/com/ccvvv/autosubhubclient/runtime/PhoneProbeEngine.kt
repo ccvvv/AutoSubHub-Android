@@ -287,10 +287,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                    stopExecutor(streamPool)
-                    stopProcess(process)
-                    process = null
-                    streamConfig.delete()
+                    try {
+                        stopExecutor(streamPool)
+                    } finally {
+                        try {
+                            stopProcess(process)
+                        } finally {
+                            process = null
+                            streamConfig.delete()
+                        }
+                    }
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
@@ -336,9 +342,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
-            stopExecutor(pool)
-            stopProcess(process)
-            config.delete()
+            try {
+                stopExecutor(pool)
+            } finally {
+                try {
+                    stopProcess(process)
+                } finally {
+                    config.delete()
+                }
+            }
         }
     }
 
