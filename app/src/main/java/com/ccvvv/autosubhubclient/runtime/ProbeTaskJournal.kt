@@ -69,7 +69,7 @@ class ProbeTaskJournal(filesDir: File) {
             }
 
     @Synchronized
-    fun resume(taskId: String, candidateSha256: String, candidateCommit: String, total: Int): JSONArray {
+    fun resume(taskId: String, candidateSha256: String, candidateCommit: String, total: Int, workers: Int): JSONArray {
         val document = read(taskId)
         require(document.optString("status") in setOf("interrupted", "failed")) {
             "Only interrupted or failed probe tasks can be resumed"
@@ -77,7 +77,7 @@ class ProbeTaskJournal(filesDir: File) {
         require(document.optString("candidate_sha256").equals(candidateSha256, true)) {
             "Candidate snapshot SHA changed; refusing to resume this task"
         }
-        require(document.optString("candidate_commit") == candidateCommit && document.optInt("total") == total) {
+        require(document.optString("candidate_commit") == candidateCommit && document.optInt("total") == total && document.optInt("workers") == workers) {
             "Candidate snapshot identity or node count changed; refusing to resume this task"
         }
         val results = document.optJSONArray("results") ?: JSONArray()
