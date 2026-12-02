@@ -27,9 +27,12 @@ import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
+import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
+    @Volatile private var probeRunning: Boolean = false
+    @Volatile private var initializationRunning: Boolean = false
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private val taskStore by lazy { TaskStore(applicationContext) }
     private val preferences by lazy {
@@ -448,9 +451,60 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
         }
         root.addView(probeStatus)
+        val resetProbeButton = Button(this).apply {
+            text = "初始化测速环境"
+            setOnClickListener {
+                if (probeRunning || initializationRunning) {
+                    Toast.makeText(this@MainActivity, "测速或初始化正在运行，暂时不能重复操作", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("初始化测速环境？")
+                    .setMessage(
+                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 临时配置和日志。\n\n" +
+                            "不会删除 Mihomo 核心、待测池快照、历史回执、待上传回执、SSH 凭据或 GitHub 记录。"
+                    )
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认重置") { _, _ ->
+                        isEnabled = false
+                        initializationRunning = true
+                        probeStatus.text = "正在初始化测速环境：检查残留 Mihomo 进程…"
+                        appendMihomoLog("手动初始化开始：先核验并清理异常残留 Mihomo 进程，再清理临时文件")
+                        ioExecutor.execute {
+                            try {
+                                val result = ProbeRuntimeInitializer(filesDir).initialize()
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        probeStatus.text =
+                                            "测速环境初始化完成：已终止 $result.terminatedProcesses 个残留 Mihomo 进程；删除 $result.deletedFiles 个临时文件，释放 $formatBytes(result.deletedBytes)。\n" +
+                                                "进程已确认退出，临时端口已释放；回执和候选快照均已保留。下一次正式测速将创建新任务，从第 1 个节点开始。"
+                                        appendMihomoLog("初始化完成：终止残留进程 $result.terminatedProcesses 个；删除 probe 临时文件 $result.deletedFiles 个，释放 $formatBytes(result.deletedBytes)；本地回执、待上传回执和候选快照保留")
+                                        initializationRunning = false
+                                        isEnabled = true
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        probeStatus.text = "测速环境初始化失败：$error.message ?: error.javaClass.simpleName。未确认清理完成，不应开始测速。"
+                                        appendMihomoLog("初始化失败：$android.util.Log.getStackTraceString(error)")
+                                        initializationRunning = false
+                                        isEnabled = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .show()
+            }
+        }
         val formalProbeButton = Button(this).apply {
             text = "使用本地快照正式测速（生成本地回执）"
             setOnClickListener {
+                if (initializationRunning || probeRunning) {
+                    probeStatus.text = "测速或初始化正在运行，请等待完成。"
+                    return@setOnClickListener
+                }
                 val config = try {
                     BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
                 } catch (error: Exception) {
@@ -460,16 +514,36 @@ class MainActivity : Activity() {
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 isEnabled = false
-                probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
-                appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                probeRunning = true
+                resetProbeButton.isEnabled = false
+                probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
+                        appendMihomoLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                            // Persist the two start-of-run markers in the same runtime log window.
+                            // Per-node progress remains throttled to avoid flooding the UI.
+                            if (progress.startsWith("新测速任务已创建：") ||
+                                progress.startsWith("首个实际领取节点已确认：")) {
+                                appendMihomoLog(progress)
+                            }
+                            // Always show the first completion and then every tenth/final update.
+                            val match = Regex("""(?:测速进度|流媒体进度)：(\d+)/(\d+)""").find(progress)
+                            val shouldDisplay = if (match == null) {
+                                true
+                            } else {
+                                val current = match.groupValues[1].toIntOrNull() ?: 0
+                                val total = match.groupValues[2].toIntOrNull() ?: 0
+                                current == 1 || current % 10 == 0 || (total > 0 && current == total)
+                            }
+                            if (shouldDisplay) {
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                }
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
@@ -480,6 +554,8 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
+                                probeRunning = false
+                                resetProbeButton.isEnabled = true
                                 isEnabled = true
                             }
                         }
@@ -489,6 +565,8 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
+                                probeRunning = false
+                                resetProbeButton.isEnabled = true
                                 isEnabled = true
                             }
                         }
@@ -497,6 +575,7 @@ class MainActivity : Activity() {
             }
         }
         root.addView(formalProbeButton)
+        root.addView(resetProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
             setOnClickListener {
