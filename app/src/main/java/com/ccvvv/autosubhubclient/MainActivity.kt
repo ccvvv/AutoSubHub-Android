@@ -30,6 +30,7 @@ import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
+    @Volatile private var probeRunning: Boolean = false
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private val taskStore by lazy { TaskStore(applicationContext) }
     private val preferences by lazy {
@@ -448,6 +449,49 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
         }
         root.addView(probeStatus)
+        val resetProbeButton = Button(this).apply {
+            text = "重置测速任务"
+            setOnClickListener {
+                if (probeRunning) {
+                    Toast.makeText(this@MainActivity, "测速正在运行，不能重置", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("重置测速任务？")
+                    .setMessage(
+                        "将删除 Mihomo 目录中旧的临时测速配置和日志缓存，清除旧任务运行残留。\n\n" +
+                            "不会删除待测池快照、Mihomo 核心、已生成的本地回执、待上传回执或 GitHub 历史记录。"
+                    )
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认重置") { _, _ ->
+                        isEnabled = false
+                        probeStatus.text = "正在清理旧测速临时缓存…"
+                        ioExecutor.execute {
+                            try {
+                                val result = clearProbeRuntimeCache()
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        probeStatus.text =
+                                            "测速任务缓存已重置：删除 ${result.first} 个临时文件，释放 ${formatBytes(result.second)}。\n" +
+                                                "本地回执和待测池快照均已保留；下一次正式测速将创建新任务，从第 1 个节点开始。"
+                                        appendMihomoLog("测速任务重置完成：删除 ${result.first} 个 probe 临时文件，释放 ${formatBytes(result.second)}；回执和候选快照保留")
+                                        isEnabled = true
+                                    }
+                                }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        probeStatus.text = "重置测速缓存失败：${error.message ?: error.javaClass.simpleName}"
+                                        appendMihomoLog("重置测速缓存失败：${android.util.Log.getStackTraceString(error)}")
+                                        isEnabled = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .show()
+            }
+        }
         val formalProbeButton = Button(this).apply {
             text = "使用本地快照正式测速（生成本地回执）"
             setOnClickListener {
@@ -460,6 +504,8 @@ class MainActivity : Activity() {
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 isEnabled = false
+                probeRunning = true
+                resetProbeButton.isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
                 appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
@@ -480,6 +526,8 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
+                                probeRunning = false
+                                resetProbeButton.isEnabled = true
                                 isEnabled = true
                             }
                         }
@@ -489,6 +537,8 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
+                                probeRunning = false
+                                resetProbeButton.isEnabled = true
                                 isEnabled = true
                             }
                         }
@@ -497,6 +547,7 @@ class MainActivity : Activity() {
             }
         }
         root.addView(formalProbeButton)
+        root.addView(resetProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
             setOnClickListener {
@@ -633,6 +684,32 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    /**
+     * Remove only temporary probe artifacts. Keep the bundled Mihomo binary,
+     * candidate snapshots, receipts, SSH credentials, and upload state untouched.
+     */
+    private fun clearProbeRuntimeCache(): Pair<Int, Long> {
+        val probeDir = File(filesDir, "mihomo")
+        if (!probeDir.exists()) return 0 to 0L
+        val targets = probeDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("probe-") }
+            .orEmpty()
+        var deleted = 0
+        var bytes = 0L
+        val failures = mutableListOf<String>()
+        targets.forEach { file ->
+            val size = file.length()
+            if (file.delete() && !file.exists()) {
+                deleted++
+                bytes += size
+            } else {
+                failures += file.name
+            }
+        }
+        check(failures.isEmpty()) { "无法删除临时测速文件：${failures.joinToString()}" }
+        return deleted to bytes
     }
 
     private fun buildStorageText(summary: com.ccvvv.autosubhubclient.storage.StorageSummary): String =
