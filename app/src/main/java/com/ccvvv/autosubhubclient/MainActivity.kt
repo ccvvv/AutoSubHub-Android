@@ -506,16 +506,28 @@ class MainActivity : Activity() {
                 isEnabled = false
                 probeRunning = true
                 resetProbeButton.isEnabled = false
-                probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
-                appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                            // Avoid flooding the main-thread queue with hundreds of UI updates.
+                            // Always show the first completion and then every tenth/final update.
+                            val match = Regex("""(?:测速进度|流媒体进度)：(\\d+)/(\\d+)""").find(progress)
+                            val shouldDisplay = if (match == null) {
+                                true
+                            } else {
+                                val current = match.groupValues[1].toIntOrNull() ?: 0
+                                val total = match.groupValues[2].toIntOrNull() ?: 0
+                                current == 1 || current % 10 == 0 || (total > 0 && current == total)
+                            }
+                            if (shouldDisplay) {
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                }
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
