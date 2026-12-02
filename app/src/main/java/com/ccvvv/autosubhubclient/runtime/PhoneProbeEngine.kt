@@ -228,6 +228,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             controlNodeAvailable
                         )).put("control_node_available", controlNodeAvailable)
                     }
+                    taskJournal.updateNode(task, row)
                 }
             }
             process?.destroy()
