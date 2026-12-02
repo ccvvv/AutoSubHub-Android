@@ -46,7 +46,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
 
         val remaining = findOrphanProbeProcesses(binaryPath, probePrefix)
         check(remaining.isEmpty()) {
-            "仍检测到 \${remaining.size} 个 Mihomo 测速进程；为避免端口冲突，未删除临时文件"
+            "仍检测到 ${remaining.size} 个 Mihomo 测速进程；为避免端口冲突，未删除临时文件"
         }
 
         // Only delete probe runtime files after all matching processes have exited.
@@ -65,7 +65,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
                 failures += file.name
             }
         }
-        check(failures.isEmpty()) { "无法删除临时测速文件：\${failures.joinToString()}" }
+        check(failures.isEmpty()) { "无法删除临时测速文件：${failures.joinToString()}" }
         return Result(terminated, deleted, bytes)
     }
 
