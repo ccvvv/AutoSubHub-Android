@@ -9,7 +9,7 @@ ASSET_DIR="app/src/main/assets"
 mkdir -p "$ASSET_DIR"
 
 curl --fail --location --retry 3 --retry-all-errors \
-  "https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/${ASSET_NAME}" \
+  "https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/${UPSTREAM_ASSET_NAME}" \
   --output "${ASSET_DIR}/${ASSET_NAME}"
 printf '%s  %s\n' "$ASSET_SHA256" "${ASSET_DIR}/${ASSET_NAME}" | sha256sum --check -
 
