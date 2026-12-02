@@ -1,11 +1,15 @@
 package com.ccvvv.autosubhubclient.runtime
 
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import android.util.AtomicFile
 
-/** Crash-tolerant local journal. Each completed node is atomically persisted. */
+/**
+ * Crash-tolerant phone probe journal.
+ * Each node result is an independent atomic file, avoiding rewriting a growing
+ * 900+ node JSON document after every completion.
+ */
 class ProbeTaskJournal(filesDir: File) {
     private val root = File(filesDir, "probe-task-journal").apply { mkdirs() }
 
@@ -13,60 +17,58 @@ class ProbeTaskJournal(filesDir: File) {
     fun start(taskId: String, candidateSha256: String, candidateCommit: String, total: Int, workers: Int) {
         require(total > 0)
         val now = System.currentTimeMillis()
+        val directory = nodeDirectory(taskId)
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IllegalStateException("Cannot create probe checkpoint directory")
+        }
         write(taskId, JSONObject()
-            .put("schema_version", 1).put("task_id", taskId).put("status", "running")
-            .put("candidate_sha256", candidateSha256).put("candidate_commit", candidateCommit)
-            .put("total", total).put("workers", workers).put("completed_count", 0)
-            .put("completed_node_ids", JSONArray()).put("results", JSONArray())
-            .put("created_at_epoch_ms", now).put("updated_at_epoch_ms", now))
+            .put("schema_version", 1)
+            .put("task_id", taskId)
+            .put("status", "running")
+            .put("candidate_sha256", candidateSha256)
+            .put("candidate_commit", candidateCommit)
+            .put("total", total)
+            .put("workers", workers)
+            .put("completed_count", 0)
+            .put("created_at_epoch_ms", now)
+            .put("updated_at_epoch_ms", now))
     }
 
     @Synchronized
     fun recordNode(taskId: String, row: JSONObject) {
         val document = read(taskId)
-        check(document.optString("status") == "running") { "Probe task is not running: $taskId" }
-        val nodeId = row.optString("node_id")
-        require(nodeId.matches(Regex("(?i)^[a-f0-9]{64}$"))) { "Invalid node_id in probe checkpoint" }
-        val results = document.optJSONArray("results") ?: JSONArray()
-        val ids = document.optJSONArray("completed_node_ids") ?: JSONArray()
-        if ((0 until ids.length()).any { ids.optString(it) == nodeId }) return
-        results.put(JSONObject(row.toString()))
-        ids.put(nodeId)
-        document.put("results", results).put("completed_node_ids", ids)
-            .put("completed_count", results.length())
-            .put("last_completed_node_index", row.optInt("node_index"))
-            .put("updated_at_epoch_ms", System.currentTimeMillis())
-        write(taskId, document)
+        check(document.optString("status") == "running") { "Probe task is not running: " + taskId }
+        val nodeId = validatedNodeId(row)
+        val target = File(nodeDirectory(taskId), nodeId.lowercase() + ".json")
+        if (target.isFile) return
+        atomicWrite(target, (JSONObject(row.toString()).toString(2) + "\n").toByteArray(Charsets.UTF_8))
+        refreshCount(document, taskId, row.optInt("node_index"))
     }
 
     @Synchronized
     fun updateNode(taskId: String, row: JSONObject) {
-        val document = read(taskId)
-        val nodeId = row.optString("node_id")
-        val results = document.optJSONArray("results") ?: JSONArray()
-        for (i in 0 until results.length()) {
-            if (results.getJSONObject(i).optString("node_id") == nodeId) {
-                results.put(i, JSONObject(row.toString()))
-                document.put("results", results).put("updated_at_epoch_ms", System.currentTimeMillis())
-                write(taskId, document)
-                return
-            }
+        val nodeId = validatedNodeId(row)
+        val target = File(nodeDirectory(taskId), nodeId.lowercase() + ".json")
+        if (!target.isFile) {
+            recordNode(taskId, row)
+            return
         }
-        recordNode(taskId, row)
+        atomicWrite(target, (JSONObject(row.toString()).toString(2) + "\n").toByteArray(Charsets.UTF_8))
+        val document = read(taskId)
+        document.put("updated_at_epoch_ms", System.currentTimeMillis())
+        write(taskId, document)
     }
 
     @Synchronized
     fun latestResumableTaskId(): String? =
-        root.listFiles { file -> file.isFile && file.extension == "json" }.orEmpty()
-            .sortedByDescending { it.lastModified() }
-            .firstNotNullOfOrNull { file ->
-                try {
-                    val document = JSONObject(file.readText())
-                    if (document.optString("status") in setOf("interrupted", "failed")) {
-                        document.optString("task_id").takeIf { it.isNotBlank() }
-                    } else null
-                } catch (_: Exception) { null }
-            }
+        metadataFiles().sortedByDescending { it.lastModified() }.firstNotNullOfOrNull { file ->
+            try {
+                val document = JSONObject(file.readText())
+                if (document.optString("status") in setOf("interrupted", "failed")) {
+                    document.optString("task_id").takeIf { it.isNotBlank() }
+                } else null
+            } catch (_: Exception) { null }
+        }
 
     @Synchronized
     fun resume(taskId: String, candidateSha256: String, candidateCommit: String, total: Int, workers: Int): JSONArray {
@@ -77,31 +79,36 @@ class ProbeTaskJournal(filesDir: File) {
         require(document.optString("candidate_sha256").equals(candidateSha256, true)) {
             "Candidate snapshot SHA changed; refusing to resume this task"
         }
-        require(document.optString("candidate_commit") == candidateCommit && document.optInt("total") == total && document.optInt("workers") == workers) {
-            "Candidate snapshot identity or node count changed; refusing to resume this task"
+        require(document.optString("candidate_commit") == candidateCommit &&
+            document.optInt("total") == total && document.optInt("workers") == workers) {
+            "Candidate snapshot identity, node count, or original concurrency changed; refusing to resume this task"
         }
-        val results = document.optJSONArray("results") ?: JSONArray()
+
+        val rows = JSONArray()
         val ids = HashSet<String>()
-        for (i in 0 until results.length()) {
-            val row = results.getJSONObject(i)
-            val nodeId = row.optString("node_id")
-            require(nodeId.matches(Regex("(?i)^[a-f0-9]{64}$")) && ids.add(nodeId)) {
-                "Saved probe checkpoint contains an invalid or duplicate node_id"
+        val nodeFiles = nodeDirectory(taskId).listFiles { file -> file.isFile && file.extension == "json" }.orEmpty()
+        for (file in nodeFiles) {
+            val row = JSONObject(file.readText())
+            val nodeId = validatedNodeId(row).lowercase()
+            require(file.nameWithoutExtension.equals(nodeId, true) && ids.add(nodeId)) {
+                "Saved probe checkpoint contains a mismatched or duplicate node_id"
             }
             require(row.optInt("node_index") in 1..total) {
                 "Saved probe checkpoint contains an out-of-range node index"
             }
+            rows.put(row)
         }
-        require(results.length() <= total) { "Saved probe checkpoint exceeds candidate node count" }
-        val savedIds = document.optJSONArray("completed_node_ids") ?: JSONArray()
-        val savedIdSet = (0 until savedIds.length()).map { savedIds.optString(it) }.toSet()
-        require(savedIds.length() == ids.size && savedIdSet.size == savedIds.length() && savedIdSet == ids) {
-            "Saved probe checkpoint node index does not match its result records"
-        }
-        document.put("status", "running").put("resumed_at_epoch_ms", System.currentTimeMillis())
+        require(rows.length() <= total) { "Saved probe checkpoint exceeds candidate node count" }
+        val ordered = (0 until rows.length()).map { rows.getJSONObject(it) }.sortedBy { it.optInt("node_index") }
+        val resultArray = JSONArray()
+        ordered.forEach { resultArray.put(it) }
+
+        document.put("completed_count", resultArray.length())
+            .put("status", "running")
+            .put("resumed_at_epoch_ms", System.currentTimeMillis())
             .put("updated_at_epoch_ms", System.currentTimeMillis())
         write(taskId, document)
-        return JSONArray(results.toString())
+        return resultArray
     }
 
     @Synchronized
@@ -115,12 +122,13 @@ class ProbeTaskJournal(filesDir: File) {
 
     @Synchronized
     fun markRunningTasksInterrupted() {
-        root.listFiles { file -> file.isFile && file.extension == "json" }.orEmpty().forEach { file ->
+        metadataFiles().forEach { file ->
             try {
                 val document = JSONObject(file.readText())
                 if (document.optString("status") == "running") {
                     val now = System.currentTimeMillis()
-                    document.put("status", "interrupted").put("interrupted_at_epoch_ms", now)
+                    document.put("status", "interrupted")
+                        .put("interrupted_at_epoch_ms", now)
                         .put("updated_at_epoch_ms", now)
                     atomicWrite(file, (document.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                 }
@@ -132,26 +140,49 @@ class ProbeTaskJournal(filesDir: File) {
 
     @Synchronized
     fun latestSummary(): String {
-        val latest = root.listFiles { file -> file.isFile && file.extension == "json" }.orEmpty()
-            .maxByOrNull { it.lastModified() } ?: return "尚无测速任务记录"
+        val latest = metadataFiles().maxByOrNull { it.lastModified() }
+            ?: return "尚无测速任务记录"
         return try {
             val doc = JSONObject(latest.readText())
             val status = when (doc.optString("status")) {
                 "running" -> "运行中"
-                "interrupted" -> "已中断（结果已保存）"
-                "failed" -> "失败"
+                "interrupted" -> "已中断（结果已保存，可继续）"
+                "failed" -> "失败（已保存结果，可继续）"
                 "completed" -> "已完成"
                 else -> "状态未知"
             }
-            "$status：${doc.optInt("completed_count")}/${doc.optInt("total")} 个节点\n任务：${doc.optString("task_id")}\n快照：${doc.optString("candidate_commit")}"
+            val count = nodeDirectory(doc.optString("task_id"))
+                .listFiles { file -> file.isFile && file.extension == "json" }.orEmpty().size
+            status + "：" + count + "/" + doc.optInt("total") + " 个节点\n任务：" +
+                doc.optString("task_id") + "\n快照：" + doc.optString("candidate_commit")
         } catch (_: Exception) {
-            "测速任务记录损坏，原文件已保留：${latest.name}"
+            "测速任务记录损坏，原文件已保留：" + latest.name
         }
     }
 
+    private fun validatedNodeId(row: JSONObject): String {
+        val nodeId = row.optString("node_id")
+        require(nodeId.matches(Regex("(?i)^[a-f0-9]{64}$"))) {
+            "Invalid node_id in probe checkpoint"
+        }
+        return nodeId
+    }
+
+    private fun refreshCount(document: JSONObject, taskId: String, lastIndex: Int) {
+        val count = nodeDirectory(taskId)
+            .listFiles { file -> file.isFile && file.extension == "json" }.orEmpty().size
+        document.put("completed_count", count)
+            .put("last_completed_node_index", lastIndex)
+            .put("updated_at_epoch_ms", System.currentTimeMillis())
+        write(taskId, document)
+    }
+
+    private fun metadataFiles(): List<File> =
+        root.listFiles { file -> file.isFile && file.extension == "json" }.orEmpty().toList()
+
     private fun read(taskId: String): JSONObject {
         val file = taskFile(taskId)
-        check(file.isFile) { "Unknown probe task: $taskId" }
+        check(file.isFile) { "Unknown probe task: " + taskId }
         return JSONObject(file.readText())
     }
 
@@ -161,10 +192,19 @@ class ProbeTaskJournal(filesDir: File) {
 
     private fun taskFile(taskId: String): File {
         require(taskId.matches(Regex("^phone-[A-Za-z0-9-]{1,120}$")))
-        return File(root, "$taskId.json")
+        return File(root, taskId + ".json")
+    }
+
+    private fun nodeDirectory(taskId: String): File {
+        require(taskId.matches(Regex("^phone-[A-Za-z0-9-]{1,120}$")))
+        return File(root, taskId + "-nodes")
     }
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("Cannot create probe checkpoint directory")
+        }
         val atomic = AtomicFile(target)
         val output = atomic.startWrite()
         try {
