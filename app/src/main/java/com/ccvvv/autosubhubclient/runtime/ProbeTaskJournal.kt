@@ -96,13 +96,13 @@ class ProbeTaskJournal(filesDir: File) {
             }
             "$"+"status：$"+"{doc.optInt("completed_count")}/$"+"{doc.optInt("total")} 个节点\n任务：$"+"{doc.optString("task_id")}\n快照：$"+"{doc.optString("candidate_commit")}"
         } catch (_: Exception) {
-            "测速任务记录损坏，原文件已保留：$"+"{latest.name}"
+            "测速任务记录损坏，原文件已保留：${latest.name}"
         }
     }
 
     private fun read(taskId: String): JSONObject {
         val file = taskFile(taskId)
-        check(file.isFile) { "Unknown probe task: $"+"taskId" }
+        check(file.isFile) { "Unknown probe task: $taskId" }
         return JSONObject(file.readText())
     }
 
@@ -112,7 +112,7 @@ class ProbeTaskJournal(filesDir: File) {
 
     private fun taskFile(taskId: String): File {
         require(taskId.matches(Regex("^phone-[A-Za-z0-9-]{1,120}$")))
-        return File(root, "$"+"taskId.json")
+        return File(root, "$taskId.json")
     }
 
     private fun atomicWrite(target: File, bytes: ByteArray) {
