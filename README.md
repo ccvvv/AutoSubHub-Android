@@ -53,6 +53,7 @@ A successful run on one device does not establish compatibility with every Andro
 
 ## Help and maintenance
 
+- [Termux probe guide](docs/TERMUX_PROBE.md) — legacy/manual workflow documentation; the NewApp APK itself does not depend on Termux.
 - [Contributor guide](CONTRIBUTING.md)
 - [Architecture and data-flow notes](docs/ARCHITECTURE.md)
 
