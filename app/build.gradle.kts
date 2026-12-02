@@ -12,13 +12,12 @@ android {
         applicationId = "com.ccvvv.autosubhubclient.newapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.3"
 
         ndk {
             abiFilters += "arm64-v8a"
         }
-
     }
 
     packaging {
@@ -58,7 +57,6 @@ android {
         buildConfig = true
     }
 }
-
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     testLogging {

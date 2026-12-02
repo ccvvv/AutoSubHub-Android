@@ -2,14 +2,13 @@ package com.ccvvv.autosubhubclient.runtime
 
 import android.content.Context
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-/** Downloads and runs the official Android ARM64 Mihomo in app-private storage. */
+/** Installs and runs the bundled official Android ARM64 Mihomo in app-private storage. */
 class MihomoCoreManager(context: Context) {
+    private val appContext = context.applicationContext
     private val coreDir = File(context.filesDir, "mihomo").apply { mkdirs() }
     private val archive = File(coreDir, ASSET_NAME)
     val executable = File(coreDir, "mihomo")
@@ -20,27 +19,25 @@ class MihomoCoreManager(context: Context) {
     fun ensureInstalled(): File {
         if (executable.isFile && executable.canExecute()) return executable
         if (!archive.isFile || sha256(archive) != SHA256) {
-            archive.delete()
-            val connection = (URL(ASSET_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 60_000
-                instanceFollowRedirects = true
+            val stagedArchive = File(coreDir, "$ASSET_NAME.tmp")
+            stagedArchive.delete()
+            appContext.assets.open(ASSET_NAME).use { input ->
+                stagedArchive.outputStream().use { output -> input.copyTo(output) }
             }
-            try {
-                connection.inputStream.use { input ->
-                    archive.outputStream().use { output -> input.copyTo(output) }
-                }
-            } finally {
-                connection.disconnect()
+            require(sha256(stagedArchive) == SHA256) {
+                "内置 Mihomo 核心 SHA-256 校验失败"
             }
+            if (archive.exists()) check(archive.delete()) { "无法替换旧 Mihomo 压缩包" }
+            check(stagedArchive.renameTo(archive)) { "无法安装内置 Mihomo 压缩包" }
         }
-        require(sha256(archive) == SHA256) { "Mihomo 下载文件 SHA-256 校验失败" }
+        require(sha256(archive) == SHA256) { "Mihomo 核心 SHA-256 校验失败" }
         val temp = File(coreDir, "mihomo.tmp")
+        temp.delete()
         GZIPInputStream(archive.inputStream()).use { input ->
             temp.outputStream().use { output -> input.copyTo(output) }
         }
         require(temp.length() > 1_000_000L) { "Mihomo 解压文件异常" }
-        if (executable.exists()) executable.delete()
+        if (executable.exists()) check(executable.delete()) { "无法替换旧 Mihomo 核心" }
         check(temp.renameTo(executable)) { "无法安装 Mihomo 可执行文件" }
         check(executable.setExecutable(true, true)) { "无法设置 Mihomo 执行权限" }
         return executable
@@ -160,9 +157,7 @@ class MihomoCoreManager(context: Context) {
     }
 
     companion object {
-        private const val ASSET_NAME = "mihomo-android-arm64-v8-v1.19.34.gz"
-        private const val ASSET_URL =
-            "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-android-arm64-v8-v1.19.34.gz"
+        private const val ASSET_NAME = "mihomo-android-arm64-v8-v1.19.34.bin"
         private const val SHA256 =
             "48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5"
     }

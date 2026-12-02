@@ -59,11 +59,38 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
+      - name: Download and verify bundled Mihomo core
+        run: bash scripts/fetch-mihomo.sh
+
+      - name: Verify Mihomo asset is present before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s app/src/main/assets/mihomo-android-arm64-v8-v1.19.34.bin
+          test -s app/src/main/assets/Mihomo-GPL-3.0.txt
+
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+
+      - name: Verify Mihomo payload inside APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          EXPECTED="48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5"
+          echo "APK asset entries:"
+          unzip -Z1 "$APK" | grep -iE 'mihomo|license' || true
+          CORE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'mihomo-android-arm64-v8-v1.19.34.bin' | head -n 1)"
+          LICENSE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'Mihomo-GPL-3.0.txt' | head -n 1)"
+          test -n "$CORE_ENTRY"
+          test -n "$LICENSE_ENTRY"
+          ACTUAL="$(unzip -p "$APK" "$CORE_ENTRY" | sha256sum | awk '{print $1}')"
+          echo "Expected bundled Mihomo SHA-256: $EXPECTED"
+          echo "Actual bundled Mihomo SHA-256:   $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
 
       - name: Sign debug APK with stable key
         shell: bash
