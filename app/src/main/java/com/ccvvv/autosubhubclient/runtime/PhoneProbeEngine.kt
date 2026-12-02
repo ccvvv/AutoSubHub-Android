@@ -188,7 +188,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 delayFailureCounts.toIntList(),
                                 appStatuses,
                                 downloadResult.optString("status", "test_error"),
-                                controlNodeAvailable = false
+                                controlNodeAvailable = false,
+                                downloadSpeedBps = if (downloadResult.has("download_speed_bps"))
+                                    downloadResult.optLong("download_speed_bps") else null
                             )
                             row.put("status", status)
                         } catch (e: ProbeInfrastructureException) {
@@ -233,7 +235,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             delayCounts.toIntList(),
                             appStatuses,
                             downloadCheck.optString("status", "test_error"),
-                            controlNodeAvailable
+                            controlNodeAvailable,
+                            downloadSpeedBps = if (downloadCheck.has("download_speed_bps"))
+                                downloadCheck.optLong("download_speed_bps") else null
                         )).put("control_node_available", controlNodeAvailable)
                     }
                 }
