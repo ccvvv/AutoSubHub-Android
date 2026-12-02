@@ -42,6 +42,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         require(names.isNotEmpty() && names.toSet().size == names.size)
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
+        // A fresh engine run always starts at manifest index 0; expose this before workers begin.
+        onProgress("新测速任务已创建：$task；清单共 ${names.size} 个节点；起始位置：第 1/${names.size} 个；首节点：${names.first()}")
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -99,6 +101,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val nodeIndex = nextNodeIndex.getAndIncrement()
                         if (nodeIndex >= names.size) break
                         val name = names[nodeIndex]
+                        if (nodeIndex == 0) {
+                            onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
+                        }
                         val row = JSONObject().put("node_id", ids[name])
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
