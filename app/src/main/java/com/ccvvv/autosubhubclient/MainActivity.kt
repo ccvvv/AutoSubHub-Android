@@ -29,6 +29,7 @@ import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
 
 class MainActivity : Activity() {
+    private var runtimeLogView: TextView? = null
     private var runtimeLogAppender: ((String) -> Unit)? = null
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private val taskStore by lazy { TaskStore(applicationContext) }
@@ -158,6 +159,7 @@ class MainActivity : Activity() {
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
             text = "运行日志：等待操作"
         }
+        runtimeLogView = mihomoLog
         val mihomoLogScroll = ScrollView(this).apply {
             isFillViewport = true
             addView(mihomoLog)
@@ -168,15 +170,15 @@ class MainActivity : Activity() {
         }
         root.addView(mihomoLogScroll)
         runtimeLogAppender = { message ->
+            RuntimeLog.append(this, message)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = mihomoLog.text.toString()
-                    mihomoLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
-                        "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
+                    mihomoLog.text = RuntimeLog.read(this)
                     mihomoLogScroll.post { mihomoLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                 }
             }
         }
+        mihomoLog.text = RuntimeLog.read(this)
         fun appendMihomoLog(message: String) = runtimeLogAppender?.invoke(message)
 
         val downloadQueueButton = Button(this).apply {
@@ -628,6 +630,11 @@ class MainActivity : Activity() {
             ))
         }
         setContentView(pageScroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runtimeLogView?.text = RuntimeLog.read(this)
     }
 
     override fun onDestroy() {
