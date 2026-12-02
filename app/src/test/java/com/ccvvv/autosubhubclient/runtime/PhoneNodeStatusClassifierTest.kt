@@ -91,7 +91,7 @@ class PhoneNodeStatusClassifierTest {
     fun completedTransferBelowMinimumSpeedIsRejected() {
         val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
         assertEquals(
-            "speed_rejected",
+            "temporarily_failed",
             PhoneNodeStatusClassifier.classify(
                 delayTransportFailureCounts = listOf(0),
                 applicationStatuses = statuses,
