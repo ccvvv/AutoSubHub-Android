@@ -88,6 +88,36 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
+    fun completedTransferBelowMinimumSpeedIsRejected() {
+        val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
+        assertEquals(
+            "temporarily_failed",
+            PhoneNodeStatusClassifier.classify(
+                delayTransportFailureCounts = listOf(0),
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
+                downloadSpeedBps = 199999
+            )
+        )
+    }
+
+    @Test
+    fun completedTransferAtMinimumSpeedCanPass() {
+        val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
+        assertEquals(
+            "passed",
+            PhoneNodeStatusClassifier.classify(
+                delayTransportFailureCounts = listOf(0),
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
+                downloadSpeedBps = 200000
+            )
+        )
+    }
+
+    @Test
     fun threeApplicationsAndCompleteTransferPass() {
         val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
         assertEquals(

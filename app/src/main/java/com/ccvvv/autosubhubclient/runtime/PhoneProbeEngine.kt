@@ -166,6 +166,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                                     .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
                                     .put("speed_category", category)
+                                row.put("speed_gate", JSONObject()
+                                    .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                                    .put("status", if (speed >= PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                                        "passed" else "rejected"))
                                 JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
                                     .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
                                     .put("download_speed_bps", speed).put("speed_category", category)
@@ -188,7 +192,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 delayFailureCounts.toIntList(),
                                 appStatuses,
                                 downloadResult.optString("status", "test_error"),
-                                controlNodeAvailable = false
+                                controlNodeAvailable = false,
+                                downloadSpeedBps = if (downloadResult.has("download_speed_bps"))
+                                    downloadResult.optLong("download_speed_bps") else null
                             )
                             row.put("status", status)
                         } catch (e: ProbeInfrastructureException) {
@@ -233,7 +239,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             delayCounts.toIntList(),
                             appStatuses,
                             downloadCheck.optString("status", "test_error"),
-                            controlNodeAvailable
+                            controlNodeAvailable,
+                            downloadSpeedBps = if (downloadCheck.has("download_speed_bps"))
+                                downloadCheck.optLong("download_speed_bps") else null
                         )).put("control_node_available", controlNodeAvailable)
                     }
                 }
