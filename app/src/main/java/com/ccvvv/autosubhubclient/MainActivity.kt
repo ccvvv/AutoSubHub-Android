@@ -449,7 +449,7 @@ class MainActivity : Activity() {
         }
         root.addView(probeStatus)
         val formalProbeButton = Button(this).apply {
-            text = "使用本地快照正式测速（生成本地回执）"
+            text = "从头开始重新测速（不复用旧结果）"
             setOnClickListener {
                 val config = try {
                     BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
@@ -461,7 +461,7 @@ class MainActivity : Activity() {
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
-                appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                appendMihomoLog("开始全新测速任务（从第一个节点开始，不复用旧回执）：并发 $workers；五站 + 六项流媒体 + 下载测速")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
@@ -472,8 +472,8 @@ class MainActivity : Activity() {
                                 if (!isFinishing && !isDestroyed) probeStatus.text = progress
                             }
                         }
-                        val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
-                            "通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
+                        val message = "本轮全新测速完成：${outcome.tested}/${outcome.total}\n" +
+                            "最终判定通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
                         appendMihomoLog(message)
