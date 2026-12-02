@@ -27,6 +27,7 @@ import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
+import com.ccvvv.autosubhubclient.runtime.ProbeTaskJournal
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
@@ -38,6 +39,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val probeTaskJournal = ProbeTaskJournal(filesDir)
+        probeTaskJournal.markRunningTasksInterrupted()
 
         val padding = (20 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
@@ -409,7 +412,7 @@ class MainActivity : Activity() {
         })
         addSection(root, "GitHub 添加位置",
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
-        addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
+        addSection(root, "测速任务状态", probeTaskJournal.latestSummary())
         val concurrencyLabel = TextView(this).apply {
             text = "测速并发（1～300）"
             textSize = 16f
@@ -448,9 +451,19 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
         }
         root.addView(probeStatus)
-        val formalProbeButton = Button(this).apply {
-            text = "使用本地快照正式测速（生成本地回执）"
+        val formalProbeButtonRef = arrayOfNulls<Button>(1)
+        val resumeProbeButtonRef = arrayOfNulls<Button>(1)
+        var probeTaskActive = false
+        val resumeProbeButton = Button(this).apply {
+            text = "继续上次中断的测速任务"
+            isEnabled = probeTaskJournal.latestResumableTaskId() != null
             setOnClickListener {
+                val taskId = probeTaskJournal.latestResumableTaskId()
+                if (taskId == null) {
+                    probeStatus.text = "没有可继续的中断任务"
+                    isEnabled = false
+                    return@setOnClickListener
+                }
                 val config = try {
                     BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
                 } catch (error: Exception) {
@@ -459,7 +472,68 @@ class MainActivity : Activity() {
                 }
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
+                if (probeTaskActive) return@setOnClickListener
+                probeTaskActive = true
+                resumeProbeButtonRef[0]?.isEnabled = false
+                formalProbeButtonRef[0]?.isEnabled = false
+                probeStatus.text = "正在核验原候选快照并恢复任务：$taskId"
+                ioExecutor.execute {
+                    try {
+                        val transport = GitHubReadOnlyTransport(config)
+                        val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
+                        val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir)
+                            .run(candidate, workers, resumeTaskId = taskId) { progress ->
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        probeStatus.text = "$progress\n\n任务状态：${probeTaskJournal.latestSummary()}"
+                                    }
+                                }
+                            }
+                        val message = "续测完成：${outcome.tested}/${outcome.total}\n" +
+                            "通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
+                            "任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n回执已保存；尚未上传。"
+                        appendMihomoLog(message)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeStatus.text = message
+                                probeTaskActive = false
+                                formalProbeButtonRef[0]?.isEnabled = true
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                            }
+                        }
+                    } catch (error: Exception) {
+                        val detail = android.util.Log.getStackTraceString(error)
+                        appendMihomoLog("续测失败：$detail")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeStatus.text = "续测失败：${error.message ?: error.javaClass.simpleName}"
+                                probeTaskActive = false
+                                formalProbeButtonRef[0]?.isEnabled = true
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        resumeProbeButtonRef[0] = resumeProbeButton
+        root.addView(resumeProbeButton)
+
+        val formalProbeButton = Button(this).apply {
+            text = "使用本地快照正式测速（生成本地回执）"
+            setOnClickListener {
+                if (probeTaskActive) return@setOnClickListener
+                val config = try {
+                    BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
+                } catch (error: Exception) {
+                    probeStatus.text = "后端配置错误：${error.message}"
+                    return@setOnClickListener
+                }
+                val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
+                    .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
+                probeTaskActive = true
                 isEnabled = false
+                resumeProbeButtonRef[0]?.isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
                 appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
@@ -469,7 +543,7 @@ class MainActivity : Activity() {
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             runOnUiThread {
-                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                if (!isFinishing && !isDestroyed) probeStatus.text = "$progress\n\n任务状态：${probeTaskJournal.latestSummary()}"
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
@@ -480,7 +554,9 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
+                                probeTaskActive = false
                                 isEnabled = true
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     } catch (error: Exception) {
@@ -489,13 +565,16 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
+                                probeTaskActive = false
                                 isEnabled = true
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     }
                 }
             }
         }
+        formalProbeButtonRef[0] = formalProbeButton
         root.addView(formalProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
