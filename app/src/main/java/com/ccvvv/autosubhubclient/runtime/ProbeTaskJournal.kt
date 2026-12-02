@@ -93,6 +93,10 @@ class ProbeTaskJournal(filesDir: File) {
             }
         }
         require(results.length() <= total) { "Saved probe checkpoint exceeds candidate node count" }
+        val savedIds = document.optJSONArray("completed_node_ids") ?: JSONArray()
+        require(savedIds.length() == ids.size && (0 until savedIds.length()).all { savedIds.optString(it) in ids }) {
+            "Saved probe checkpoint node index does not match its result records"
+        }
         document.put("status", "running").put("resumed_at_epoch_ms", System.currentTimeMillis())
             .put("updated_at_epoch_ms", System.currentTimeMillis())
         write(taskId, document)
