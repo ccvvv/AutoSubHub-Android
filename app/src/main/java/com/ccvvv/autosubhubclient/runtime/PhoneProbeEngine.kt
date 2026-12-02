@@ -83,12 +83,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
             val api = "http://127.0.0.1:$apiPort"
             waitApi(api, secret, process)
-            val futures = (0 until workers).mapNotNull { worker ->
-                val batch = names.filterIndexed { index, _ -> index % workers == worker }
-                if (batch.isEmpty()) null else pool.submit(Callable {
+            // Dynamic work distribution: keep one Mihomo selector/proxy per worker,
+            // but let idle workers claim the next node instead of waiting on a fixed modulo batch.
+            val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
+            val activeWorkers = minOf(workers, names.size)
+            val futures = (0 until activeWorkers).map { worker ->
+                pool.submit(Callable {
                     val selector = "PHONE-%02d".format(worker)
                     val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
-                    batch.forEach { name ->
+                    while (true) {
+                        val nodeIndex = nextNodeIndex.getAndIncrement()
+                        if (nodeIndex >= names.size) break
+                        val name = names[nodeIndex]
                         val row = JSONObject().put("node_id", ids[name])
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
