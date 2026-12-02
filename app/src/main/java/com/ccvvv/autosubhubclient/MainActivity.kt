@@ -461,8 +461,8 @@ class MainActivity : Activity() {
                 android.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("初始化测速环境？")
                     .setMessage(
-                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 临时配置和日志。\n\n" +
-                            "不会删除 Mihomo 核心、待测池快照、历史回执、待上传回执、SSH 凭据或 GitHub 记录。"
+                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
+                            "不会删除 Mihomo 核心、待测池快照、任何完整回执（包括待上传回执）、SSH 凭据或 GitHub 记录。"
                     )
                     .setNegativeButton("取消", null)
                     .setPositiveButton("确认重置") { _, _ ->
