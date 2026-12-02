@@ -20,6 +20,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
 /** Native phone probe: nine application checks, independent streaming checks, and transfer validation. */
@@ -41,6 +42,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         require(names.isNotEmpty() && names.toSet().size == names.size)
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
+        // A fresh engine run always starts at manifest index 0; expose this before workers begin.
+        onProgress("新测速任务已创建：$task；清单共 ${names.size} 个节点；起始位置：第 1/${names.size} 个；首节点：${names.first()}")
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -57,7 +60,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val validateLog = File(dir, "probe-$task-validate.log")
             val validationProcess = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-t", "-f", config.absolutePath)
                 .directory(dir).redirectErrorStream(true).redirectOutput(validateLog).start()
-            check(validationProcess.waitFor(45, TimeUnit.SECONDS)) { "Mihomo 配置校验超时" }
+            if (!validationProcess.waitFor(45, TimeUnit.SECONDS)) {
+                stopProcess(validationProcess)
+                throw IllegalStateException("Mihomo 配置校验超时；校验进程已停止")
+            }
             val validationOutput = validateLog.readText()
             if (validationProcess.exitValue() != 0) {
                 val lineNumber = Regex("""yaml: line (\d+):""").find(validationOutput)
@@ -95,6 +101,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val nodeIndex = nextNodeIndex.getAndIncrement()
                         if (nodeIndex >= names.size) break
                         val name = names[nodeIndex]
+                        if (nodeIndex == 0) {
+                            onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
+                        }
                         val row = JSONObject().put("node_id", ids[name])
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
@@ -222,8 +231,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                 }
             }
-            process?.destroy()
-            if (process?.isAlive == true) process?.destroyForcibly()
+            stopProcess(process)
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
@@ -284,10 +292,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                            process?.destroy()
-                    if (process?.isAlive == true) process?.destroyForcibly()
-                    process = null
-                    streamConfig.delete()
+                    try {
+                        stopExecutor(streamPool)
+                    } finally {
+                        try {
+                            stopProcess(process)
+                        } finally {
+                            process = null
+                            streamConfig.delete()
+                        }
+                    }
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
@@ -333,11 +347,42 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
-            pool.shutdownNow()
-            process?.destroy()
-            if (process?.isAlive == true) process?.destroyForcibly()
-            config.delete()
+            try {
+                stopExecutor(pool)
+            } finally {
+                try {
+                    stopProcess(process)
+                } finally {
+                    config.delete()
+                }
+            }
         }
+    }
+
+    /** Stop probe workers before tearing down the Mihomo instance they use. */
+    private fun stopExecutor(executor: ExecutorService) {
+        executor.shutdownNow()
+        check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
+            "测速工作线程未能在 10 秒内退出；拒绝释放 Mihomo 运行环境"
+        }
+    }
+
+    /**
+     * Stop a Mihomo child process and wait for confirmed termination before another
+     * core instance is launched or the task releases its resources.
+     */
+    private fun stopProcess(process: Process?) {
+        if (process == null) return
+        if (process.isAlive) {
+            process.destroy()
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                check(process.waitFor(3, TimeUnit.SECONDS) && !process.isAlive) {
+                    "Mihomo 进程无法确认退出；拒绝继续启动下一阶段"
+                }
+            }
+        }
+        check(!process.isAlive) { "Mihomo 进程仍在运行" }
     }
 
     private fun JSONArray.toIntList(): List<Int> =
