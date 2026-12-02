@@ -204,7 +204,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
                             results.add(row)
-                            onProgress("测速进度：" + results.size + "/" + names.size + "，当前节点：" + name)
+                            val completed = results.size
+                            val claimed = nextNodeIndex.get().coerceIn(0, names.size)
+                            val running = (claimed - completed).coerceAtLeast(0)
+                            val pending = (names.size - claimed).coerceAtLeast(0)
+                            onProgress(
+                                "测速进度：$completed/${names.size}；刚完成：$name（清单第 ${nodeIndex + 1}/${names.size} 个）；" +
+                                    "运行中：$running；待领取：$pending"
+                            )
                         }
                     }
                 })
@@ -389,13 +396,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         (0 until length()).map { optInt(it, 0) }
 
     private fun makeConfig(candidate: String, names: List<String>, workers: Int, apiPort: Int, base: Int, secret: String): String {
-        // Each worker only tests its own modulo-partitioned batch. Keep its
-        // selector limited to that batch instead of repeating all 2,285 names
-        // on one enormous YAML flow line for every worker.
+        require(workers > 0 && names.isNotEmpty())
+        // Work is claimed from one global AtomicInteger queue. Therefore every
+        // worker selector must be able to switch to every manifest node;
+        // modulo-partitioned selectors can reject nodes claimed by other workers.
+        // Keep one independent selector per worker to avoid concurrent selector
+        // changes racing through a shared group.
+        val allProxyEntries = names.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
         val groups = (0 until workers).joinToString("\n") { i ->
-            val batch = names.filterIndexed { index, _ -> index % workers == i }
-            val proxyEntries = batch.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
-            "  - name: PHONE-%02d\n    type: select\n    proxies:\n%s".format(i, proxyEntries)
+            "  - name: PHONE-%02d\n    type: select\n    proxies:\n%s".format(i, allProxyEntries)
         }
         val listeners = (0 until workers).joinToString("\n") { i ->
             "  - name: phone-%02d\n    type: mixed\n    listen: 127.0.0.1\n    port: %d\n    proxy: PHONE-%02d".format(i, base + i, i)

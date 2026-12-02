@@ -531,15 +531,11 @@ class MainActivity : Activity() {
                                 progress.startsWith("首个实际领取节点已确认：")) {
                                 appendMihomoLog(progress)
                             }
-                            // Always show the first completion and then every tenth/final update.
-                            val match = Regex("""(?:测速进度|流媒体进度)：(\d+)/(\d+)""").find(progress)
-                            val shouldDisplay = if (match == null) {
-                                true
-                            } else {
-                                val current = match.groupValues[1].toIntOrNull() ?: 0
-                                val total = match.groupValues[2].toIntOrNull() ?: 0
-                                current == 1 || current % 10 == 0 || (total > 0 && current == total)
-                            }
+                            // Keep the on-screen status synchronized with each completed node.
+                            // The progress line is the live status for the probe screen.
+                            // Refresh it for every completed node so concurrent completion
+                            // order is visible immediately instead of appearing to jump by 10.
+                            val shouldDisplay = true
                             if (shouldDisplay) {
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) probeStatus.text = progress
