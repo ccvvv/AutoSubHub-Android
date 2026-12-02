@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag, for example newapp-v0.1.1"
+        description: "Release tag, for example newapp-v0.1.3"
         required: true
         type: string
       prerelease:
@@ -77,6 +77,16 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
+      - name: Download and verify bundled Mihomo core
+        run: bash scripts/fetch-mihomo.sh
+
+      - name: Verify Mihomo asset is present before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s app/src/main/assets/mihomo-android-arm64-v8-v1.19.34.gz
+          test -s app/src/main/assets/Mihomo-GPL-3.0.txt
+
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
@@ -136,7 +146,7 @@ jobs:
           fi
           ARGS=(release create "$TAG_NAME" "${{ steps.package.outputs.apk_path }}" "${{ steps.package.outputs.apk_path }}.sha256"
             --title "$TAG_NAME"
-            --notes "AutoSubHub NewApp APK built from main at commit $GITHUB_SHA. Unit tests and stable signing-certificate verification passed."
+            --notes "AutoSubHub NewApp v0.1.3 APK built from main at commit $GITHUB_SHA. Bundled Mihomo v1.19.34 Android ARM64 core with verified upstream SHA-256; unit tests and stable signing-certificate verification passed."
             --target "$GITHUB_SHA")
           if [[ "$PRERELEASE" == "true" ]]; then
             ARGS+=(--prerelease)
