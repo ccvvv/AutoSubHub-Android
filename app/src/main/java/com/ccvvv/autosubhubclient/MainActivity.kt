@@ -530,7 +530,7 @@ class MainActivity : Activity() {
                 val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 probeTaskActive = true
-                formalProbeButton.isEnabled = false
+                isEnabled = false
                 resumeProbeButton.isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
                 appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
@@ -553,7 +553,7 @@ class MainActivity : Activity() {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
                                 probeTaskActive = false
-                                formalProbeButton.isEnabled = true
+                                isEnabled = true
                                 resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
@@ -564,7 +564,7 @@ class MainActivity : Activity() {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
                                 probeTaskActive = false
-                                formalProbeButton.isEnabled = true
+                                isEnabled = true
                                 resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
