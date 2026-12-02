@@ -57,7 +57,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val validateLog = File(dir, "probe-$task-validate.log")
             val validationProcess = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-t", "-f", config.absolutePath)
                 .directory(dir).redirectErrorStream(true).redirectOutput(validateLog).start()
-            check(validationProcess.waitFor(45, TimeUnit.SECONDS)) { "Mihomo 配置校验超时" }
+            if (!validationProcess.waitFor(45, TimeUnit.SECONDS)) {
+                stopProcess(validationProcess)
+                throw IllegalStateException("Mihomo 配置校验超时；校验进程已停止")
+            }
             val validationOutput = validateLog.readText()
             if (validationProcess.exitValue() != 0) {
                 val lineNumber = Regex("""yaml: line (\d+):""").find(validationOutput)
@@ -222,8 +225,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                 }
             }
-            process?.destroy()
-            if (process?.isAlive == true) process?.destroyForcibly()
+            stopProcess(process)
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
@@ -284,9 +286,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                            process?.destroy()
-                    if (process?.isAlive == true) process?.destroyForcibly()
-                    process = null
+                            stopProcess(process)
+            process = null
                     streamConfig.delete()
                 }
             } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
@@ -334,10 +335,27 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             pool.shutdownNow()
-            process?.destroy()
-            if (process?.isAlive == true) process?.destroyForcibly()
+            stopProcess(process)
             config.delete()
         }
+    }
+
+    /**
+     * Stop a Mihomo child process and wait for confirmed termination before another
+     * core instance is launched or the task releases its resources.
+     */
+    private fun stopProcess(process: Process?) {
+        if (process == null) return
+        if (process.isAlive) {
+            process.destroy()
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                check(process.waitFor(3, TimeUnit.SECONDS) && !process.isAlive) {
+                    "Mihomo 进程无法确认退出；拒绝继续启动下一阶段"
+                }
+            }
+        }
+        check(!process.isAlive) { "Mihomo 进程仍在运行" }
     }
 
     private fun JSONArray.toIntList(): List<Int> =
