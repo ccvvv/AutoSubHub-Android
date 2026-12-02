@@ -45,7 +45,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         onProgress("节点顺序核验：共 ${names.size} 个；首节点 #1 ${names.first()}；末节点 #${names.size} ${names.last()}；从第 1 个节点开始")
         val task = "phone-" + UUID.randomUUID().toString()
         val taskJournal = ProbeTaskJournal(filesDir)
-        taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -56,6 +55,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
+        taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
         try {
             core.startVersionCheck()
             val binary = core.executable
