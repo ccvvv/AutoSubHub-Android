@@ -100,51 +100,115 @@ class GitHubReadOnlyTransport(
 
         // Preserve the existing 40-hex candidate_commit contract. This is now a
         // deterministic content batch ID (SHA-1 of the exact YAML bytes), not a Git commit.
+        // Keep exactly one authoritative local snapshot. Stage the complete files first,
+        // then swap directories so a failed refresh never destroys the previous good snapshot.
         val candidateCommit = sha1(yamlBytes)
-        val target = File(workspace, "candidate-$actualHash")
-        val candidateFile = File(target, "subscription.yaml")
-        val manifestFile = File(target, "manifest.json")
-        val commitFile = File(target, "candidate-commit.txt")
-        val existingIsValid = target.isDirectory &&
-            candidateFile.isFile && manifestFile.isFile && commitFile.isFile &&
-            sha256(candidateFile.readBytes()) == actualHash &&
-            manifestFile.readBytes().contentEquals(manifestData) &&
-            commitFile.readText(Charsets.UTF_8).trim() == candidateCommit
-        if (!existingIsValid) {
-            if (target.exists()) require(target.deleteRecursively()) {
-                "Cannot replace incomplete local candidate snapshot"
-            }
-            val staging = File(workspace, ".candidate-$actualHash.tmp")
-            if (staging.exists()) require(staging.deleteRecursively()) {
-                "Cannot remove interrupted candidate staging directory"
-            }
-            require(staging.mkdirs()) { "Cannot create candidate staging directory" }
+        val target = File(workspace, "current")
+        val staging = File(workspace, ".current.tmp")
+        val backup = File(workspace, ".current.bak")
+        if (!target.exists() && backup.exists()) {
             try {
-                atomicWrite(File(staging, "subscription.yaml"), yamlBytes)
-                atomicWrite(File(staging, "manifest.json"), manifestData)
-                atomicWrite(File(staging, "candidate-commit.txt"), candidateCommit.toByteArray(Charsets.UTF_8))
+                java.nio.file.Files.move(backup.toPath(), target.toPath())
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(backup.toPath(), target.toPath())
+            }
+        }
+        if (staging.exists()) require(staging.deleteRecursively()) {
+            "Cannot remove interrupted candidate staging directory"
+        }
+        require(staging.mkdirs()) { "Cannot create candidate staging directory" }
+        try {
+            atomicWrite(File(staging, "subscription.yaml"), yamlBytes)
+            atomicWrite(File(staging, "manifest.json"), manifestData)
+            atomicWrite(File(staging, "candidate-commit.txt"), candidateCommit.toByteArray(Charsets.UTF_8))
+            if (backup.exists()) require(backup.deleteRecursively()) {
+                "Cannot remove previous candidate backup"
+            }
+            var previousMoved = false
+            try {
+                if (target.exists()) {
+                    try {
+                        java.nio.file.Files.move(target.toPath(), backup.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        java.nio.file.Files.move(target.toPath(), backup.toPath())
+                    }
+                    previousMoved = true
+                }
                 try {
-                    java.nio.file.Files.move(
-                        staging.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                    )
+                    java.nio.file.Files.move(staging.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE)
                 } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
                     java.nio.file.Files.move(staging.toPath(), target.toPath())
                 }
-            } finally {
-                if (staging.exists()) staging.deleteRecursively()
+            } catch (error: Exception) {
+                if (previousMoved && !target.exists() && backup.exists()) {
+                    try {
+                        java.nio.file.Files.move(backup.toPath(), target.toPath())
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        java.nio.file.Files.move(backup.toPath(), target.toPath())
+                    }
+                }
+                throw error
             }
+            if (backup.exists()) require(backup.deleteRecursively()) {
+                "Cannot remove previous candidate backup"
+            }
+            // Remove legacy hash-named snapshots after the new current snapshot is safely installed.
+            workspace.listFiles().orEmpty()
+                .filter { it.isDirectory && it.name.matches(Regex("^candidate-[a-f0-9]{64}$")) }
+                .forEach { oldSnapshot ->
+                    require(oldSnapshot.deleteRecursively()) { "Cannot remove legacy candidate snapshot" }
+                }
+        } finally {
+            if (staging.exists()) staging.deleteRecursively()
         }
-        return CandidateSubscriptionBundle(
-            candidateCommit, candidateFile, manifestFile, actualHash,
-            yamlBytes.size, candidateCount
-        )
+        val candidateFile = File(target, "subscription.yaml")
+        val manifestFile = File(target, "manifest.json")
+        val commitFile = File(target, "candidate-commit.txt")
+
     }
 
     /**
      * Reconcile a saved local receipt against GitHub's authoritative pending file or
      * immutable processed/<sha>.json record. Local flags are never treated as proof.
      */
+    /** Loads the single complete, hash-verified local candidate snapshot without network access. */
+    fun loadLatestLocalCandidateSnapshot(workspace: File): CandidateSubscriptionBundle {
+        val directory = File(workspace, "current")
+        require(directory.isDirectory) { "未找到本地快照，请先下载待测池快照" }
+        val yamlFile = File(directory, "subscription.yaml")
+        val manifestFile = File(directory, "manifest.json")
+        val commitFile = File(directory, "candidate-commit.txt")
+        require(yamlFile.isFile && manifestFile.isFile && commitFile.isFile) {
+            "本地快照不完整，请重新下载待测池快照"
+        }
+        val yaml = yamlFile.readBytes()
+        require(yaml.isNotEmpty()) { "本地快照内容为空，请重新下载" }
+        val manifestBytes = manifestFile.readBytes()
+        val hash = sha256(yaml)
+        val text = String(manifestBytes, Charsets.UTF_8)
+        val parsed = runCatching { JSONObject(text) }.getOrElse {
+            throw IllegalStateException("本地快照 manifest 无效，请重新下载", it)
+        }
+        val schemaToken = Regex("""\"schema_version\"\s*:\s*(\"[^\"]*\"|[-+]?[0-9]+(?:\.[0-9]+)?)""")
+            .find(text)?.groupValues?.getOrNull(1)
+        val schemaVersion = schemaToken?.trim('"')?.toBigDecimalOrNull()
+            ?.let { runCatching { it.intValueExact() }.getOrNull() }
+        require(schemaVersion == 1) { "本地快照 schema 不受支持，请重新下载" }
+        val expectedHash = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
+            .find(text)?.groupValues?.getOrNull(1)?.lowercase()
+        require(expectedHash == hash) { "本地快照校验失败，请重新下载" }
+        NodeIdentity.validateManifest(parsed)
+        val count = parsed.optJSONArray("nodes")?.length() ?: 0
+        require(count > 0) { "本地快照没有待测速节点，请重新下载" }
+        val candidateCommit = sha1(yaml)
+        require(commitFile.readText(Charsets.UTF_8).trim() == candidateCommit) {
+            "本地快照批次标识不匹配，请重新下载"
+        }
+        return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, yaml.size, count)
+    }
+
     fun inspectLocalReceipt(receiptFile: File): RemoteReceiptStatus {
         require(receiptFile.isFile) { "本地回执文件不存在" }
         val localBytes = receiptFile.readBytes()
