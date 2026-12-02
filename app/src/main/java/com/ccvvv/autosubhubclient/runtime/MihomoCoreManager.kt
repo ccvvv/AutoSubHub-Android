@@ -157,7 +157,7 @@ class MihomoCoreManager(context: Context) {
     }
 
     companion object {
-        private const val ASSET_NAME = "mihomo-android-arm64-v8-v1.19.34.gz"
+        private const val ASSET_NAME = "mihomo-android-arm64-v8-v1.19.34.bin"
         private const val SHA256 =
             "48a71fc6a68e2909587176e0ab7185d8f2fac298fa96ccdacf30ea86ab2359b5"
     }
