@@ -60,15 +60,15 @@ class ProbeTaskJournal(filesDir: File) {
     }
 
     @Synchronized
-    fun latestResumableTaskId(): String? =
-        metadataFiles().sortedByDescending { it.lastModified() }.firstNotNullOfOrNull { file ->
-            try {
-                val document = JSONObject(file.readText())
-                if (document.optString("status") in setOf("interrupted", "failed")) {
-                    document.optString("task_id").takeIf { it.isNotBlank() }
-                } else null
-            } catch (_: Exception) { null }
-        }
+    fun latestResumableTaskId(): String? {
+        val latest = metadataFiles().maxByOrNull { it.lastModified() } ?: return null
+        return try {
+            val document = JSONObject(latest.readText())
+            if (document.optString("status") in setOf("interrupted", "failed")) {
+                document.optString("task_id").takeIf { it.isNotBlank() }
+            } else null
+        } catch (_: Exception) { null }
+    }
 
     @Synchronized
     fun resume(taskId: String, candidateSha256: String, candidateCommit: String, total: Int, workers: Int): JSONArray {
