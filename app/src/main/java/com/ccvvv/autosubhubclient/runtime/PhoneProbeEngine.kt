@@ -44,6 +44,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val nodeIndexById = names.mapIndexed { index, name -> ids.getValue(name) to (index + 1) }.toMap()
         onProgress("节点顺序核验：共 ${names.size} 个；首节点 #1 ${names.first()}；末节点 #${names.size} ${names.last()}；从第 1 个节点开始")
         val task = "phone-" + UUID.randomUUID().toString()
+        val taskJournal = ProbeTaskJournal(filesDir)
+        taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -199,6 +201,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
                             results.add(row)
+                            taskJournal.recordNode(task, row)
                             onProgress("基础测速完成：" + results.size + "/" + names.size +
                                 "；刚完成节点 #" + (nodeIndex + 1) + "/" + names.size + "：" + name)
                         }
@@ -270,6 +273,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (yes > 0) "passed" else "failed"))
                                          
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
+                                    taskJournal.updateNode(task, row)
                                 }
                                 onProgress("流媒体进度：" + streamProgress.incrementAndGet() + "/" + streamNames.size + "，当前节点：" + name)
                             })
@@ -283,7 +287,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                         .put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
-                                         
+                                    taskJournal.updateNode(task, row)
                                 }
                             }
                         }
@@ -349,8 +353,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
+            taskJournal.finish(task, "completed")
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
+        } catch (error: Exception) {
+            try { taskJournal.finish(task, "failed", error.message ?: error.javaClass.simpleName) }
+            catch (journalError: Exception) {
+                Log.e("AutoSubHubProbe", "Unable to persist failed task state", journalError)
+            }
+            throw error
         } finally {
             pool.shutdownNow()
             process?.destroy()
