@@ -516,7 +516,7 @@ class MainActivity : Activity() {
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             // Avoid flooding the main-thread queue with hundreds of UI updates.
                             // Always show the first completion and then every tenth/final update.
-                            val match = Regex("""(?:测速进度|流媒体进度)：(\\d+)/(\\d+)""").find(progress)
+                            val match = Regex("""(?:测速进度|流媒体进度)：(\d+)/(\d+)""").find(progress)
                             val shouldDisplay = if (match == null) {
                                 true
                             } else {
