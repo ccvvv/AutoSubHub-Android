@@ -41,7 +41,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         require(names.isNotEmpty() && names.toSet().size == names.size)
         val namesById = ids.entries.associate { (name, id) -> id to name }
         require(namesById.size == names.size) { "节点清单与 node_id 映射数量不一致" }
-        val nodeIndexById = names.mapIndexed { index, name -> ids[name] to (index + 1) }.toMap()
+        val nodeIndexById = names.mapIndexed { index, name -> ids.getValue(name) to (index + 1) }.toMap()
         onProgress("节点顺序核验：共 ${names.size} 个；首节点 #1 ${names.first()}；末节点 #${names.size} ${names.last()}；从第 1 个节点开始")
         val task = "phone-" + UUID.randomUUID().toString()
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
@@ -303,7 +303,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             check(completedIds.toSet().size == completedIds.size) {
                 "测速结果存在重复 node_id，拒绝生成 completed 回执"
             }
-            val expectedIds = names.map { ids[it] }.toSet()
+            val expectedIds = names.map { ids.getValue(it) }.toSet()
             check(completedIds.toSet() == expectedIds) {
                 "测速结果与快照节点清单不一致，存在遗漏或越界节点，拒绝生成 completed 回执"
             }
