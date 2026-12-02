@@ -509,7 +509,7 @@ class MainActivity : Activity() {
                                 probeStatus.text = "续测失败：${error.message ?: error.javaClass.simpleName}"
                                 probeTaskActive = false
                                 formalProbeButtonRef[0]?.isEnabled = true
-                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     }
@@ -533,7 +533,7 @@ class MainActivity : Activity() {
                     .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
                 probeTaskActive = true
                 isEnabled = false
-                resumeProbeButton.isEnabled = false
+                resumeProbeButtonRef[0]?.isEnabled = false
                 probeStatus.text = "正在读取本地快照并准备正式测速；并发 $workers"
                 appendMihomoLog("开始本地快照正式测速：并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
                 ioExecutor.execute {
@@ -556,7 +556,7 @@ class MainActivity : Activity() {
                                 probeStatus.text = message
                                 probeTaskActive = false
                                 isEnabled = true
-                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     } catch (error: Exception) {
@@ -567,7 +567,7 @@ class MainActivity : Activity() {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
                                 probeTaskActive = false
                                 isEnabled = true
-                                resumeProbeButton.isEnabled = probeTaskJournal.latestResumableTaskId() != null
+                                resumeProbeButtonRef[0]?.isEnabled = probeTaskJournal.latestResumableTaskId() != null
                             }
                         }
                     }
