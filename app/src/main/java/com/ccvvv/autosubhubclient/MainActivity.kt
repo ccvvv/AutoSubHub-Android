@@ -27,6 +27,7 @@ import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
+import com.ccvvv.autosubhubclient.runtime.ProbeTaskJournal
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
@@ -38,6 +39,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val probeTaskJournal = ProbeTaskJournal(filesDir)
+        probeTaskJournal.markRunningTasksInterrupted()
 
         val padding = (20 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
@@ -409,7 +412,7 @@ class MainActivity : Activity() {
         })
         addSection(root, "GitHub 添加位置",
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
-        addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
+        addSection(root, "测速任务状态", probeTaskJournal.latestSummary())
         val concurrencyLabel = TextView(this).apply {
             text = "测速并发（1～300）"
             textSize = 16f
@@ -469,7 +472,7 @@ class MainActivity : Activity() {
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
                             runOnUiThread {
-                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                if (!isFinishing && !isDestroyed) probeStatus.text = "$progress\\n\\n任务状态：${probeTaskJournal.latestSummary()}"
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
