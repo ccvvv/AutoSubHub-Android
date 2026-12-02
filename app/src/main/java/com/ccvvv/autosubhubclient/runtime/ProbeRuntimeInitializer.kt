@@ -69,7 +69,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
             taskDirs.filter { it.isDirectory && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
                 .flatMap { taskDir ->
                     val children = taskDir.listFiles()
-                        ?: error("无法读取回执任务目录：$taskDir.name")
+                        ?: error("无法读取回执任务目录：${taskDir.name}")
                     children.filter {
                         it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
                             it.name in RECEIPT_TEMP_FILES
@@ -89,7 +89,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
                 failures += file.name
             }
         }
-        check(failures.isEmpty()) { "无法删除测速临时文件：$failures.joinToString()" }
+        check(failures.isEmpty()) { "无法删除测速临时文件：${failures.joinToString()}" }
         return Result(terminated, deleted, bytes)
     }
 
