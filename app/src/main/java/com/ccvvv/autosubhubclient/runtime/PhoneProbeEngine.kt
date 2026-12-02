@@ -52,7 +52,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val config = File(dir, "probe-$task.yaml")
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
-        val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         if (resumeTaskId != null) {
             val savedRows = taskJournal.resume(task, hash, bundle.candidateCommit, names.size, workers)
@@ -71,6 +70,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             taskJournal.start(task, hash, bundle.candidateCommit, names.size, workers)
         }
         val completedBeforeRun = synchronized(results) { results.map { it.optString("node_id") }.toSet() }
+        val pool = Executors.newFixedThreadPool(workers)
         var process: Process? = null
         try {
             core.startVersionCheck()
