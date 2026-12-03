@@ -205,20 +205,7 @@ class MainActivity : Activity() {
                         val candidate = GitHubReadOnlyTransport(config).fetchCandidateSubscription(
                             File(filesDir, "candidate-subscriptions")
                         )
-                        val manifest = JSONObject(candidate.manifestFile.readText())
-                        val security = manifest.optJSONObject("security_summary")
-                        val securityMessage = if (security != null) {
-                            "\n当前配置已启用加密：${security.optInt("enabled")}" +
-                                "\n当前配置未启用加密：${security.optInt("not_enabled")}" +
-                                "\n加密状态未知：${security.optInt("status_unknown")}" +
-                                "\n协议原生加密能力：${security.optInt("native_capability")}" +
-                                "\n支持可选 TLS/REALITY 的协议：${security.optInt("optional_tls_capability")}" +
-                                "\n服务端能力未知：${security.optInt("server_support_unknown")}" +
-                                "\n证书校验被关闭：${security.optInt("certificate_verification_disabled")}" +
-                                "\n说明：以上是配置分析，不代表实时握手成功；未启用不等于服务端不支持"
-                        } else {
-                            "\n云端加密分类：当前后端未提供（兼容旧版清单）"
-                        }
+                        val securityMessage = "\n加密分类将在手机测速回执被云端验收后生成；当前待测池不做全池预分类"
                         val message = "待测池快照下载并校验成功" +
                             "\n待测池节点数：${candidate.candidateCount}" +
                             securityMessage +
