@@ -208,9 +208,9 @@ class MainActivity : Activity() {
                         val manifest = JSONObject(candidate.manifestFile.readText())
                         val delta = manifest.optJSONObject("snapshot_delta")
                         val countMessage = when {
-                            delta == null -> "\\n待测池节点：${candidate.candidateCount}（旧版清单未提供新增数）"
+                            delta == null -> "\n待测池节点：${candidate.candidateCount}（旧版清单未提供新增数）"
                             !delta.optBoolean("baseline_available", false) ->
-                                "\\n待测池节点：${candidate.candidateCount}（首次快照，新增数未知）"
+                                "\n待测池节点：${candidate.candidateCount}（首次快照，新增数未知）"
                             else -> {
                                 val previousCount = delta.optInt("previous_count", -1)
                                 val addedCount = delta.optInt("added_count", -1)
@@ -221,7 +221,7 @@ class MainActivity : Activity() {
                                     addedCount - removedCount == netChange) {
                                     "云端待测池增量统计不一致，拒绝显示错误数据"
                                 }
-                                "\\n待测池节点：${candidate.candidateCount} ➕${addedCount}"
+                                "\n待测池节点：${candidate.candidateCount} ➕${addedCount}"
                             }
                         }
                         val sizeMb = String.format(
@@ -231,7 +231,7 @@ class MainActivity : Activity() {
                         )
                         val message = "待测池快照下载并校验成功" +
                             countMessage +
-                            "\\n文件大小：$sizeMb" +
+                            "\n文件大小：$sizeMb" +
                             "\n候选提交：${candidate.candidateCommit}" +
                             "\nSHA256：${candidate.candidateSha256}" +
                             "\n本地文件：${candidate.candidateFile.name} + manifest.json"
