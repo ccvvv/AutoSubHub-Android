@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 /** Native phone probe: nine application checks, independent streaming checks, and transfer validation. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
-        val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
+        val total: Int, val passed: Int, val status: String)
 
     fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
         require(workers in 1..300)
