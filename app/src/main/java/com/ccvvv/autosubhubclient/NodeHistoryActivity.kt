@@ -88,6 +88,19 @@ class NodeHistoryActivity : Activity() {
                         append("端口：").append(endpoint?.port ?: "未知/无法解析").append('\n')
                         append("协议：").append(endpoint?.protocol ?: "未知/无法解析").append('\n')
                         append("状态：").append(item.optString("status", "未知")).append('\n')
+                        val security = item.optJSONObject("security")
+                        if (security != null) {
+                            val label = when (security.optString("classification", "unknown")) {
+                                "encrypted" -> "加密"
+                                "unencrypted" -> "未加密"
+                                else -> "未知"
+                            }
+                            append("加密分类：").append(label).append('\n')
+                            append("识别依据：").append(security.optString("reason", "无分类说明")).append('\n')
+                            append("验证状态：").append(
+                                if (security.optBoolean("live_verified", false)) "已实时验证" else "仅配置识别，未实时验证"
+                            ).append('\n')
+                        }
                         if (item.has("failure_stage")) append("失败阶段：").append(item.optString("failure_stage")).append('\n')
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))

@@ -37,6 +37,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val nodeArray = manifest.getJSONArray("nodes")
         require(nodeArray.length() == bundle.candidateCount)
         val ids = NodeIdentity.validateManifest(manifest)
+        val securityById = (0 until nodeArray.length()).associate { index ->
+            val node = nodeArray.getJSONObject(index)
+            val nodeId = node.getString("node_id")
+            val security = node.optJSONObject("security") ?: JSONObject()
+                .put("classification", "unknown")
+                .put("config_only", true)
+                .put("live_verified", false)
+            nodeId to security
+        }
         val names = ArrayList<String>()
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
@@ -105,6 +114,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
                         }
                         val row = JSONObject().put("node_id", ids[name])
+                            .put("security", securityById[ids.getValue(name)] ?: JSONObject()
+                                .put("classification", "unknown")
+                                .put("config_only", true)
+                                .put("live_verified", false))
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
