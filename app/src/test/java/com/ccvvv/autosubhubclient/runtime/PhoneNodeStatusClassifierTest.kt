@@ -112,7 +112,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 200000
+                downloadSpeedBps = 500000
             )
         )
     }
