@@ -96,6 +96,31 @@ class NodeHistoryActivity : Activity() {
                                 else -> "未知"
                             }
                             append("加密分类：").append(label).append('\n')
+                            val encryptionStatus = when (security.optString("encryption_status", "unknown")) {
+                                "enabled" -> "当前配置已启用"
+                                "not_enabled" -> "当前配置未启用"
+                                else -> "未知"
+                            }
+                            val capability = when (security.optString("encryption_capability", "unknown")) {
+                                "native_protocol", "native_cipher" -> "协议原生支持加密"
+                                "optional_tls" -> "协议支持可选 TLS"
+                                "optional_tls_or_reality" -> "协议支持 TLS/REALITY"
+                                else -> "未知"
+                            }
+                            append("加密状态：").append(encryptionStatus).append('\n')
+                            append("协议能力：").append(capability).append('\n')
+                            append("服务端支持：").append(
+                                if (security.optString("server_support") == "confirmed_by_protocol" ||
+                                    security.optString("server_support") == "confirmed_by_active_config") "配置已证明支持"
+                                else "尚无法确认"
+                            ).append('\n')
+                            append("证书校验：").append(
+                                when (security.optString("certificate_verification", "unknown")) {
+                                    "disabled" -> "已关闭（有中间人风险）"
+                                    "enabled_or_default" -> "启用或使用默认行为"
+                                    else -> "不适用或未知"
+                                }
+                            ).append('\n')
                             append("识别依据：").append(security.optString("reason", "无分类说明")).append('\n')
                             append("验证状态：").append(
                                 if (security.optBoolean("live_verified", false)) "已实时验证" else "仅配置识别，未实时验证"
