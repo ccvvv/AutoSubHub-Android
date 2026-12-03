@@ -20,6 +20,24 @@ class NodeIdentityTest {
             NodeIdentity.validateManifest(manifest))
     }
 
+    @Test
+    fun preservesEmojiAndTrailingSpaceExactlyAsMihomoProxyName() {
+        val exactName = "🐉ConfigV2RayNG "
+        val manifest = JSONObject().put("nodes", JSONArray().put(
+            JSONObject().put("name", exactName).put("node_id", fingerprint)
+        ))
+        assertEquals(mapOf(exactName to fingerprint),
+            NodeIdentity.validateManifest(manifest))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsNamesWithLeadingOrTrailingWhitespaceInsteadOfSilentlyTrimming() {
+        val manifest = JSONObject().put("nodes", JSONArray().put(
+            JSONObject().put("name", "🐉ConfigV2RayNG ").put("node_id", fingerprint)
+        ))
+        NodeIdentity.validateManifest(manifest)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsLegacyTwentyCharacterNodeId() {
         val manifest = JSONObject().put("nodes", JSONArray().put(
