@@ -130,4 +130,17 @@ class PhoneNodeStatusClassifierTest {
             )
         )
     }
+
+
+    @Test
+    fun transientTransportFailuresAreRetryable() {
+        listOf("timeout", "dns_failed", "tls_failed", "connection_failed", "incomplete")
+            .forEach { assertEquals(true, PhoneProbeRetryPolicy.shouldRetry(it)) }
+    }
+
+    @Test
+    fun targetRejectionsAndInternalErrorsAreNotRetried() {
+        listOf("service_restricted", "http_rejected", "test_error", "invalid_delay")
+            .forEach { assertEquals(false, PhoneProbeRetryPolicy.shouldRetry(it)) }
+    }
 }
