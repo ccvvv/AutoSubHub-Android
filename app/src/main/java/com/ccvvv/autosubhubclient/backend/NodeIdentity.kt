@@ -20,9 +20,11 @@ object NodeIdentity {
 
         for (index in 0 until nodes.length()) {
             val node = nodes.getJSONObject(index)
-            val name = node.optString("name", "").trim()
+            val name = node.optString("name", "")
             val declared = node.optString("node_id", "").trim()
-            require(name.isNotBlank()) { "manifest 节点名称为空" }
+            require(name.isNotBlank() && name == name.trim()) {
+                "manifest 节点名称为空或包含首尾空格：${name.take(120)}"
+            }
             require(fullId.matches(declared)) {
                 "manifest 节点身份必须是完整 64 位 SHA-256：$name"
             }
