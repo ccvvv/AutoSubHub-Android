@@ -9,7 +9,7 @@ package com.ccvvv.autosubhubclient.runtime
  * this classifier can return confirmed_dead.
  */
 object PhoneNodeStatusClassifier {
-    const val MIN_DOWNLOAD_SPEED_BPS = 200000L
+    const val MIN_DOWNLOAD_SPEED_BPS = 500000L
     private val transportFailures = setOf(
         "timeout", "connection_failed", "dns_failed", "tls_failed"
     )
@@ -25,7 +25,7 @@ object PhoneNodeStatusClassifier {
         val passedApps = applicationStatuses.count { it == "passed" }
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
-            // A completed transfer below the declared 200 KB/s minimum is not a usable pass.
+            // A completed transfer below the 500 KB/s high-speed threshold is not retained.
             if (downloadSpeedBps != null && downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
                 return "temporarily_failed"
             }
