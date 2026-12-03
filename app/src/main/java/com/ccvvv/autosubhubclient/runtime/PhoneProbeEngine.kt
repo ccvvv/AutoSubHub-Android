@@ -173,7 +173,24 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val transferBytes = if (appPassed.size >= 3) 5242880L else 262144L
                             row.put("download_probe_bytes", transferBytes)
                             val downloadResult = try {
-                                val (bytes, seconds) = download(proxy, transferBytes)
+                                var downloadAttempts = 1
+                                var firstDownloadFailure: Exception? = null
+                                val transfer = try {
+                                    download(proxy, transferBytes)
+                                } catch (first: Exception) {
+                                    val firstStatus = classifyProbeException(first)
+                                    if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
+                                    firstDownloadFailure = first
+                                    downloadAttempts = 2
+                                    Thread.sleep(350)
+                                    try {
+                                        download(proxy, transferBytes)
+                                    } catch (second: Exception) {
+                                        second.addSuppressed(first)
+                                        throw second
+                                    }
+                                }
+                                val (bytes, seconds) = transfer
                                 val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
                                 val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
                                 row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
@@ -183,9 +200,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                                     .put("status", if (speed >= PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                                         "passed" else "rejected"))
-                                JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
+                                val success = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
                                     .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
                                     .put("download_speed_bps", speed).put("speed_category", category)
+                                    .put("attempt_count", downloadAttempts)
+                                firstDownloadFailure?.let { first ->
+                                    success.put("retry_reason", classifyProbeException(first))
+                                        .put("first_attempt_error", first.javaClass.simpleName)
+                                        .put("first_attempt_message", first.message.orEmpty().take(300))
+                                }
+                                success
                             } catch (e: Exception) {
                                 JSONObject().put("status", classifyProbeException(e))
                                     .put("error_type", e.javaClass.simpleName)
@@ -581,11 +605,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     private fun checkApp(name: String, target: String, proxy: Proxy): JSONObject {
         val started = System.nanoTime()
         val first = checkAppAttempt(name, target, proxy)
-        if (first.optString("status") != "timeout") {
+        if (!PhoneProbeRetryPolicy.shouldRetry(first.optString("status"))) {
             return first.put("attempt_count", 1)
                 .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         }
-        // Retry only transient timeouts once; policy/HTTP rejections are not retried.
+        // Retry transient transport failures once; policy/HTTP rejections are not retried.
         val second = checkAppAttempt(name, target, proxy)
         return second.put("attempt_count", 2)
             .put("retry_reason", "first_attempt_timeout")
