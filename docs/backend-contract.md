@@ -38,3 +38,14 @@ The Android client implements immutable candidate snapshot download/verification
 The probe engine uses manifest names internally to select Mihomo proxies, but associates each result and the later streaming phase by the full `node_id`. Receipt result rows therefore carry `node_id` without duplicating the manifest `name`. The manifest remains the authoritative mapping from node IDs to proxy names.
 
 Python/SSH/Mihomo runtime packaging and full on-device end-to-end operation still require validation. The existing Termux workflow remains the operational fallback until real-device compatibility and recovery tests are complete.
+## Cloud-computed candidate snapshot delta
+
+The backend may include a `snapshot_delta` object in `candidate/manifest.json`. It compares the current published phone-test snapshot with the immediately previous published phone-test snapshot using the full SHA-256 `node_id` set; it is not a count of raw source discoveries or phone probe passes.
+
+- `baseline_available`: whether a previous published snapshot was available.
+- `previous_count`: previous snapshot node count, or `null` for the first snapshot.
+- `added_count`: IDs present only in the current snapshot.
+- `removed_count`: IDs present only in the previous snapshot.
+- `net_change`: current count minus previous count (`added_count - removed_count`).
+
+The Android client only displays these backend-computed values after the candidate YAML and manifest pass the existing integrity checks. It does not persist a local baseline or calculate the delta. When no baseline exists, the UI reports that this is the first snapshot. Older manifests without `snapshot_delta` remain readable and are shown as lacking delta metadata.
