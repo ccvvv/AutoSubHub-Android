@@ -26,8 +26,8 @@ object PhoneNodeStatusClassifier {
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
             // A completed transfer below the 500 KB/s high-speed threshold is not retained.
-            if (downloadSpeedBps != null && downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
-                return "temporarily_failed"
+            if (downloadSpeedBps == null || downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
+                return "speed_rejected"
             }
             return "passed"
         }
