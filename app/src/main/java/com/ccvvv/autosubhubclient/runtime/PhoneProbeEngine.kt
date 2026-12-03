@@ -175,7 +175,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val downloadResult = try {
                                 val (bytes, seconds) = download(proxy, transferBytes)
                                 val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                                val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
+                                val category = if (speed >= 500000) "high" else "rejected"
                                 row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                                     .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
                                     .put("speed_category", category)
@@ -344,7 +344,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                .put("workers", workers).put("min_speed_bps", 500000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
