@@ -207,9 +207,10 @@ class MainActivity : Activity() {
                         )
                         val manifest = JSONObject(candidate.manifestFile.readText())
                         val delta = manifest.optJSONObject("snapshot_delta")
-                        val deltaMessage = when {
-                            delta == null -> "\n云端增量统计：当前清单未提供（旧版兼容）"
-                            !delta.optBoolean("baseline_available", false) -> "\n较上次：首次快照，无历史基准"
+                        val countMessage = when {
+                            delta == null -> "\n待测池节点：${candidate.candidateCount}（旧版清单未提供新增数）"
+                            !delta.optBoolean("baseline_available", false) ->
+                                "\n待测池节点：${candidate.candidateCount}（首次快照，新增数未知）"
                             else -> {
                                 val previousCount = delta.optInt("previous_count", -1)
                                 val addedCount = delta.optInt("added_count", -1)
@@ -220,28 +221,17 @@ class MainActivity : Activity() {
                                     addedCount - removedCount == netChange) {
                                     "云端待测池增量统计不一致，拒绝显示错误数据"
                                 }
-                                val signedNet = if (netChange >= 0) "+$netChange" else netChange.toString()
-                                "\n较上次：$signedNet（新增 $addedCount · 移除 $removedCount · 上次 $previousCount）"
+                                "\n待测池节点：${candidate.candidateCount} ➕${addedCount}"
                             }
                         }
-                        val security = manifest.optJSONObject("security_summary")
-                        val securityMessage = if (security != null) {
-                            "\n当前配置已启用加密：${security.optInt("enabled")}" +
-                                "\n当前配置未启用加密：${security.optInt("not_enabled")}" +
-                                "\n加密状态未知：${security.optInt("status_unknown")}" +
-                                "\n协议原生加密能力：${security.optInt("native_capability")}" +
-                                "\n支持可选 TLS/REALITY 的协议：${security.optInt("optional_tls_capability")}" +
-                                "\n服务端能力未知：${security.optInt("server_support_unknown")}" +
-                                "\n证书校验被关闭：${security.optInt("certificate_verification_disabled")}" +
-                                "\n说明：以上是配置分析，不代表实时握手成功；未启用不等于服务端不支持"
-                        } else {
-                            "\n云端加密分类：当前后端未提供（兼容旧版清单）"
-                        }
+                        val sizeMb = String.format(
+                            java.util.Locale.US,
+                            "%.2f MB",
+                            candidate.byteCount / (1024.0 * 1024.0)
+                        )
                         val message = "待测池快照下载并校验成功" +
-                            "\n待测池节点数：${candidate.candidateCount}" +
-                            deltaMessage +
-                            securityMessage +
-                            "\n文件大小：${candidate.byteCount} 字节" +
+                            countMessage +
+                            "\n文件大小：$sizeMb" +
                             "\n候选提交：${candidate.candidateCommit}" +
                             "\nSHA256：${candidate.candidateSha256}" +
                             "\n本地文件：${candidate.candidateFile.name} + manifest.json"
