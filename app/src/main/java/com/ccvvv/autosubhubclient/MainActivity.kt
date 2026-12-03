@@ -208,8 +208,8 @@ class MainActivity : Activity() {
                         val manifest = JSONObject(candidate.manifestFile.readText())
                         val delta = manifest.optJSONObject("snapshot_delta")
                         val deltaMessage = when {
-                            delta == null -> "\\n云端增量统计：当前清单未提供（旧版兼容）"
-                            !delta.optBoolean("baseline_available", false) -> "\\n较上次：首次快照，无历史基准"
+                            delta == null -> "\n云端增量统计：当前清单未提供（旧版兼容）"
+                            !delta.optBoolean("baseline_available", false) -> "\n较上次：首次快照，无历史基准"
                             else -> {
                                 val previousCount = delta.optInt("previous_count", -1)
                                 val addedCount = delta.optInt("added_count", -1)
@@ -221,7 +221,7 @@ class MainActivity : Activity() {
                                     "云端待测池增量统计不一致，拒绝显示错误数据"
                                 }
                                 val signedNet = if (netChange >= 0) "+$netChange" else netChange.toString()
-                                "\\n较上次：$signedNet（新增 $addedCount · 移除 $removedCount · 上次 $previousCount）"
+                                "\n较上次：$signedNet（新增 $addedCount · 移除 $removedCount · 上次 $previousCount）"
                             }
                         }
                         val security = manifest.optJSONObject("security_summary")
