@@ -84,16 +84,17 @@ class LocalReceiptManagerActivity : Activity() {
                         try {
                             val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
                                 .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
-                            SshReceiptUploader(config, filesDir).upload(receipt)
-                            runOnUiThread {
-                                Toast.makeText(this@LocalReceiptManagerActivity, "上传并远端内容核验成功；本地保留，等待云端处理", Toast.LENGTH_LONG).show()
-                                render()
-                            }
+                            RuntimeLog.append(this@LocalReceiptManagerActivity,
+                                "开始 SSH 上传回执：${dir.name}；本地文件将保留，直到云端处理确认")
+                            val result = SshReceiptUploader(config, filesDir).upload(receipt)
+                            RuntimeLog.append(this@LocalReceiptManagerActivity,
+                                "SSH 上传及远端内容核验成功：任务=${result.receiptId}；提交=${result.commit}；本地回执保留，等待云端处理")
+                            runOnUiThread { render() }
                         } catch (e: Exception) {
-                            runOnUiThread {
-                                Toast.makeText(this@LocalReceiptManagerActivity, "上传失败：${e.message}", Toast.LENGTH_LONG).show()
-                                isEnabled = true
-                            }
+                            val detail = android.util.Log.getStackTraceString(e)
+                            RuntimeLog.append(this@LocalReceiptManagerActivity,
+                                "SSH 上传失败；本地回执保留，未推进上传状态。完整异常堆栈：\n$detail")
+                            runOnUiThread { isEnabled = true }
                         }
                     }
                 }
