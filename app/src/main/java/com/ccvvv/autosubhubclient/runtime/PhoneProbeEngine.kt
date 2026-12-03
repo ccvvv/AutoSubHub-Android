@@ -114,7 +114,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
                         }
                         val row = JSONObject().put("node_id", ids[name])
-                            .put("security", securityById[ids[name]] ?: JSONObject()
+                            .put("security", securityById[ids.getValue(name)] ?: JSONObject()
                                 .put("classification", "unknown")
                                 .put("config_only", true)
                                 .put("live_verified", false))
