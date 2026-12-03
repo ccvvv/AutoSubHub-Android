@@ -61,3 +61,12 @@ object PhoneNodeStatusClassifier {
         return "temporarily_failed"
     }
 }
+
+/** Retry only transient transport failures; never retry target policy/HTTP rejections. */
+object PhoneProbeRetryPolicy {
+    private val retryableStatuses = setOf(
+        "timeout", "dns_failed", "tls_failed", "connection_failed", "incomplete"
+    )
+
+    fun shouldRetry(status: String): Boolean = status in retryableStatuses
+}
