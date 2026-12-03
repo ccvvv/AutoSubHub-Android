@@ -206,6 +206,24 @@ class MainActivity : Activity() {
                             File(filesDir, "candidate-subscriptions")
                         )
                         val manifest = JSONObject(candidate.manifestFile.readText())
+                        val delta = manifest.optJSONObject("snapshot_delta")
+                        val deltaMessage = when {
+                            delta == null -> "\n云端增量统计：当前清单未提供（旧版兼容）"
+                            !delta.optBoolean("baseline_available", false) -> "\n较上次：首次快照，无历史基准"
+                            else -> {
+                                val previousCount = delta.optInt("previous_count", -1)
+                                val addedCount = delta.optInt("added_count", -1)
+                                val removedCount = delta.optInt("removed_count", -1)
+                                val netChange = delta.optInt("net_change", Int.MIN_VALUE)
+                                require(previousCount >= 0 && addedCount >= 0 && removedCount >= 0 &&
+                                    netChange != Int.MIN_VALUE && candidate.candidateCount - previousCount == netChange &&
+                                    addedCount - removedCount == netChange) {
+                                    "云端待测池增量统计不一致，拒绝显示错误数据"
+                                }
+                                val signedNet = if (netChange >= 0) "+$netChange" else netChange.toString()
+                                "\n较上次：$signedNet（新增 $addedCount · 移除 $removedCount · 上次 $previousCount）"
+                            }
+                        }
                         val security = manifest.optJSONObject("security_summary")
                         val securityMessage = if (security != null) {
                             "\n当前配置已启用加密：${security.optInt("enabled")}" +
@@ -221,6 +239,7 @@ class MainActivity : Activity() {
                         }
                         val message = "待测池快照下载并校验成功" +
                             "\n待测池节点数：${candidate.candidateCount}" +
+                            deltaMessage +
                             securityMessage +
                             "\n文件大小：${candidate.byteCount} 字节" +
                             "\n候选提交：${candidate.candidateCommit}" +
