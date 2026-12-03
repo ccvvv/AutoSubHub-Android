@@ -581,7 +581,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     private fun select(api: String, secret: String, group: String, name: String) {
         apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
-        val selected = JSONObject(String(apiCall("$api/proxies/$group", secret, "GET"), Charsets.UTF_8))
+        val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
+        val selected = try {
+            JSONObject(String(selectedBytes, Charsets.UTF_8))
+        } catch (e: Exception) {
+            // A malformed/truncated controller response is a task-level failure,
+            // never evidence that the currently selected proxy is bad.
+            throw ProbeInfrastructureException("Mihomo 选择器响应 JSON 无法完整解析", e)
+        }
         check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
     }
 
@@ -594,7 +601,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", "application/json"); c.outputStream.use { it.write(body) } }
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
-            val bytes = stream?.use { bounded(it, 65536) } ?: ByteArray(0)
+            // /proxies/{selector} includes the complete "all" node list. With
+            // thousands of candidates it is larger than 64 KiB; truncating it
+            // creates invalid JSON and falsely marks every node as test_error.
+            // Read the complete response up to a defensive 4 MiB ceiling.
+            val bytes = stream?.use { bounded(it, MAX_API_RESPONSE_BYTES + 1) } ?: ByteArray(0)
+            if (bytes.size > MAX_API_RESPONSE_BYTES) {
+                throw ProbeInfrastructureException("Mihomo API 响应超过 4 MiB 上限，拒绝解析不完整数据")
+            }
             check(code in 200..299) { "Mihomo API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
             return bytes
         } finally {
@@ -772,6 +786,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
