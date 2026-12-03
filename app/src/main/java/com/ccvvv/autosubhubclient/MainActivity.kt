@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.text.InputType
 import java.io.File
+import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import com.ccvvv.autosubhubclient.storage.LocalArtifactCleaner
@@ -204,8 +205,17 @@ class MainActivity : Activity() {
                         val candidate = GitHubReadOnlyTransport(config).fetchCandidateSubscription(
                             File(filesDir, "candidate-subscriptions")
                         )
+                        val manifest = JSONObject(candidate.manifestFile.readText())
+                        val security = manifest.optJSONObject("security_summary")
+                        val securityMessage = if (security != null) {
+                            "\n云端加密分类：加密 ${security.optInt("encrypted")} / 未加密 ${security.optInt("unencrypted")} / 未知 ${security.optInt("unknown")}" +
+                                "\n说明：根据节点配置识别，尚未进行实时 TLS 握手验证"
+                        } else {
+                            "\n云端加密分类：当前后端未提供（兼容旧版清单）"
+                        }
                         val message = "待测池快照下载并校验成功" +
                             "\n待测池节点数：${candidate.candidateCount}" +
+                            securityMessage +
                             "\n文件大小：${candidate.byteCount} 字节" +
                             "\n候选提交：${candidate.candidateCommit}" +
                             "\nSHA256：${candidate.candidateSha256}" +
