@@ -61,8 +61,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(String(candidateBytes, Charsets.UTF_8))
         val pool = Executors.newFixedThreadPool(workers)
-        // Merge PR #35: preserve requested node workers while bounding controller delay API pressure.
-        val delayStageSlots = java.util.concurrent.Semaphore(minOf(24, workers))
+        // Mihomo delay checks use the configured node worker concurrency without a separate cap.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -196,27 +195,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
             // Stage 2: a hard barrier after TCP. Only TCP survivors enter Mihomo's
-            // five-address delay checks; the PR #35 controller concurrency cap stays 24.
+            // five-address delay checks; all configured node workers may run concurrently.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
-                val slotWaitStart = System.nanoTime()
-                delayStageSlots.acquire()
-                stageTimes.put("mihomo_delay_slot_wait_ms",
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slotWaitStart))
-                try {
-                    var stageStart = System.nanoTime()
-                    select(api, secret, selector, name)
-                    stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                    stageStart = System.nanoTime()
-                    val delayResult = testDelay(api, secret, name)
-                    stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                    row.put("delay_test", delayResult)
-                    if (delayResult.optString("status") == "passed") {
-                        row.put("status", "delay_passed")
-                    } else {
-                        row.put("status", "failed").put("failure_stage", "mihomo_delay")
-                    }
-                } finally {
-                    delayStageSlots.release()
+                var stageStart = System.nanoTime()
+                select(api, secret, selector, name)
+                stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                stageStart = System.nanoTime()
+                val delayResult = testDelay(api, secret, name)
+                stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                row.put("delay_test", delayResult)
+                if (delayResult.optString("status") == "passed") {
+                    row.put("status", "delay_passed")
+                } else {
+                    row.put("status", "failed").put("failure_stage", "mihomo_delay")
                 }
             }
             val delayPassedNames = tcpPassedNames.filter {
