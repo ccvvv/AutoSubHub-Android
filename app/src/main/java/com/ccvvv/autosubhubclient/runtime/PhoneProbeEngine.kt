@@ -52,8 +52,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val originalIndexByName = names.withIndex().associate { it.value to it.index }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        // A fresh engine run always starts at manifest index 0; expose this before workers begin.
-        onProgress("新测速任务已创建：$task；清单共 ${names.size} 个节点；起始位置：第 1/${names.size} 个；首节点：${names.first()}")
+        // Keep the UI progress compact and consistent across all three stages.
+        fun reportProgress(current: String, completed: Int, total: Int) {
+            val percent = if (total <= 0) 100 else (completed * 100 / total).coerceIn(0, 100)
+            onProgress("正在测速:$current\n＊－－－－－－－－－－ $percent%")
+        }
+        reportProgress(names.first(), 0, names.size)
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -105,13 +109,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val tcpTargets = try {
                 TcpPreflight.parseTargets(String(candidateBytes, Charsets.UTF_8))
             } catch (e: Exception) {
-                onProgress("第一批 TCP 初筛无法安全解析节点信息，全部节点放行到第二批：${e.javaClass.simpleName}")
+                reportProgress(names.first(), 0, names.size)
                 emptyMap()
             }
             val tcpResults = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
             val tcpNextIndex = java.util.concurrent.atomic.AtomicInteger(0)
             val tcpCompleted = java.util.concurrent.atomic.AtomicInteger(0)
-            onProgress("第一批 TCP 初筛开始：0/${names.size}；每个 TCP 节点最多连接 3 次（首次 + 重试 2 次）")
+            reportProgress(names.first(), 0, names.size)
             val tcpWorkers = minOf(workers, names.size)
             val tcpFutures = (0 until tcpWorkers).map {
                 pool.submit(Callable {
@@ -136,14 +140,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             synchronized(results) { results.add(failedRow) }
                         }
                         val completed = tcpCompleted.incrementAndGet()
-                        onProgress("第一批 TCP 初筛进度：$completed/${names.size}；当前：$name；结果：${tcpResult.status}")
+                        reportProgress(name, completed, names.size)
                     }
                 })
             }
             tcpFutures.forEach { it.get() }
             val stage2Names = names.filter { tcpResults[it]?.optString("status") != "failed" }
             val tcpFailedCount = names.size - stage2Names.size
-            onProgress("第一批 TCP 初筛完成：放行 ${stage2Names.size}，失败淘汰 $tcpFailedCount；进入第二批")
+            if (stage2Names.isNotEmpty()) reportProgress(stage2Names.first(), 0, stage2Names.size)
 
             // Stage 2: five-site/application and transfer checks.
             val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
@@ -160,7 +164,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val name = stage2Names[stage2Index]
                         val nodeIndex = originalIndexByName.getValue(name)
                         if (stage2Index == 0) {
-                            onProgress("第二批首个实际测速节点：清单第 ${nodeIndex + 1}/${names.size} 个，${name}")
+                            reportProgress(name, 0, stage2Names.size)
                         }
                         val row = JSONObject().put("node_id", ids[name])
                             .put("tcp_preflight", tcpResults[name] ?: TcpPreflight.skipped("初筛结果缺失，安全放行").toJson())
@@ -301,10 +305,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val claimed = nextNodeIndex.get().coerceIn(0, stage2Names.size)
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (stage2Names.size - claimed).coerceAtLeast(0)
-                            onProgress(
-                                "第二批基础测速进度：$completed/${stage2Names.size}；刚完成：$name（清单第 ${nodeIndex + 1}/${names.size} 个）；" +
-                                    "运行中：$running；待领取：$pending"
-                            )
+                            reportProgress(name, completed, stage2Names.size)
                         }
                     }
                 })
@@ -338,7 +339,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
-                onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
+                reportProgress(streamNames.first(), 0, streamNames.size)
                 val streamWorkers = minOf(24, maxOf(1, workers), streamNames.size)
                 val streamApiPort = ServerSocket(0).use { it.localPort }
                 val streamBasePort = reservePorts(streamWorkers, streamApiPort)
@@ -376,7 +377,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                          
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
-                                onProgress("流媒体进度：" + streamProgress.incrementAndGet() + "/" + streamNames.size + "，当前节点：" + name)
+                                reportProgress(name, streamProgress.incrementAndGet(), streamNames.size)
                             })
                         }
                         streamJobs.forEach { (name, future) ->
@@ -405,7 +406,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 }
-            } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
+            } else reportProgress("没有可进行流媒体测试的节点", names.size, names.size)
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
@@ -449,7 +450,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
-            onProgress("本地回执已生成：" + receiptFile.absolutePath)
+            reportProgress("测速完成", names.size, names.size)
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
