@@ -52,12 +52,23 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val originalIndexByName = names.withIndex().associate { it.value to it.index }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        // Keep the UI progress compact and consistent across all three stages.
-        fun reportProgress(current: String, completed: Int, total: Int) {
-            val percent = if (total <= 0) 100 else (completed * 100 / total).coerceIn(0, 100)
-            onProgress("正在测速:$current\n＊－－－－－－－－－－ $percent%")
+        // One global progress scale: TCP + base checks + streaming (one unit per candidate per stage).
+        val totalProgressUnits = names.size * 3
+        val progressStartedAt = System.nanoTime()
+        fun reportProgress(current: String, completedUnits: Int) {
+            val completed = completedUnits.coerceIn(0, totalProgressUnits)
+            val percent = if (totalProgressUnits <= 0) 100 else (completed * 100 / totalProgressUnits).coerceIn(0, 100)
+            val remainingUnits = totalProgressUnits - completed
+            val elapsedSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - progressStartedAt)
+            val eta = if (completed >= 3 && elapsedSeconds > 0 && remainingUnits > 0) {
+                val seconds = (elapsedSeconds.toDouble() * remainingUnits / completed).toLong().coerceAtLeast(1)
+                val minutes = seconds / 60
+                val restSeconds = seconds % 60
+                if (minutes > 0) "约 ${minutes}分${restSeconds}秒" else "约 ${restSeconds}秒"
+            } else if (remainingUnits == 0) "即将完成" else "计算中"
+            onProgress("正在测速:$current\n＊－－－－－－－－－－ $percent%\n预计剩余:$eta")
         }
-        reportProgress(names.first(), 0, names.size)
+        reportProgress(names.first(), 0)
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -109,13 +120,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val tcpTargets = try {
                 TcpPreflight.parseTargets(String(candidateBytes, Charsets.UTF_8))
             } catch (e: Exception) {
-                reportProgress(names.first(), 0, names.size)
+                reportProgress(names.first(), 0)
                 emptyMap()
             }
             val tcpResults = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
             val tcpNextIndex = java.util.concurrent.atomic.AtomicInteger(0)
             val tcpCompleted = java.util.concurrent.atomic.AtomicInteger(0)
-            reportProgress(names.first(), 0, names.size)
+            reportProgress(names.first(), 0)
             val tcpWorkers = minOf(workers, names.size)
             val tcpFutures = (0 until tcpWorkers).map {
                 pool.submit(Callable {
@@ -140,14 +151,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             synchronized(results) { results.add(failedRow) }
                         }
                         val completed = tcpCompleted.incrementAndGet()
-                        reportProgress(name, completed, names.size)
+                        reportProgress(name, completed)
                     }
                 })
             }
             tcpFutures.forEach { it.get() }
             val stage2Names = names.filter { tcpResults[it]?.optString("status") != "failed" }
             val tcpFailedCount = names.size - stage2Names.size
-            if (stage2Names.isNotEmpty()) reportProgress(stage2Names.first(), 0, stage2Names.size)
+            if (stage2Names.isNotEmpty()) reportProgress(stage2Names.first(), names.size + tcpFailedCount)
 
             // Stage 2: five-site/application and transfer checks.
             val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
@@ -164,7 +175,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val name = stage2Names[stage2Index]
                         val nodeIndex = originalIndexByName.getValue(name)
                         if (stage2Index == 0) {
-                            reportProgress(name, 0, stage2Names.size)
+                            reportProgress(name, names.size + tcpFailedCount + stage2Completed.get())
                         }
                         val row = JSONObject().put("node_id", ids[name])
                             .put("tcp_preflight", tcpResults[name] ?: TcpPreflight.skipped("初筛结果缺失，安全放行").toJson())
@@ -305,7 +316,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val claimed = nextNodeIndex.get().coerceIn(0, stage2Names.size)
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (stage2Names.size - claimed).coerceAtLeast(0)
-                            reportProgress(name, completed, stage2Names.size)
+                            reportProgress(name, names.size + tcpFailedCount + completed)
                         }
                     }
                 })
@@ -339,7 +350,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
-                reportProgress(streamNames.first(), 0, streamNames.size)
+                reportProgress(streamNames.first(), names.size * 2 + (names.size - streamNames.size))
                 val streamWorkers = minOf(24, maxOf(1, workers), streamNames.size)
                 val streamApiPort = ServerSocket(0).use { it.localPort }
                 val streamBasePort = reservePorts(streamWorkers, streamApiPort)
@@ -377,7 +388,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                          
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
-                                reportProgress(name, streamProgress.incrementAndGet(), streamNames.size)
+                                reportProgress(name, names.size * 2 + (names.size - streamNames.size) + streamProgress.incrementAndGet())
                             })
                         }
                         streamJobs.forEach { (name, future) ->
@@ -406,7 +417,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 }
-            } else reportProgress("没有可进行流媒体测试的节点", names.size, names.size)
+            } else reportProgress("没有可进行流媒体测试的节点", totalProgressUnits)
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
@@ -450,7 +461,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
-            reportProgress("测速完成", names.size, names.size)
+            reportProgress("测速完成", totalProgressUnits)
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
