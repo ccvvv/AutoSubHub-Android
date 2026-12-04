@@ -118,10 +118,10 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
-    fun threeApplicationsAndCompleteTransferPass() {
+    fun threeApplicationsAndTransferWithoutMeasuredSpeedAreInsufficientData() {
         val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
         assertEquals(
-            "passed",
+            "insufficient_data",
             PhoneNodeStatusClassifier.classify(
                 delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = statuses,
@@ -130,7 +130,6 @@ class PhoneNodeStatusClassifierTest {
             )
         )
     }
-
 
     @Test
     fun transientTransportFailuresAreRetryable() {
