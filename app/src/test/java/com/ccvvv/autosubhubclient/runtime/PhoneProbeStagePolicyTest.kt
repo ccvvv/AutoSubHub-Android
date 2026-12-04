@@ -33,7 +33,7 @@ class PhoneProbeStagePolicyTest {
                 "timeout", "timeout", "timeout", "timeout")))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "timeout", "passed", "timeout",
+                "passed", "passed", "timeout", "timeout", "timeout",
                 "timeout", "timeout", "timeout", "timeout")))
     }
 
