@@ -75,7 +75,7 @@ object TcpPreflight {
             }
             attempts += attempt
             if (attempt.status == "passed") return Result("passed", target.protocol, target.server, target.port, attempts)
-            if (index < ATTEMPTS - 1) Thread.sleep(RETRY_DELAY_MS)
+            if (index < ATTEMPTS - 1) Thread.sleep(RETRY_DELAY_MS.toLong())
         }
         val failed = isDefinitiveFailure(attempts.map { it.status })
         return Result(if (failed) "failed" else "inconclusive", target.protocol, target.server, target.port,
