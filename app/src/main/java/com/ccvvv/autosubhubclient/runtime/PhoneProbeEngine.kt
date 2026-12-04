@@ -228,15 +228,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 .put("failure_stage", stage)
                         }
                         stageTimes.put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nodeStarted))
-                        } catch (e: ProbeInfrastructureException) {
-                            throw e
-                        } catch (e: Exception) {
-                            row.put("status", "test_error")
-                                .put("error", e.javaClass.simpleName)
-                                .put("error_message", e.message.orEmpty().take(500))
-                                .put("download_check", JSONObject().put("status", "test_error"))
-                                .put("failure_stage", stage)
-                        }
                         row.put("stage_timings_ms", stageTimes)
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
