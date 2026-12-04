@@ -149,9 +149,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
             val stage2Completed = java.util.concurrent.atomic.AtomicInteger(0)
             val activeWorkers = minOf(workers, stage2Names.size)
-            // but let idle workers claim the next node instead of waiting on a fixed modulo batch.
-            val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
-            val activeWorkers = minOf(workers, names.size)
+            // Dynamic work distribution: idle workers claim the next eligible node.
             val futures = (0 until activeWorkers).map { worker ->
                 pool.submit(Callable {
                     val selector = "PHONE-%02d".format(worker)
