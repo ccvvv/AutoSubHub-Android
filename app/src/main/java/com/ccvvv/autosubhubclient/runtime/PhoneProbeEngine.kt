@@ -249,7 +249,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
-                val streamWorkers = minOf(24, maxOf(1, workers), streamNames.size)
+                val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, streamNames.size)
                 val streamApiPort = ServerSocket(0).use { it.localPort }
                 val streamBasePort = reservePorts(streamWorkers, streamApiPort)
                 val streamSecret = UUID.randomUUID().toString().replace("-", "")
@@ -478,7 +478,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val body = try { stream?.use { bounded(it, 8192) } ?: ByteArray(0) }
                 catch (e: Exception) { throw ProbeInfrastructureException("读取 Mihomo 延迟测试响应失败", e) }
                 val detail = String(body, Charsets.UTF_8).take(500)
-                if (code in setOf(400, 401, 403, 404, 429, 500, 501, 502) || code >= 505) {
+                if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
                     throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
                 }
                 if (code !in 200..299) {
