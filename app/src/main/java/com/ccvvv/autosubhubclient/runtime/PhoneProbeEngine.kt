@@ -136,6 +136,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         if (tcpResult.status == "failed") {
                             row.put("status", "failed").put("failure_stage", "tcp_preflight")
                         } else try {
+                            var stageStart = System.nanoTime()
                             val delayResult = run {
                                 val slotWaitStart = System.nanoTime()
                                 delayStageSlots.acquire()
@@ -143,7 +144,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slotWaitStart))
                                 try {
                                     stage = "mihomo_select"
-                                    var stageStart = System.nanoTime()
+                                    stageStart = System.nanoTime()
                                     select(api, secret, selector, name)
                                     stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
 
