@@ -22,6 +22,20 @@ class StreamingVerdictClassifierTest {
         assertEquals("no",
             StreamingVerdictClassifier.classify("spotify", 200,
                 body("This content is not available in your country")).optString("status"))
+        assertEquals("no",
+            StreamingVerdictClassifier.classify("disney_plus", 200,
+                body("您所在的地区无法观看")).optString("status"))
+    }
+
+    @Test fun forbiddenResponseIsNotAutomaticallyRegionalBlock() {
+        assertEquals("unknown",
+            StreamingVerdictClassifier.classify("netflix", 403,
+                body("<html>Request blocked by security policy</html>")).optString("status"))
+    }
+
+    @Test fun legalRestrictionResponseIsNo() {
+        assertEquals("no",
+            StreamingVerdictClassifier.classify("disney_plus", 451, byteArrayOf()).optString("status"))
     }
 
     @Test fun onlySpecificNetflixTitleEvidenceCanPass() {
@@ -36,7 +50,7 @@ class StreamingVerdictClassifierTest {
     @Test fun bilibiliApiReachabilityIsNotPlaybackProof() {
         assertEquals("partial",
             StreamingVerdictClassifier.classify("bilibili", 200,
-                body("{\"code\":0}")).optString("status"))
+                body("{\\"code\\":0}")).optString("status"))
     }
 
     @Test fun rateLimitRemainsUnknown() {
