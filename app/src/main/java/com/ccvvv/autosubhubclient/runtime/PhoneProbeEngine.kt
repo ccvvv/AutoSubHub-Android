@@ -225,7 +225,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 .put("error_message", e.message.orEmpty().take(500))
                                 .put("failure_stage", stage)
                         }
-                        stageTimes.put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nodeStarted))
+                        val totalElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nodeStarted)
+                        stageTimes.put("total_elapsed_ms", totalElapsedMs)
+                            .put("total_elapsed_seconds", totalElapsedMs / 1000.0)
                         row.put("stage_timings_ms", stageTimes)
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
@@ -235,7 +237,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (names.size - claimed).coerceAtLeast(0)
                             val percent = (completed * 75 / names.size).coerceIn(0, 75)
-                            onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
+                            val elapsedLabel = String.format(java.util.Locale.US, "%.1f", totalElapsedMs / 1000.0)
+                            onProgress("正在测速:$name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                         }
                     }
                 })
@@ -263,6 +266,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     streamNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
                             name to streamPool.submit(Callable {
+                                val streamStarted = System.nanoTime()
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
@@ -278,16 +282,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val streams = JSONObject()
                                 targets.forEach { (key, url) -> streams.put(key, checkStreaming(key, url, proxy)) }
                                 val yes = targets.keys.count { streams.optJSONObject(it)?.optString("status") == "yes" }
+                                val streamingElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - streamStarted)
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
-                                    row.put("streaming_checks", streams).put("streaming_verdict", if (yes > 0) "passed" else "failed")
+                                    row.put("streaming_checks", streams).put("streaming_elapsed_ms", streamingElapsedMs)
+                                        .put("streaming_verdict", if (yes > 0) "passed" else "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (yes > 0) "passed" else "failed"))
                                          
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
-                                onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
+                                val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
+                                onProgress("正在测速:$name（流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
