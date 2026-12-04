@@ -708,43 +708,105 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     }
 
     private fun checkStreaming(name: String, target: String, proxy: Proxy): JSONObject {
+        val started = System.nanoTime()
         var active: HttpURLConnection? = null
         return try {
             val c = URL(target).openConnection(proxy) as HttpURLConnection
             active = c
-            c.instanceFollowRedirects = name != "disney_plus"; c.connectTimeout = 8000; c.readTimeout = 8000
+            c.instanceFollowRedirects = name != "disney_plus"
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
             c.setRequestProperty("User-Agent", "AutoSubHub-Streaming-Check/1.0")
             if (name == "bilibili") c.setRequestProperty("Referer", "https://www.bilibili.com/")
             val code = c.responseCode
-            val limit = when (name) { "youtube_premium", "disney_plus" -> 200000; "bilibili" -> 65536; else -> 0 }
-            val body = if (limit > 0) {
-                val stream = if (code in 200..399) c.inputStream else c.errorStream
-                stream?.use { bounded(it, limit) } ?: ByteArray(0)
-            } else ByteArray(0)
+            val limit = when (name) {
+                "youtube_premium", "disney_plus" -> 200_000
+                "bilibili" -> 65_536
+                else -> 65_536
+            }
+            val stream = if (code in 200..399) c.inputStream else c.errorStream
+            val body = stream?.use { bounded(it, limit) } ?: ByteArray(0)
+            val contentType = c.getHeaderField("Content-Type").orEmpty()
+            val finalUrl = c.url.toString()
             c.disconnect()
             active = null
-            classify(name, code, body)
+            classify(name, code, body).put("elapsed_ms",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+                .put("content_type", contentType)
+                .put("final_url", finalUrl)
+                .put("sample_bytes", body.size)
         } catch (e: Exception) {
             active?.disconnect()
-            JSONObject().put("status", "error").put("confidence", "low")
-                .put("detail", e.javaClass.simpleName)
+            JSONObject().put("status", "unknown").put("confidence", "low")
+                .put("detail", e.javaClass.simpleName + ": " + e.message.orEmpty().take(240))
+                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         }
     }
 
+    /**
+     * A reachable landing page is not proof of regional catalog/playback access.
+     * Only return YES for a positive service-specific signal; ambiguous HTTP 200
+     * responses remain partial/unknown and cannot satisfy the streaming gate.
+     */
     private fun classify(name: String, code: Int, body: ByteArray): JSONObject {
         val text = String(body, Charsets.UTF_8).lowercase()
-        var status = "error"; var confidence = "low"; var detail = "HTTP $code"
-        when (name) {
-            "netflix" -> if (code == 200 || code in REDIRECTS) { status = "yes"; confidence = "medium"; detail = "页面可访问，不代表所有内容可播放" } else if (code == 403) { status = "no"; confidence = "high" }
-            "youtube_premium" -> if (code == 200 && text.contains("premium")) { status = "yes"; confidence = "medium"; detail = "Premium 页面包含标记" } else if (code == 200) { status = "partial"; detail = "页面可访问但未发现 Premium 标记" } else if (code == 403) { status = "no"; confidence = "medium" }
-            "disney_plus" -> if (code in REDIRECTS) { status = "yes"; confidence = "low"; detail = "服务重定向，地区判断置信度较低" } else if (code == 200 && text.contains("disney")) { status = "yes"; confidence = "medium" } else if (code == 200) { status = "partial" } else if (code == 403) { status = "no"; confidence = "medium" }
-            "bilibili" -> if (code == 403) { status = "no"; confidence = "medium" } else if (code == 200) {
-                val apiCode = try { JSONObject(text).optInt("code", Int.MIN_VALUE) } catch (_: Exception) { Int.MIN_VALUE }
-                if (apiCode == 0) { status = "yes"; confidence = "medium"; detail = "Bilibili API code=0" } else { status = "partial"; detail = "API 非零或无法解析" }
+        val blockedRegion = listOf(
+            "not available in your country",
+            "not available in your region",
+            "unavailable in your country",
+            "unavailable in your region",
+            "isn't available in your country",
+            "is not available in your location"
+        ).any { text.contains(it) }
+        var status = "unknown"
+        var confidence = "low"
+        var detail = "缺少足够的地区可用性证据"
+        when {
+            code == 403 || code == 451 || blockedRegion -> {
+                status = "no"
+                confidence = "medium"
+                detail = if (blockedRegion) "页面明确提示当前地区不可用" else "服务返回 HTTP $code"
             }
-            "spotify", "tiktok" -> if (code == 200) { status = "yes"; confidence = "medium"; detail = "页面可访问，不代表实际播放" } else if (code == 403) { status = "no"; confidence = "medium" }
+            name == "bilibili" && code == 200 -> {
+                val apiCode = try { JSONObject(text).optInt("code", Int.MIN_VALUE) }
+                    catch (_: Exception) { Int.MIN_VALUE }
+                if (apiCode == 0) {
+                    status = "yes"
+                    confidence = "medium"
+                    detail = "Bilibili API code=0"
+                } else {
+                    status = "partial"
+                    detail = "Bilibili API 非零或无法解析；不能据此判定地区封锁"
+                }
+            }
+            code == 200 -> {
+                status = "partial"
+                detail = when (name) {
+                    "netflix" -> "Netflix 页面可访问，但未验证目录内容或播放权限"
+                    "youtube_premium" -> if (text.contains("premium"))
+                        "Premium 页面可访问，但页面标记不等于地区/会员权益验证"
+                        else "页面可访问，但未发现 Premium 页面证据"
+                    "disney_plus" -> "Disney+ 页面可访问，但未验证地区目录或播放权限"
+                    "spotify" -> "Spotify 页面可访问，但未验证地区曲库或播放权限"
+                    "tiktok" -> "TikTok 页面可访问，但未验证地区内容可用性"
+                    else -> "页面可访问，但缺少地区解锁证据"
+                }
+            }
+            code in REDIRECTS -> {
+                status = "partial"
+                detail = "服务发生重定向；重定向本身不能证明地区解锁"
+            }
+            code == 429 || code >= 500 -> {
+                status = "unknown"
+                detail = "服务端限流或暂时异常 HTTP $code，不能判定节点地区能力"
+            }
+            else -> {
+                status = "unknown"
+                detail = "未获得可判定的服务响应 HTTP $code"
+            }
         }
-        return JSONObject().put("status", status).put("confidence", confidence).put("detail", detail).put("http_status", code)
+        return JSONObject().put("status", status).put("confidence", confidence)
+            .put("detail", detail).put("http_status", code)
     }
 
     private fun download(proxy: Proxy, expectedBytes: Long = 5242880L): Pair<Long, Double> {
