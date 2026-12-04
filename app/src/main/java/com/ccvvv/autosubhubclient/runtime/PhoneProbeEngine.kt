@@ -154,7 +154,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     "telegram" to "https://web.telegram.org/",
                                     "google" to "https://www.google.com/generate_204",
                                     "chatgpt" to "https://chatgpt.com/",
-                                    "github" to "https://github.com/"
+                                    "github" to "https://github.com/",
+                                    "wikipedia" to "https://www.wikipedia.org/",
+                                    "discord" to "https://discord.com/",
+                                    "reddit" to "https://www.reddit.com/",
+                                    "x" to "https://x.com/"
                                 )
                                 val apps = JSONObject()
                                 appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
@@ -163,7 +167,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val appGate = PhoneProbeStagePolicy.applicationGate(
                                     appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
                                 row.put("application_checks", apps).put("application_gate",
-                                    JSONObject().put("required_passes", 5).put("passed_count", appPassed.size)
+                                    JSONObject().put("required_passes", 3).put("total_sites", appTargets.size).put("passed_count", appPassed.size)
                                         .put("passed_services", JSONArray(appPassed))
                                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                                 if (appGate != PhoneProbeStagePolicy.Gate.PASSED) {
