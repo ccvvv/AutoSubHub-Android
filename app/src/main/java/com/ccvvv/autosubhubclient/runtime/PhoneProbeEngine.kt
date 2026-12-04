@@ -128,6 +128,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         try {
                             var stageStart = System.nanoTime()
                             var retryDelayResult: JSONObject? = null
+                            var delayResult: JSONObject? = null
                             var delaySlotAcquired = false
                             try {
                                 val slotWaitStart = System.nanoTime()
@@ -142,11 +143,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
                             stage = "delay_test"
                             stageStart = System.nanoTime()
-                            val delayResult = testDelay(api, secret, name)
+                            val currentDelayResult = testDelay(api, secret, name)
+                            delayResult = currentDelayResult
                             stageTimes.put("delay_test_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                            row.put("delay_test", delayResult)
+                            row.put("delay_test", currentDelayResult)
 
-                            if (delayResult.optString("status") != "passed") {
+                            if (currentDelayResult.optString("status") != "passed") {
                                 stage = "delay_test_retry"
                                 Thread.sleep(350)
                                 select(api, secret, selector, name)
@@ -234,8 +236,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                             row.put("download_check", downloadResult)
 
+                            val completedDelayResult = delayResult
+                                ?: throw ProbeInfrastructureException("Mihomo 延迟测试未产生结果")
                             val delayFailureCounts = JSONArray()
-                                .put(delayTransportFailureCount(delayResult))
+                                .put(delayTransportFailureCount(completedDelayResult))
                             if (retryDelayResult != null) {
                                 delayFailureCounts.put(delayTransportFailureCount(retryDelayResult))
                             }
