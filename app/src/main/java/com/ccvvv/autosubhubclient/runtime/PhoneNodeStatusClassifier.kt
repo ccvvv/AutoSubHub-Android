@@ -25,8 +25,10 @@ object PhoneNodeStatusClassifier {
         val passedApps = applicationStatuses.count { it == "passed" }
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
+            // A successful status without a measured speed is incomplete evidence.
+            if (downloadSpeedBps == null) return "insufficient_data"
             // A completed transfer below the declared 200 KB/s minimum is not a usable pass.
-            if (downloadSpeedBps != null && downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
+            if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
                 return "temporarily_failed"
             }
             return "passed"
