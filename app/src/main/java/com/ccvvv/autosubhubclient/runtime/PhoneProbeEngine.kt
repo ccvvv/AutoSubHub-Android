@@ -52,7 +52,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
         // A fresh engine run always starts at manifest index 0; expose this before workers begin.
-        onProgress("新测速任务已创建：$task；清单共 ${names.size} 个节点；起始位置：第 1/${names.size} 个；首节点：${names.first()}")
         val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
@@ -111,9 +110,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val nodeIndex = nextNodeIndex.getAndIncrement()
                         if (nodeIndex >= names.size) break
                         val name = names[nodeIndex]
-                        if (nodeIndex == 0) {
-                            onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
-                        }
                         val row = JSONObject().put("node_id", ids[name])
                             .put("security", securityById[ids.getValue(name)] ?: JSONObject()
                                 .put("classification", "unknown")
@@ -123,6 +119,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
                         val nodeStarted = System.nanoTime()
+                        val startPercent = (results.size * 75 / names.size).coerceIn(0, 75)
+                        onProgress("正在测速:$name\n＊－－－－－－－－－－ $startPercent%")
                         val tcpEndpoint = tcpEndpoints[name]
                             ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
                         val tcpResult = TcpPreflight.test(tcpEndpoint)
@@ -236,7 +234,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val claimed = nextNodeIndex.get().coerceIn(0, names.size)
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (names.size - claimed).coerceAtLeast(0)
-                            val percent = (completed * 100 / names.size).coerceIn(0, 100)
+                            val percent = (completed * 75 / names.size).coerceIn(0, 75)
                             onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
                         }
                     }
@@ -248,7 +246,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
-                onProgress("基础测速完成，开始独立流媒体阶段：0/" + streamNames.size)
                 val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, streamNames.size)
                 val streamApiPort = ServerSocket(0).use { it.localPort }
                 val streamBasePort = reservePorts(streamWorkers, streamApiPort)
@@ -266,6 +263,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     streamNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
                             name to streamPool.submit(Callable {
+                                val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
+                                onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
                                 select(streamApi, streamSecret, "PHONE-%02d".format(worker), name)
                                 val targets = linkedMapOf(
@@ -287,7 +286,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
                                 val done = streamProgress.incrementAndGet()
-                                val percent = (done * 100 / streamNames.size).coerceIn(0, 100)
+                                val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
                             })
                         }
@@ -317,7 +316,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 }
-            } else onProgress("基础测速没有通过节点，跳过流媒体阶段")
+            } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
