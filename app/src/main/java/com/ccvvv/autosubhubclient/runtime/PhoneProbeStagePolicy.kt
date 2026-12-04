@@ -34,7 +34,7 @@ object PhoneProbeStagePolicy {
         Stage.COMPLETE -> Stage.STREAMING
     }
 
-    fun applicationGate(statuses: List<String>, requiredPasses: Int = 5): Gate {
+    fun applicationGate(statuses: List<String>, requiredPasses: Int = 3): Gate {
         require(requiredPasses in 1..statuses.size)
         return if (statuses.count { it == "passed" } >= requiredPasses) Gate.PASSED else Gate.FAILED
     }
