@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe: nine application checks, independent streaming checks, and transfer validation. */
+/** Native phone probe with strict TCP → Mihomo delay → five apps + 5 MiB → streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
@@ -60,6 +60,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val config = File(dir, "probe-$task.yaml")
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
+        val tcpEndpoints = TcpPreflight.endpoints(String(candidateBytes, Charsets.UTF_8))
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
@@ -121,119 +122,112 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
-                        try {
+                        val nodeStarted = System.nanoTime()
+                        val tcpEndpoint = tcpEndpoints[name]
+                            ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
+                        val tcpResult = TcpPreflight.test(tcpEndpoint)
+                        stageTimes.put("tcp_preflight_ms", tcpResult.elapsedMs)
+                        row.put("tcp_check", JSONObject().put("status", tcpResult.status)
+                            .put("endpoint_applicable", tcpEndpoint.applicable)
+                            .put("endpoint_reason", tcpEndpoint.reason)
+                            .put("elapsed_ms", tcpResult.elapsedMs)
+                            .put("error_type", tcpResult.errorType)
+                            .put("error_message", tcpResult.errorMessage))
+                        if (tcpResult.status == "failed") {
+                            row.put("status", "failed").put("failure_stage", "tcp_preflight")
+                        } else try {
+                            stage = "mihomo_select"
                             var stageStart = System.nanoTime()
                             select(api, secret, selector, name)
                             stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
 
-                            stage = "delay_test"
+                            stage = "mihomo_delay"
                             stageStart = System.nanoTime()
                             val delayResult = testDelay(api, secret, name)
-                            stageTimes.put("delay_test_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                            stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                             row.put("delay_test", delayResult)
-
-                            var retryDelayResult: JSONObject? = null
                             if (delayResult.optString("status") != "passed") {
-                                stage = "delay_test_retry"
-                                Thread.sleep(350)
-                                select(api, secret, selector, name)
-                                stageStart = System.nanoTime()
-                                retryDelayResult = testDelay(api, secret, name)
-                                stageTimes.put("delay_test_retry_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                                row.put("delay_test_retry", retryDelayResult)
+                                row.put("status", "failed").put("failure_stage", "mihomo_delay")
                             } else {
-                                row.put("delay_test_retry", JSONObject().put("status", "skipped")
-                                    .put("reason", "first delay round passed"))
-                            }
-
-                            stage = "application_checks"
-                            stageStart = System.nanoTime()
-                            val appTargets = linkedMapOf(
-                                "youtube" to "https://www.youtube.com/",
-                                "telegram" to "https://web.telegram.org/",
-                                "google" to "https://www.google.com/generate_204",
-                                "chatgpt" to "https://chatgpt.com/",
-                                "github" to "https://github.com/",
-                                "wikipedia" to "https://www.wikipedia.org/",
-                                "discord" to "https://discord.com/",
-                                "reddit" to "https://www.reddit.com/",
-                                "x" to "https://x.com/"
-                            )
-                            val apps = JSONObject()
-                            appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
-                            stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                            val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
-                            row.put("application_checks", apps).put("application_gate",
-                                JSONObject().put("required_passes", 3).put("passed_count", appPassed.size)
-                                    .put("passed_services", JSONArray(appPassed))
-                                    .put("status", if (appPassed.size >= 3) "passed" else "insufficient"))
-
-                            stage = "download"
-                            stageStart = System.nanoTime()
-                            val transferBytes = if (appPassed.size >= 3) 5242880L else 262144L
-                            row.put("download_probe_bytes", transferBytes)
-                            val downloadResult = try {
-                                var downloadAttempts = 1
-                                var firstDownloadFailure: Exception? = null
-                                val transfer = try {
-                                    download(proxy, transferBytes)
-                                } catch (first: Exception) {
-                                    val firstStatus = classifyProbeException(first)
-                                    if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
-                                    firstDownloadFailure = first
-                                    downloadAttempts = 2
-                                    Thread.sleep(350)
-                                    try {
-                                        download(proxy, transferBytes)
-                                    } catch (second: Exception) {
-                                        second.addSuppressed(first)
-                                        throw second
+                                stage = "application_checks"
+                                stageStart = System.nanoTime()
+                                val appTargets = linkedMapOf(
+                                    "youtube" to "https://www.youtube.com/",
+                                    "telegram" to "https://web.telegram.org/",
+                                    "google" to "https://www.google.com/generate_204",
+                                    "chatgpt" to "https://chatgpt.com/",
+                                    "github" to "https://github.com/"
+                                )
+                                val apps = JSONObject()
+                                appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
+                                stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                                val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
+                                val appGate = PhoneProbeStagePolicy.applicationGate(
+                                    appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
+                                row.put("application_checks", apps).put("application_gate",
+                                    JSONObject().put("required_passes", 5).put("passed_count", appPassed.size)
+                                        .put("passed_services", JSONArray(appPassed))
+                                        .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                                if (appGate != PhoneProbeStagePolicy.Gate.PASSED) {
+                                    row.put("status", "failed").put("failure_stage", "application_checks")
+                                } else {
+                                    stage = "download"
+                                    stageStart = System.nanoTime()
+                                    val transferBytes = 5242880L
+                                    row.put("download_probe_bytes", transferBytes)
+                                    val downloadResult = try {
+                                        var attempts = 1
+                                        var firstFailure: Exception? = null
+                                        val transfer = try {
+                                            download(proxy, transferBytes)
+                                        } catch (first: Exception) {
+                                            val firstStatus = classifyProbeException(first)
+                                            if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
+                                            firstFailure = first
+                                            attempts = 2
+                                            Thread.sleep(350)
+                                            try { download(proxy, transferBytes) }
+                                            catch (second: Exception) { second.addSuppressed(first); throw second }
+                                        }
+                                        val (bytes, seconds) = transfer
+                                        val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
+                                        val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
+                                        row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
+                                            .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
+                                            .put("speed_category", category)
+                                        val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
+                                            .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
+                                            .put("download_speed_bps", speed).put("speed_category", category)
+                                            .put("attempt_count", attempts)
+                                        firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
+                                        result
+                                    } catch (e: Exception) {
+                                        JSONObject().put("status", classifyProbeException(e))
+                                            .put("error_type", e.javaClass.simpleName)
+                                            .put("error_message", e.message.orEmpty().take(500))
                                     }
+                                    stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                                    row.put("download_check", downloadResult)
+                                    val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
+                                    val downloadGate = PhoneProbeStagePolicy.downloadGate(
+                                        downloadResult.optString("status"), speed,
+                                        PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                                    row.put("speed_gate", JSONObject()
+                                        .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                                        .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                                    row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
+                                    if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
                                 }
-                                val (bytes, seconds) = transfer
-                                val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                                val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
-                                row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                                    .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                                    .put("speed_category", category)
-                                row.put("speed_gate", JSONObject()
-                                    .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                                    .put("status", if (speed >= PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                                        "passed" else "rejected"))
-                                val success = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
-                                    .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
-                                    .put("download_speed_bps", speed).put("speed_category", category)
-                                    .put("attempt_count", downloadAttempts)
-                                firstDownloadFailure?.let { first ->
-                                    success.put("retry_reason", classifyProbeException(first))
-                                        .put("first_attempt_error", first.javaClass.simpleName)
-                                        .put("first_attempt_message", first.message.orEmpty().take(300))
-                                }
-                                success
-                            } catch (e: Exception) {
-                                JSONObject().put("status", classifyProbeException(e))
-                                    .put("error_type", e.javaClass.simpleName)
-                                    .put("error_message", e.message.orEmpty().take(500))
                             }
-                            stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                            row.put("download_check", downloadResult)
-
-                            val delayFailureCounts = JSONArray()
-                                .put(delayTransportFailureCount(delayResult))
-                            if (retryDelayResult != null) {
-                                delayFailureCounts.put(delayTransportFailureCount(retryDelayResult))
-                            }
-                            row.put("delay_transport_failure_counts", delayFailureCounts)
-                            val appStatuses = appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" }
-                            val status = PhoneNodeStatusClassifier.classify(
-                                delayFailureCounts.toIntList(),
-                                appStatuses,
-                                downloadResult.optString("status", "test_error"),
-                                controlNodeAvailable = false,
-                                downloadSpeedBps = if (downloadResult.has("download_speed_bps"))
-                                    downloadResult.optLong("download_speed_bps") else null
-                            )
-                            row.put("status", status)
+                        } catch (e: ProbeInfrastructureException) {
+                            throw e
+                        } catch (e: Exception) {
+                            row.put("status", "test_error")
+                                .put("error", e.javaClass.simpleName)
+                                .put("error_message", e.message.orEmpty().take(500))
+                                .put("failure_stage", stage)
+                        }
+                        stageTimes.put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nodeStarted))
                         } catch (e: ProbeInfrastructureException) {
                             throw e
                         } catch (e: Exception) {
@@ -251,38 +245,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val claimed = nextNodeIndex.get().coerceIn(0, names.size)
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (names.size - claimed).coerceAtLeast(0)
-                            onProgress(
-                                "测速进度：$completed/${names.size}；刚完成：$name（清单第 ${nodeIndex + 1}/${names.size} 个）；" +
-                                    "运行中：$running；待领取：$pending"
-                            )
+                            val percent = (completed * 100 / names.size).coerceIn(0, 100)
+                            onProgress("正在测速:$name\\n＊－－－－－－－－－－ $percent%")
                         }
                     }
                 })
             }
             futures.forEach { it.get() }
-            val controlNodeAvailable = synchronized(results) {
-                results.any { it.optString("status") == "passed" }
-            }
-            synchronized(results) {
-                results.forEach { row ->
-                    val delayCounts = row.optJSONArray("delay_transport_failure_counts")
-                    val apps = row.optJSONObject("application_checks")
-                    val downloadCheck = row.optJSONObject("download_check")
-                    if (delayCounts != null && apps != null && downloadCheck != null) {
-                        val appNames = listOf("youtube", "telegram", "google", "chatgpt", "github",
-                            "wikipedia", "discord", "reddit", "x")
-                        val appStatuses = appNames.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" }
-                        row.put("status", PhoneNodeStatusClassifier.classify(
-                            delayCounts.toIntList(),
-                            appStatuses,
-                            downloadCheck.optString("status", "test_error"),
-                            controlNodeAvailable,
-                            downloadSpeedBps = if (downloadCheck.has("download_speed_bps"))
-                                downloadCheck.optLong("download_speed_bps") else null
-                        )).put("control_node_available", controlNodeAvailable)
-                    }
-                }
-            }
             stopProcess(process)
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
@@ -326,7 +295,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                          
                                     if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
                                 }
-                                onProgress("流媒体进度：" + streamProgress.incrementAndGet() + "/" + streamNames.size + "，当前节点：" + name)
+                                val done = streamProgress.incrementAndGet()
+                                val percent = (done * 100 / streamNames.size).coerceIn(0, 100)
+                                onProgress("正在测速:$name\\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
