@@ -129,6 +129,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("endpoint_applicable", tcpEndpoint.applicable)
                             .put("endpoint_reason", tcpEndpoint.reason)
                             .put("elapsed_ms", tcpResult.elapsedMs)
+                            .put("attempt_count", tcpResult.attemptCount)
                             .put("error_type", tcpResult.errorType)
                             .put("error_message", tcpResult.errorMessage))
                         if (tcpResult.status == "failed") {
