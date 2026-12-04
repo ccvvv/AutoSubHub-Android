@@ -4,7 +4,7 @@ Native Android client for testing candidate proxy nodes from AutoSubHub and uplo
 
 ## Related project
 
-This app is the phone-side testing and receipt-upload companion to [AutoSubHub](https://github.com/ccvvv/AutoSubHub). See the [AutoSubHub README](https://github.com/ccvvv/AutoSubHub#readme) for subscription formats, candidate-versus-final guidance, and public-credential risks. Check [Releases](https://github.com/ccvvv/AutoSubHub-Android/releases) for published APKs; the current release line is `v0.1.3`.
+This app is the phone-side testing and receipt-upload companion to [AutoSubHub](https://github.com/ccvvv/AutoSubHub). See the [AutoSubHub README](https://github.com/ccvvv/AutoSubHub#readme) for subscription formats, candidate-versus-final guidance, and public-credential risks. Check [Releases](https://github.com/ccvvv/AutoSubHub-Android/releases) for published APKs; the current release line is `v0.1.4`.
 
 ## Bundled Mihomo core
 
