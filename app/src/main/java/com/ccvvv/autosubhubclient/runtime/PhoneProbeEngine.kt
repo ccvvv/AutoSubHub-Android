@@ -49,6 +49,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val names = ArrayList<String>()
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
+        val originalIndexByName = names.withIndex().associate { it.value to it.index }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
         // A fresh engine run always starts at manifest index 0; expose this before workers begin.
@@ -98,7 +99,56 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
             val api = "http://127.0.0.1:$apiPort"
             waitApi(api, secret, process)
-            // Dynamic work distribution: keep one Mihomo selector/proxy per worker,
+
+            // Stage 1: direct TCP preflight. UDP-only and unknown protocols are
+            // deliberately passed through to the full Mihomo-based checks.
+            val tcpTargets = try {
+                TcpPreflight.parseTargets(String(candidateBytes, Charsets.UTF_8))
+            } catch (e: Exception) {
+                onProgress("第一批 TCP 初筛无法安全解析节点信息，全部节点放行到第二批：${e.javaClass.simpleName}")
+                emptyMap()
+            }
+            val tcpResults = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+            val tcpNextIndex = java.util.concurrent.atomic.AtomicInteger(0)
+            val tcpCompleted = java.util.concurrent.atomic.AtomicInteger(0)
+            onProgress("第一批 TCP 初筛开始：0/${names.size}；每个 TCP 节点最多连接 3 次（首次 + 重试 2 次）")
+            val tcpWorkers = minOf(workers, names.size)
+            val tcpFutures = (0 until tcpWorkers).map {
+                pool.submit(Callable {
+                    while (true) {
+                        val index = tcpNextIndex.getAndIncrement()
+                        if (index >= names.size) break
+                        val name = names[index]
+                        val target = tcpTargets[name]
+                        val tcpResult = if (target == null) {
+                            TcpPreflight.skipped("UDP 专用或无法安全识别 TCP 端点")
+                        } else TcpPreflight.test(target)
+                        tcpResults[name] = tcpResult.toJson()
+                        if (tcpResult.status == "failed") {
+                            val failedRow = JSONObject()
+                                .put("node_id", ids.getValue(name))
+                                .put("security", securityById[ids.getValue(name)] ?: JSONObject())
+                                .put("status", "confirmed_dead")
+                                .put("failure_stage", "tcp_preflight")
+                                .put("failure_reason", "tcp_unreachable_after_three_attempts")
+                                .put("tcp_preflight", tcpResult.toJson())
+                                .put("stage_timings_ms", JSONObject().put("tcp_preflight_ms", tcpResult.totalElapsedMs))
+                            synchronized(results) { results.add(failedRow) }
+                        }
+                        val completed = tcpCompleted.incrementAndGet()
+                        onProgress("第一批 TCP 初筛进度：$completed/${names.size}；当前：$name；结果：${tcpResult.status}")
+                    }
+                })
+            }
+            tcpFutures.forEach { it.get() }
+            val stage2Names = names.filter { tcpResults[it]?.optString("status") != "failed" }
+            val tcpFailedCount = names.size - stage2Names.size
+            onProgress("第一批 TCP 初筛完成：放行 ${stage2Names.size}，失败淘汰 $tcpFailedCount；进入第二批")
+
+            // Stage 2: five-site/application and transfer checks.
+            val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
+            val stage2Completed = java.util.concurrent.atomic.AtomicInteger(0)
+            val activeWorkers = minOf(workers, stage2Names.size)
             // but let idle workers claim the next node instead of waiting on a fixed modulo batch.
             val nextNodeIndex = java.util.concurrent.atomic.AtomicInteger(0)
             val activeWorkers = minOf(workers, names.size)
@@ -107,13 +157,15 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val selector = "PHONE-%02d".format(worker)
                     val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                     while (true) {
-                        val nodeIndex = nextNodeIndex.getAndIncrement()
-                        if (nodeIndex >= names.size) break
-                        val name = names[nodeIndex]
-                        if (nodeIndex == 0) {
-                            onProgress("首个实际领取节点已确认：第 1/${names.size} 个，${name}")
+                        val stage2Index = nextNodeIndex.getAndIncrement()
+                        if (stage2Index >= stage2Names.size) break
+                        val name = stage2Names[stage2Index]
+                        val nodeIndex = originalIndexByName.getValue(name)
+                        if (stage2Index == 0) {
+                            onProgress("第二批首个实际测速节点：清单第 ${nodeIndex + 1}/${names.size} 个，${name}")
                         }
                         val row = JSONObject().put("node_id", ids[name])
+                            .put("tcp_preflight", tcpResults[name] ?: TcpPreflight.skipped("初筛结果缺失，安全放行").toJson())
                             .put("security", securityById[ids.getValue(name)] ?: JSONObject()
                                 .put("classification", "unknown")
                                 .put("config_only", true)
@@ -247,12 +299,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         Log.i("AutoSubHubProbe", "node=" + name + " stage=" + stage + " timings=" + stageTimes + " result=" + row.optString("status"))
                         synchronized(results) {
                             results.add(row)
-                            val completed = results.size
-                            val claimed = nextNodeIndex.get().coerceIn(0, names.size)
+                            val completed = stage2Completed.incrementAndGet()
+                            val claimed = nextNodeIndex.get().coerceIn(0, stage2Names.size)
                             val running = (claimed - completed).coerceAtLeast(0)
-                            val pending = (names.size - claimed).coerceAtLeast(0)
+                            val pending = (stage2Names.size - claimed).coerceAtLeast(0)
                             onProgress(
-                                "测速进度：$completed/${names.size}；刚完成：$name（清单第 ${nodeIndex + 1}/${names.size} 个）；" +
+                                "第二批基础测速进度：$completed/${stage2Names.size}；刚完成：$name（清单第 ${nodeIndex + 1}/${names.size} 个）；" +
                                     "运行中：$running；待领取：$pending"
                             )
                         }
@@ -370,8 +422,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
+                .put("tcp_preflight_enabled", true).put("tcp_preflight_attempts", 3)
+                .put("tcp_preflight_retries", 2).put("tcp_preflight_connect_timeout_ms", TcpPreflight.CONNECT_TIMEOUT_MS)
+                .put("tcp_preflight_retry_delay_ms", TcpPreflight.RETRY_DELAY_MS)
                 .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
+                .put("tcp_preflight_confirmed_dead_requires_control_node", false)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
                     .put("microsoft", "https://www.msftconnecttest.com/connecttest.txt")
