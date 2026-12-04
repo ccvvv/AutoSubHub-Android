@@ -1,10 +1,13 @@
 name: Android APK Release
 
 on:
+  push:
+    tags:
+      - "newapp-v*"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag, for example newapp-v0.1.3"
+        description: "Release tag, for example newapp-v0.1.4"
         required: true
         type: string
       prerelease:
@@ -24,21 +27,27 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Validate release tag
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Validate release tag and app version
         shell: bash
         env:
-          TAG_NAME: ${{ inputs.tag_name }}
+          TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG_NAME" =~ ^newapp-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
             echo "Invalid tag. Expected newapp-vX.Y.Z, optionally with a suffix."
             exit 1
           fi
-
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [[ -z "$VERSION_NAME" || "$TAG_NAME" != "newapp-v$VERSION_NAME" ]]; then
+            echo "Tag $TAG_NAME does not match app version $VERSION_NAME."
+            exit 1
+          fi
+          echo "Releasing app version $VERSION_NAME from tag $TAG_NAME"
 
       - name: Install required Android SDK packages
         shell: bash
@@ -152,8 +161,8 @@ jobs:
       - name: Publish GitHub Release with direct APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.tag_name }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -161,9 +170,10 @@ jobs:
             echo "Release/tag $TAG_NAME already exists; refusing to overwrite it."
             exit 1
           fi
+          VERSION_NAME="${TAG_NAME#newapp-v}"
           ARGS=(release create "$TAG_NAME" "${{ steps.package.outputs.apk_path }}" "${{ steps.package.outputs.apk_path }}.sha256"
-            --title "$TAG_NAME"
-            --notes "AutoSubHub NewApp v0.1.3 APK built from main at commit $GITHUB_SHA. Bundled Mihomo v1.19.34 Android ARM64 core with verified upstream SHA-256; unit tests and stable signing-certificate verification passed."
+            --title "AutoSubHub NewApp v$VERSION_NAME"
+            --notes "AutoSubHub NewApp v$VERSION_NAME APK built from release commit $GITHUB_SHA. This APK uses the repository's stable debug signing certificate (not a private production release key). Bundled Mihomo v1.19.34 Android ARM64 core with verified upstream SHA-256; unit tests and signing-certificate verification passed."
             --target "$GITHUB_SHA")
           if [[ "$PRERELEASE" == "true" ]]; then
             ARGS+=(--prerelease)
