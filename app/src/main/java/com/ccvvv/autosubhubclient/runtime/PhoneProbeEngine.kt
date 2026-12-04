@@ -237,7 +237,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             val running = (claimed - completed).coerceAtLeast(0)
                             val pending = (names.size - claimed).coerceAtLeast(0)
                             val percent = (completed * 100 / names.size).coerceIn(0, 100)
-                            onProgress("正在测速:$name\\n＊－－－－－－－－－－ $percent%")
+                            onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
                         }
                     }
                 })
@@ -288,7 +288,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (done * 100 / streamNames.size).coerceIn(0, 100)
-                                onProgress("正在测速:$name\\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:$name\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
