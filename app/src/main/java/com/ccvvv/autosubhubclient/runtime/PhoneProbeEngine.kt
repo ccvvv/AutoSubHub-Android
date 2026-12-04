@@ -61,6 +61,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val pool = Executors.newFixedThreadPool(workers)
+        // Keep requested node-worker concurrency, but bound pressure on Mihomo's local controller.
+        // Each delay stage performs up to five sequential URLTest API calls; 200 simultaneous
+        // stages can overwhelm the controller and cause response-header read timeouts.
+        val delayStageSlots = java.util.concurrent.Semaphore(minOf(24, workers))
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -121,7 +125,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
+                        var delaySlotAcquired = false
                         try {
+                            val slotWaitStart = System.nanoTime()
+                            delayStageSlots.acquire()
+                            delaySlotAcquired = true
+                            stageTimes.put("mihomo_delay_slot_wait_ms",
+                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slotWaitStart))
+
                             var stageStart = System.nanoTime()
                             select(api, secret, selector, name)
                             stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
@@ -145,6 +156,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 row.put("delay_test_retry", JSONObject().put("status", "skipped")
                                     .put("reason", "first delay round passed"))
                             }
+                        } finally {
+                            if (delaySlotAcquired) delayStageSlots.release()
+                        }
 
                             stage = "application_checks"
                             stageStart = System.nanoTime()
