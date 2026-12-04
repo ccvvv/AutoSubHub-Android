@@ -61,6 +61,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val pool = Executors.newFixedThreadPool(workers)
+        // Keep requested node-worker concurrency, but bound pressure on Mihomo's local controller.
+        // Each delay stage performs up to five sequential URLTest API calls; 200 simultaneous
+        // stages can overwhelm the controller and cause response-header read timeouts.
+        val delayStageSlots = java.util.concurrent.Semaphore(minOf(24, workers))
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -123,17 +127,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val stageTimes = JSONObject()
                         try {
                             var stageStart = System.nanoTime()
+                            var retryDelayResult: JSONObject? = null
+                            var delayResult: JSONObject? = null
+                            var delaySlotAcquired = false
+                            try {
+                                val slotWaitStart = System.nanoTime()
+                            delayStageSlots.acquire()
+                            delaySlotAcquired = true
+                            stageTimes.put("mihomo_delay_slot_wait_ms",
+                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slotWaitStart))
+
+                            stageStart = System.nanoTime()
                             select(api, secret, selector, name)
                             stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
 
                             stage = "delay_test"
                             stageStart = System.nanoTime()
-                            val delayResult = testDelay(api, secret, name)
+                            val currentDelayResult = testDelay(api, secret, name)
+                            delayResult = currentDelayResult
                             stageTimes.put("delay_test_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                            row.put("delay_test", delayResult)
+                            row.put("delay_test", currentDelayResult)
 
-                            var retryDelayResult: JSONObject? = null
-                            if (delayResult.optString("status") != "passed") {
+                            if (currentDelayResult.optString("status") != "passed") {
                                 stage = "delay_test_retry"
                                 Thread.sleep(350)
                                 select(api, secret, selector, name)
@@ -145,6 +160,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 row.put("delay_test_retry", JSONObject().put("status", "skipped")
                                     .put("reason", "first delay round passed"))
                             }
+                        } finally {
+                            if (delaySlotAcquired) delayStageSlots.release()
+                        }
 
                             stage = "application_checks"
                             stageStart = System.nanoTime()
@@ -218,8 +236,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                             row.put("download_check", downloadResult)
 
+                            val completedDelayResult = delayResult
+                                ?: throw ProbeInfrastructureException("Mihomo 延迟测试未产生结果")
                             val delayFailureCounts = JSONArray()
-                                .put(delayTransportFailureCount(delayResult))
+                                .put(delayTransportFailureCount(completedDelayResult))
                             if (retryDelayResult != null) {
                                 delayFailureCounts.put(delayTransportFailureCount(retryDelayResult))
                             }
