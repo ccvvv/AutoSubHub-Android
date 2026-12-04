@@ -12,7 +12,7 @@ import java.net.UnknownHostException
 /** Direct TCP reachability preflight. This checks endpoint reachability, not proxy handshake validity. */
 object TcpPreflight {
     data class Endpoint(val host: String, val port: Int, val applicable: Boolean, val reason: String = "")
-    data class Result(val status: String, val elapsedMs: Long, val errorType: String = "", val errorMessage: String = "", val attemptCount: Int = 1)
+    data class Result(val status: String, val elapsedMs: Long, val errorType: String = "", val errorMessage: String = "")
 
     private val udpOnlyTypes = setOf("hysteria", "hysteria2", "tuic", "wireguard", "snell-udp")
 
@@ -52,32 +52,26 @@ object TcpPreflight {
         return result
     }
 
-    fun test(endpoint: Endpoint, timeoutMs: Int = 2500, maxAttempts: Int = 3): Result {
+    fun test(endpoint: Endpoint, timeoutMs: Int = 2500): Result {
         require(timeoutMs in 100..15000)
-        require(maxAttempts in 1..3)
         if (!endpoint.applicable) return Result("not_applicable", 0, errorMessage = endpoint.reason)
         val started = System.nanoTime()
-        var lastError: Exception? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress(endpoint.host, endpoint.port), timeoutMs)
-                }
-                return Result("passed", elapsed(started), attemptCount = attempt)
-            } catch (e: Exception) {
-                lastError = e
-                val classification = PhoneProbeStagePolicy.classifyTcpFailure(e.javaClass.simpleName, e.message)
-                // Retry only explicit endpoint timeout/refusal; DNS and local-network
-                // failures are inconclusive and must not cause a false node rejection.
-                if (classification != "failed_timeout" && classification != "failed_connection_refused") {
-                    return Result("inconclusive", elapsed(started), e.javaClass.simpleName,
-                        e.message.orEmpty().take(500), attempt)
-                }
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(endpoint.host, endpoint.port), timeoutMs)
             }
+            Result("passed", elapsed(started))
+        } catch (e: Exception) {
+            val classification = PhoneProbeStagePolicy.classifyTcpFailure(e.javaClass.simpleName, e.message)
+            val status = when (classification) {
+                "failed_timeout" -> "failed"
+                "failed_connection_refused" -> "failed"
+                "inconclusive_dns" -> "inconclusive"
+                "inconclusive_network" -> "inconclusive"
+                else -> "inconclusive"
+            }
+            Result(status, elapsed(started), e.javaClass.simpleName, e.message.orEmpty().take(500))
         }
-        val error = lastError
-        return Result("failed", elapsed(started), error?.javaClass?.simpleName.orEmpty(),
-            error?.message.orEmpty().take(500), maxAttempts)
     }
 
     private fun elapsed(started: Long): Long =
