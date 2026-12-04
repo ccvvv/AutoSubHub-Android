@@ -125,15 +125,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("status", "insufficient_data").put("download_speed_bps", 0)
                         var stage = "mihomo_select"
                         val stageTimes = JSONObject()
-                        var delaySlotAcquired = false
                         try {
-                            val slotWaitStart = System.nanoTime()
+                            var stageStart = System.nanoTime()
+                            var retryDelayResult: JSONObject? = null
+                            var delaySlotAcquired = false
+                            try {
+                                val slotWaitStart = System.nanoTime()
                             delayStageSlots.acquire()
                             delaySlotAcquired = true
                             stageTimes.put("mihomo_delay_slot_wait_ms",
                                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - slotWaitStart))
 
-                            var stageStart = System.nanoTime()
+                            stageStart = System.nanoTime()
                             select(api, secret, selector, name)
                             stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
 
@@ -143,7 +146,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             stageTimes.put("delay_test_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                             row.put("delay_test", delayResult)
 
-                            var retryDelayResult: JSONObject? = null
                             if (delayResult.optString("status") != "passed") {
                                 stage = "delay_test_retry"
                                 Thread.sleep(350)
