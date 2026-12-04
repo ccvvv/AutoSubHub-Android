@@ -8,12 +8,14 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 
 /** Direct TCP reachability preflight. This checks endpoint reachability, not proxy handshake validity. */
 object TcpPreflight {
     data class Endpoint(val host: String, val port: Int, val applicable: Boolean, val reason: String = "")
     data class Result(val status: String, val elapsedMs: Long, val errorType: String = "", val errorMessage: String = "")
 
+    private const val RETRY_DELAY_MS = 300L
     private val udpOnlyTypes = setOf("hysteria", "hysteria2", "tuic", "wireguard", "snell-udp")
 
     fun endpoints(candidateYaml: String): Map<String, Endpoint> {
@@ -52,28 +54,63 @@ object TcpPreflight {
         return result
     }
 
+    /**
+     * One TCP connect attempt normally. Only a connection timeout receives one
+     * additional attempt after a short pause; success and connection-refused
+     * outcomes are final immediately.
+     */
     fun test(endpoint: Endpoint, timeoutMs: Int = 2500): Result {
         require(timeoutMs in 100..15000)
         if (!endpoint.applicable) return Result("not_applicable", 0, errorMessage = endpoint.reason)
+
         val started = System.nanoTime()
+        val first = connectOnce(endpoint, timeoutMs)
+        if (first == null) return Result("passed", elapsed(started))
+
+        val firstClassification = classify(first)
+        if (firstClassification != "failed_timeout") {
+            return failureResult(first, firstClassification, started)
+        }
+
+        try {
+            Thread.sleep(RETRY_DELAY_MS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return Result("inconclusive", elapsed(started), e.javaClass.simpleName,
+                "TCP timeout retry interrupted")
+        }
+
+        val second = connectOnce(endpoint, timeoutMs)
+        if (second == null) return Result("passed", elapsed(started))
+
+        val secondClassification = classify(second)
+        return failureResult(second, secondClassification, started)
+    }
+
+    /** Returns null on success, otherwise the caught exception. */
+    private fun connectOnce(endpoint: Endpoint, timeoutMs: Int): Exception? {
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(endpoint.host, endpoint.port), timeoutMs)
             }
-            Result("passed", elapsed(started))
+            null
         } catch (e: Exception) {
-            val classification = PhoneProbeStagePolicy.classifyTcpFailure(e.javaClass.simpleName, e.message)
-            val status = when (classification) {
-                "failed_timeout" -> "failed"
-                "failed_connection_refused" -> "failed"
-                "inconclusive_dns" -> "inconclusive"
-                "inconclusive_network" -> "inconclusive"
-                else -> "inconclusive"
-            }
-            Result(status, elapsed(started), e.javaClass.simpleName, e.message.orEmpty().take(500))
+            e
         }
     }
 
+    private fun classify(error: Exception): String =
+        PhoneProbeStagePolicy.classifyTcpFailure(error.javaClass.simpleName, error.message)
+
+    private fun failureResult(error: Exception, classification: String, started: Long): Result {
+        val status = when (classification) {
+            "failed_timeout", "failed_connection_refused" -> "failed"
+            else -> "inconclusive"
+        }
+        return Result(status, elapsed(started), error.javaClass.simpleName,
+            error.message.orEmpty().take(500))
+    }
+
     private fun elapsed(started: Long): Long =
-        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
 }
