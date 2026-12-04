@@ -24,7 +24,7 @@ object PhoneProbeStagePolicy {
     }
 
     fun mayEnter(stage: Stage, precedingGate: Gate): Boolean =
-        nextStage(precedingStage(stage), precedingGate) == stage
+        if (stage == Stage.TCP) true else nextStage(precedingStage(stage), precedingGate) == stage
 
     private fun precedingStage(stage: Stage): Stage = when (stage) {
         Stage.TCP -> Stage.TCP // TCP is the first stage; special-cased below.
