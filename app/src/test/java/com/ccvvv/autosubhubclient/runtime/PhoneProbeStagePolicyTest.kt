@@ -26,13 +26,15 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(0))
     }
 
-    @Test fun applicationGateRequiresAllFiveSites() {
+    @Test fun applicationGateRequiresAtLeastThreeOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "passed", "passed", "passed")))
+                "passed", "passed", "passed", "timeout", "timeout",
+                "timeout", "timeout", "timeout", "timeout")))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "passed", "passed", "timeout")))
+                "passed", "passed", "timeout", "timeout", "timeout",
+                "timeout", "timeout", "timeout", "timeout")))
     }
 
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {
