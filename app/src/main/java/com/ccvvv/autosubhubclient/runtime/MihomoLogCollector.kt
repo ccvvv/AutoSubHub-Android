@@ -46,7 +46,7 @@ internal class MihomoLogCollector(
             .replaceFirst(Regex("^https://"), "wss://")
         val token = URLEncoder.encode(secret, "UTF-8")
         val request = Request.Builder()
-            .url("$wsBase/logs?level=error&format=structured&token=$token")
+            .url("$wsBase/logs?level=warning&format=structured&token=$token")
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -109,10 +109,22 @@ internal class MihomoLogCollector(
                 .put("fields", event.fields)
         }
         return JSONObject()
-            .put("status", if (connected || window.isNotEmpty()) "captured" else "stream_disconnected")
+            .put("status", when {
+                window.isNotEmpty() -> "captured"
+                connected -> "connected_no_events"
+                else -> "stream_disconnected"
+            })
             .put("source", "mihomo_controller_websocket")
-            .put("scope", if (correlated.isNotEmpty()) "node_name_correlated" else "time_window_only")
-            .put("attribution", if (correlated.isNotEmpty()) "node_name_seen_in_log" else "concurrent_workers_may_interleave")
+            .put("scope", when {
+                correlated.isNotEmpty() -> "node_name_correlated"
+                window.isNotEmpty() -> "time_window_only"
+                else -> "no_events"
+            })
+            .put("attribution", when {
+                correlated.isNotEmpty() -> "node_name_seen_in_log"
+                window.isNotEmpty() -> "concurrent_workers_may_interleave"
+                else -> "no_log_events"
+            })
             .put("node_name_hint", nodeName)
             .put("node_name_seen", correlated.isNotEmpty())
             .put("stream_connected", connected)
