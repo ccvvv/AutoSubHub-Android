@@ -22,7 +22,6 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
-import java.net.URLEncoder
 
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
@@ -453,9 +452,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
-            try {
-                logCollector?.close()
-            } finally {
+            logCollector?.close()
             try {
                 stopExecutor(pool)
             } finally {
@@ -464,7 +461,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 } finally {
                     config.delete()
                 }
-            }
             }
         }
     }
