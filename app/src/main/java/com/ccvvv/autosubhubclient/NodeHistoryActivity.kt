@@ -133,7 +133,7 @@ class NodeHistoryActivity : Activity() {
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))
                     }
-                    found += Row(receiptIndex, details, endpoint?.let { it.server + ":" + it.port })
+                    found += Row(receiptIndex, details, endpoint?.takeIf { !it.server.isNullOrBlank() && !it.port.isNullOrBlank() }?.let { "${it.server}:${it.port}" })
                 }
             } catch (_: Exception) {
                 found += Row(receiptIndex, "任务：${dir.name}\n回执读取失败（文件可能不完整）", null)
