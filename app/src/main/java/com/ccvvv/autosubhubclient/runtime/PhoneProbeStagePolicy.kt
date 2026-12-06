@@ -34,13 +34,15 @@ object PhoneProbeStagePolicy {
         Stage.COMPLETE -> Stage.STREAMING
     }
 
-    fun applicationGate(statuses: List<String>, requiredPasses: Int = 3): Gate {
+    fun applicationGate(statuses: List<String>, requiredPasses: Int = 5): Gate {
         require(requiredPasses in 1..statuses.size)
         return if (statuses.count { it == "passed" } >= requiredPasses) Gate.PASSED else Gate.FAILED
     }
 
-    fun delayGate(passedAddresses: Int): Gate =
-        if (passedAddresses >= 1) Gate.PASSED else Gate.FAILED
+    fun delayGate(passedAddresses: Int, requiredPasses: Int = 2): Gate {
+        require(requiredPasses >= 1)
+        return if (passedAddresses >= requiredPasses) Gate.PASSED else Gate.FAILED
+    }
 
     fun downloadGate(status: String, speedBps: Long?, minimumBps: Long): Gate =
         if (status == "passed" && speedBps != null && speedBps >= minimumBps) Gate.PASSED
