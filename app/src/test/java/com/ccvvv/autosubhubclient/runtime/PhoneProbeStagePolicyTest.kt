@@ -21,20 +21,25 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.Gate.NOT_APPLICABLE))
     }
 
-    @Test fun delayRequiresTwoIndependentAddresses() {
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.delayGate(2))
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(1))
+    @Test fun delayRequiresAtLeastOneAddress() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.delayGate(1))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(0))
     }
 
-    @Test fun applicationGateRequiresAtLeastFiveOfNine() {
+    @Test fun applicationGateRequiresAtLeastThreeOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "passed", "passed", "passed",
+                "passed", "passed", "passed", "timeout", "timeout",
                 "timeout", "timeout", "timeout", "timeout")))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "passed", "passed", "timeout",
+                "passed", "passed", "timeout", "timeout", "timeout",
                 "timeout", "timeout", "timeout", "timeout")))
+    }
+
+    @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.streamingGate(1))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
 
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {
