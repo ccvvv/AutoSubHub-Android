@@ -6,7 +6,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 
 /** Parses candidate YAML safely and binds entries to manifest names. Credentials are never returned. */
 object CandidateProxyValidator {
-    data class ProxyRecord(val name: String, val server: String, val port: Int, val type: String, val cipher: String?, val hasPassword: Boolean)
+    data class ProxyRecord(val name: String, val server: String, val port: Int, val type: String, val cipher: String?, val hasPassword: Boolean, val network: String, val chained: Boolean)
 
     private val ss2022Ciphers = setOf(
         "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"
@@ -37,7 +37,7 @@ object CandidateProxyValidator {
                 require(hasPassword) { "Shadowsocks 节点 $name 缺少 password" }
                 if (cipher.startsWith("2022-")) require(cipher in ss2022Ciphers) { "Shadowsocks 2022 节点 $name 使用不支持的 cipher：$cipher" }
             }
-            records[name] = ProxyRecord(name, server, port, type, cipher, hasPassword)
+            records[name] = ProxyRecord(name, server, port, type, cipher, hasPassword, proxy["network"]?.toString()?.trim()?.lowercase().orEmpty(), proxy["dialer-proxy"]?.toString()?.isNotBlank() == true)
         }
         val expected = manifestNames.toSet()
         val actual = records.keys
