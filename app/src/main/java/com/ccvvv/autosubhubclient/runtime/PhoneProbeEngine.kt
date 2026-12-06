@@ -208,7 +208,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             // five-address delay checks; all configured node workers may run concurrently.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 stageStart = System.nanoTime()
@@ -240,7 +240,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             )
             runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
                 appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
@@ -333,7 +333,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
-                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), name)
+                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
@@ -610,7 +610,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return "test_error"
     }
 
-    private fun select(api: String, secret: String, group: String, name: String): JSONObject {
+    private fun select(api: String, secret: String, group: String, name: String, expectedType: String): JSONObject {
         val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
         val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
@@ -621,14 +621,20 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         }
         check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
         val available = selected.optJSONArray("all")
-        check(available != null && (0 until available.length()).any { available.optString(it) == name }) {
-            "Mihomo 运行时选择器未包含目标节点：$name"
+            ?: throw ProbeInfrastructureException("Mihomo 选择器没有返回运行时代理列表：$group")
+        val availableNames = (0 until available.length()).map { available.optString(it) }
+        check(name in availableNames) { "Mihomo 运行时选择器未包含目标节点：$name" }
+        check(availableNames.none { it.equals("DIRECT", true) || it.equals("REJECT", true) }) {
+            "Mihomo 测速选择器意外包含 DIRECT/REJECT 回退项：$group"
         }
         val nodeBytes = apiCall("$api/proxies/$encodedName", secret, "GET")
         val node = try { JSONObject(String(nodeBytes, Charsets.UTF_8)) }
             catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 目标节点运行时对象无法解析：$name", e) }
-        check(node.optString("name") == name && node.optString("type").isNotBlank()) {
-            "Mihomo 未创建可识别的目标代理对象：$name"
+        val runtimeType = node.optString("type").trim().lowercase()
+        val expected = expectedType.trim().lowercase()
+        val typeMatches = runtimeType == expected || (expected == "ss" && runtimeType == "shadowsocks")
+        check(node.optString("name") == name && runtimeType.isNotBlank() && typeMatches) {
+            "Mihomo 目标代理对象与候选配置类型不一致：$name expected=$expected actual=$runtimeType"
         }
         return JSONObject().put("status", "passed").put("selector", group)
             .put("selected_name", name).put("runtime_type", node.optString("type"))
