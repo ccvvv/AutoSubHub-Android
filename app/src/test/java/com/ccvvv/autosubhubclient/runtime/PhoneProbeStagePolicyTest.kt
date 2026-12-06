@@ -21,19 +21,19 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.Gate.NOT_APPLICABLE))
     }
 
-    @Test fun delayUsesFiveAddressTolerance() {
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.delayGate(1))
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(0))
+    @Test fun delayRequiresTwoIndependentAddresses() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.delayGate(2))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(1))
     }
 
-    @Test fun applicationGateRequiresAtLeastThreeOfNine() {
+    @Test fun applicationGateRequiresAtLeastFiveOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "passed", "timeout", "timeout",
+                "passed", "passed", "passed", "passed", "passed",
                 "timeout", "timeout", "timeout", "timeout")))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
             PhoneProbeStagePolicy.applicationGate(listOf(
-                "passed", "passed", "timeout", "timeout", "timeout",
+                "passed", "passed", "passed", "passed", "timeout",
                 "timeout", "timeout", "timeout", "timeout")))
     }
 

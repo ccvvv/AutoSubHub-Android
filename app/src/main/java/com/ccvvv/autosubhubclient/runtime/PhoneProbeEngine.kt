@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with strict TCP → Mihomo delay → five apps + 5 MiB → streaming gates. */
+/** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
@@ -49,6 +49,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val names = ArrayList<String>()
         for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
         require(names.isNotEmpty() && names.toSet().size == names.size)
+        // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
+        val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
         // A fresh engine run always starts at manifest index 0; expose this before workers begin.
@@ -59,7 +61,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val config = File(dir, "probe-$task.yaml")
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
-        val tcpEndpoints = TcpPreflight.endpoints(String(candidateBytes, Charsets.UTF_8))
+        val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         // Mihomo delay checks use the configured node worker concurrency without a separate cap.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
@@ -103,7 +105,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val rowsById = linkedMapOf<String, JSONObject>()
             names.forEach { name ->
                 val id = ids.getValue(name)
+                val proxyRecord = proxyRecords.getValue(name)
                 val row = JSONObject().put("node_id", id)
+                    .put("config_identity", JSONObject()
+                        .put("name", proxyRecord.name)
+                        .put("server", proxyRecord.server)
+                        .put("port", proxyRecord.port)
+                        .put("type", proxyRecord.type)
+                        .put("cipher", proxyRecord.cipher ?: JSONObject.NULL)
+                        .put("network", proxyRecord.network)
+                        .put("chained", proxyRecord.chained)
+                        .put("password_present", proxyRecord.hasPassword))
                     .put("security", securityById[id] ?: JSONObject()
                         .put("classification", "unknown")
                         .put("config_only", true)
@@ -198,7 +210,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             // five-address delay checks; all configured node workers may run concurrently.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 stageStart = System.nanoTime()
                 val delayResult = testDelay(api, secret, name)
@@ -229,7 +242,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             )
             runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
                 appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
                 stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
@@ -237,11 +251,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val appGate = PhoneProbeStagePolicy.applicationGate(
                     appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
                 row.put("application_checks", apps).put("application_gate",
-                    JSONObject().put("required_passes", 3).put("total_sites", appTargets.size)
+                    JSONObject().put("required_passes", 5).put("total_sites", appTargets.size)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                // This request traverses the same local Mihomo listener and selector as the app probes.
+                val exitResult = checkExitIp(proxy)
+                row.put("exit_ip_check", exitResult)
                 if (appGate != PhoneProbeStagePolicy.Gate.PASSED) {
                     row.put("status", "failed").put("failure_stage", "application_checks")
+                } else if (exitResult.optString("status") != "passed") {
+                    row.put("status", "failed").put("failure_stage", "exit_ip")
                 } else {
                     stageStart = System.nanoTime()
                     val transferBytes = 5242880L
@@ -316,7 +335,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
-                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), name)
+                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
@@ -384,7 +403,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 2).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
@@ -496,8 +515,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * failures abort the task so they are never recorded as a bad node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        // Test five independent, lightweight connectivity endpoints. One successful
-        // URLTest is sufficient; retain every result for receipt diagnostics.
+        // Test five independent endpoints; require two successes to avoid one-host false positives.
         val testUrls = linkedMapOf(
             "google" to "https://www.gstatic.com/generate_204",
             "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
@@ -554,9 +572,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 connection.disconnect()
             }
         }
-        val passed = bestDelay != null
+        val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
+        val passed = passedCount >= 2
         return JSONObject().put("status", if (passed) "passed" else "failed")
-            .put("required_passes", 1).put("passed_count", if (passed) checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" } else 0)
+            .put("required_passes", 2).put("passed_count", passedCount)
             .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
             .put("checks", checks).put("test_urls", JSONObject(testUrls))
             .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
@@ -593,17 +612,34 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return "test_error"
     }
 
-    private fun select(api: String, secret: String, group: String, name: String) {
+    private fun select(api: String, secret: String, group: String, name: String, expectedType: String): JSONObject {
+        val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
         val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
         val selected = try {
             JSONObject(String(selectedBytes, Charsets.UTF_8))
         } catch (e: Exception) {
-            // A malformed/truncated controller response is a task-level failure,
-            // never evidence that the currently selected proxy is bad.
             throw ProbeInfrastructureException("Mihomo 选择器响应 JSON 无法完整解析", e)
         }
         check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
+        val available = selected.optJSONArray("all")
+            ?: throw ProbeInfrastructureException("Mihomo 选择器没有返回运行时代理列表：$group")
+        val availableNames = (0 until available.length()).map { available.optString(it) }
+        check(name in availableNames) { "Mihomo 运行时选择器未包含目标节点：$name" }
+        check(availableNames.none { it.equals("DIRECT", true) || it.equals("REJECT", true) }) {
+            "Mihomo 测速选择器意外包含 DIRECT/REJECT 回退项：$group"
+        }
+        val nodeBytes = apiCall("$api/proxies/$encodedName", secret, "GET")
+        val node = try { JSONObject(String(nodeBytes, Charsets.UTF_8)) }
+            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 目标节点运行时对象无法解析：$name", e) }
+        val runtimeType = node.optString("type").trim().lowercase()
+        val expected = expectedType.trim().lowercase()
+        val typeMatches = runtimeType == expected || (expected == "ss" && runtimeType == "shadowsocks")
+        check(node.optString("name") == name && runtimeType.isNotBlank() && typeMatches) {
+            "Mihomo 目标代理对象与候选配置类型不一致：$name expected=$expected actual=$runtimeType"
+        }
+        return JSONObject().put("status", "passed").put("selector", group)
+            .put("selected_name", name).put("runtime_type", node.optString("type"))
     }
 
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
@@ -704,6 +740,34 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("error_type", e.javaClass.simpleName)
                 .put("error_message", e.message.orEmpty().take(500))
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+        }
+    }
+
+    /** Proves that an HTTP request through this node's listener returns a public egress IP. */
+    private fun checkExitIp(proxy: Proxy): JSONObject {
+        val started = System.nanoTime()
+        var active: HttpURLConnection? = null
+        return try {
+            val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
+            active = c
+            c.connectTimeout = 7000
+            c.readTimeout = 7000
+            c.setRequestProperty("User-Agent", "AutoSubHub-Exit-Check/1.0")
+            val code = c.responseCode
+            check(code == 200) { "出口 IP 检查 HTTP $code" }
+            val body = c.inputStream.use { String(bounded(it, 16 * 1024), Charsets.UTF_8) }
+            val ip = Regex("(?m)^ip=([0-9a-fA-F:.]+)$").find(body)?.groupValues?.getOrNull(1)
+                ?: error("Cloudflare trace 响应中没有有效 ip 字段")
+            JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
+                .put("exit_ip", ip).put("http_status", code)
+                .put("listener", "127.0.0.1 Mihomo mixed listener")
+                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+        } catch (e: Exception) {
+            JSONObject().put("status", "failed").put("error_type", e.javaClass.simpleName)
+                .put("error_message", e.message.orEmpty().take(400))
+                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+        } finally {
+            active?.disconnect()
         }
     }
 
