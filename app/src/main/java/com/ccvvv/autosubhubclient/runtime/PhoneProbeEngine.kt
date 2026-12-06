@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with strict TCP → Mihomo delay → five apps + 5 MiB → streaming gates. */
+/** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
@@ -513,8 +513,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * failures abort the task so they are never recorded as a bad node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        // Test five independent, lightweight connectivity endpoints. One successful
-        // URLTest is sufficient; retain every result for receipt diagnostics.
+        // Test five independent endpoints; require two successes to avoid one-host false positives.
         val testUrls = linkedMapOf(
             "google" to "https://www.gstatic.com/generate_204",
             "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
