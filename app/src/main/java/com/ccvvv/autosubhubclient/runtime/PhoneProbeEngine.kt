@@ -776,8 +776,20 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("listener", "127.0.0.1 Mihomo mixed listener")
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         } catch (e: Exception) {
-            JSONObject().put("status", "failed").put("error_type", e.javaClass.simpleName)
+            val causes = JSONArray()
+            var cause: Throwable? = e
+            var depth = 0
+            while (cause != null && depth < 6) {
+                causes.put(JSONObject().put("type", cause.javaClass.simpleName)
+                    .put("message", cause.message.orEmpty().take(240)))
+                cause = cause.cause
+                depth++
+            }
+            JSONObject().put("status", "failed")
+                .put("error_type", e.javaClass.simpleName)
+                .put("failure_class", classifyProbeException(e))
                 .put("error_message", e.message.orEmpty().take(400))
+                .put("cause_chain", causes)
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         } finally {
             active?.disconnect()
