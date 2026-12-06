@@ -208,7 +208,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             // five-address delay checks; all configured node workers may run concurrently.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name)
+                row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 stageStart = System.nanoTime()
                 val delayResult = testDelay(api, secret, name)
@@ -239,7 +240,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             )
             runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                select(api, secret, selector, name)
+                val runtimeSelection = select(api, secret, selector, name)
+                row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
                 appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
                 stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
@@ -399,7 +401,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 2).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
@@ -609,7 +611,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return "test_error"
     }
 
-    private fun select(api: String, secret: String, group: String, name: String) {
+    private fun select(api: String, secret: String, group: String, name: String): JSONObject {
         val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
         val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
@@ -629,6 +631,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         check(node.optString("name") == name && node.optString("type").isNotBlank()) {
             "Mihomo 未创建可识别的目标代理对象：$name"
         }
+        return JSONObject().put("status", "passed").put("selector", group)
+            .put("selected_name", name).put("runtime_type", node.optString("type"))
     }
 
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
