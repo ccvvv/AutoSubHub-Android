@@ -54,6 +54,24 @@ object TcpPreflight {
         return result
     }
 
+    /** Build TCP preflight endpoints from the already validated candidate records. */
+    fun endpoints(records: Map<String, CandidateProxyValidator.ProxyRecord>): Map<String, Endpoint> {
+        val result = LinkedHashMap<String, Endpoint>()
+        for ((name, proxy) in records) {
+            if (proxy.type in udpOnlyTypes || proxy.network == "quic" || proxy.chained) {
+                result[name] = Endpoint("", 0, false,
+                    when {
+                        proxy.chained -> "chained_proxy_endpoint_not_direct"
+                        proxy.network == "quic" -> "quic_transport"
+                        else -> "udp_or_non_tcp_transport"
+                    })
+            } else {
+                result[name] = Endpoint(proxy.server, proxy.port, true)
+            }
+        }
+        return result
+    }
+
     /**
      * One TCP connect attempt normally. Only a connection timeout receives one
      * additional attempt after a short pause; success and connection-refused
