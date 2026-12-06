@@ -20,7 +20,8 @@ object PhoneNodeStatusClassifier {
         downloadStatus: String,
         controlNodeAvailable: Boolean,
         downloadSpeedBps: Long? = null,
-        requiredApplicationPasses: Int = 5
+        requiredApplicationPasses: Int = 5,
+        exitIpStatus: String = "unknown"
     ): String {
         val passedApps = applicationStatuses.count { it == "passed" }
 
@@ -30,6 +31,9 @@ object PhoneNodeStatusClassifier {
             // A completed transfer below the declared 200 KB/s minimum is not a usable pass.
             if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
                 return "temporarily_failed"
+            }
+            if (exitIpStatus != "passed") {
+                return if (exitIpStatus == "failed") "temporarily_failed" else "insufficient_data"
             }
             return "passed"
         }
