@@ -16,6 +16,9 @@ import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
 
 class NodeHistoryActivity : Activity() {
@@ -26,7 +29,7 @@ class NodeHistoryActivity : Activity() {
     private var selectedReceipt = -1
     private data class Row(val receiptIndex: Int, val text: String, val endpoint: String?)
 
-    private data class Endpoint(val server: String, val port: String, val protocol: String)
+    private data class Endpoint(val server: String?, val port: String?, val protocol: String?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,7 +133,7 @@ class NodeHistoryActivity : Activity() {
                         if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
                         append("诊断：").append(item.toString(2))
                     }
-                    found += Row(receiptIndex, details, endpoint?.let { it.server + ":" + it.port })
+                    found += Row(receiptIndex, details, endpoint?.takeIf { !it.server.isNullOrBlank() && !it.port.isNullOrBlank() }?.let { "${it.server}:${it.port}" })
                 }
             } catch (_: Exception) {
                 found += Row(receiptIndex, "任务：${dir.name}\n回执读取失败（文件可能不完整）", null)
@@ -153,62 +156,37 @@ class NodeHistoryActivity : Activity() {
         return names
     }
 
-    // Read only the top-level proxies list and safe endpoint fields. Never retain credentials.
+    // Parse the candidate with the same YAML library used by the probe engine.
+    // Read only non-secret endpoint metadata; never copy credentials into history.
     private fun readEndpoints(file: File): Map<String, Endpoint> {
         if (!file.isFile) return emptyMap()
-        val output = HashMap<String, Endpoint>()
-        var inProxies = false
-        var currentName: String? = null
-        var server: String? = null
-        var port: String? = null
-        var protocol: String? = null
-        fun save() {
-            val name = currentName
-            if (!name.isNullOrBlank() && !server.isNullOrBlank() && !port.isNullOrBlank() && !protocol.isNullOrBlank()) {
-                output[name] = Endpoint(server!!, port!!, protocol!!)
+        return try {
+            val options = LoaderOptions().apply {
+                maxAliasesForCollections = 50
+                codePointLimit = 5 * 1024 * 1024
             }
-        }
-        try {
-            file.forEachLine { line ->
-                if (line == "proxies:") {
-                    inProxies = true
-                    return@forEachLine
+            val root = Yaml(SafeConstructor(options)).load<Any?>(file.readText()) as? Map<*, *>
+                ?: return emptyMap()
+            val proxies = root["proxies"] as? List<*> ?: return emptyMap()
+            val output = HashMap<String, Endpoint>()
+            for (entry in proxies) {
+                val proxy = entry as? Map<*, *> ?: continue
+                val name = proxy["name"]?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val server = proxy["server"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                val port = when (val rawPort = proxy["port"]) {
+                    is Number -> rawPort.toInt().toString()
+                    null -> null
+                    else -> rawPort.toString().trim().takeIf { it.isNotEmpty() }
                 }
-                if (!inProxies) return@forEachLine
-                if (line.isNotBlank() && !line.startsWith(" ") && !line.startsWith("-")) {
-                    save()
-                    inProxies = false
-                    currentName = null
-                    return@forEachLine
-                }
-                val trimmed = line.trim()
-                if (trimmed.startsWith("- name:")) {
-                    save()
-                    currentName = scalar(trimmed.substringAfter(":"))
-                    server = null; port = null; protocol = null
-                } else if (currentName != null && ':' in trimmed) {
-                    val key = trimmed.substringBefore(":").trim()
-                    val value = scalar(trimmed.substringAfter(":"))
-                    when (key) {
-                        "server" -> server = value
-                        "port" -> port = value
-                        "type" -> protocol = value
-                    }
+                val protocol = proxy["type"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                if (server != null || port != null || protocol != null) {
+                    output[name] = Endpoint(server, port, protocol)
                 }
             }
-            save()
+            output
         } catch (_: Exception) {
-            // Partial parse is useful; absent fields remain explicitly unknown.
-        }
-        return output
-    }
-
-    private fun scalar(raw: String): String {
-        val value = raw.trim().substringBefore(" #").trim()
-        return when {
-            value.length >= 2 && value.first() == '\'' && value.last() == '\'' -> value.substring(1, value.length - 1).replace("''", "'")
-            value.length >= 2 && value.first() == '"' && value.last() == '"' -> value.substring(1, value.length - 1)
-            else -> value
+            // Keep history readable even if an old or malformed candidate cannot be parsed.
+            emptyMap()
         }
     }
 
