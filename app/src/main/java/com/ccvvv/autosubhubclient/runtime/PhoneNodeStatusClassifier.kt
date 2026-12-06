@@ -20,7 +20,7 @@ object PhoneNodeStatusClassifier {
         downloadStatus: String,
         controlNodeAvailable: Boolean,
         downloadSpeedBps: Long? = null,
-        requiredApplicationPasses: Int = 3
+        requiredApplicationPasses: Int = 5
     ): String {
         val passedApps = applicationStatuses.count { it == "passed" }
 
