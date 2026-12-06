@@ -229,6 +229,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     // Cross-check through the same worker's local mixed listener.
                     val directCheckStarted = System.nanoTime()
                     val directCheck = checkExitIp(proxy)
+                    row.put("mihomo_proxy_state", inspectProxyState(api, secret, name))
                     row.put("direct_proxy_check", directCheck)
                     stageTimes.put("direct_proxy_check_ms",
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - directCheckStarted))
@@ -661,6 +662,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         }
         return JSONObject().put("status", "passed").put("selector", group)
             .put("selected_name", name).put("runtime_type", node.optString("type"))
+    }
+
+    /** Read Mihomo's own runtime state for the exact failed proxy. */
+    private fun inspectProxyState(api: String, secret: String, name: String): JSONObject {
+        return try {
+            val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+            val node = JSONObject(String(apiCall("$api/proxies/$encodedName", secret, "GET"), Charsets.UTF_8))
+            val state = JSONObject()
+                .put("status", "captured")
+                .put("name", node.optString("name"))
+                .put("type", node.optString("type"))
+                .put("alive", if (node.has("alive")) node.opt("alive") else JSONObject.NULL)
+            node.optJSONArray("history")?.let { state.put("history", it) }
+            node.optJSONObject("extra")?.let { state.put("extra", it) }
+            node.optString("interface").takeIf { it.isNotBlank() }?.let { state.put("interface", it) }
+            node.optString("dialer-proxy").takeIf { it.isNotBlank() }?.let { state.put("dialer_proxy", it) }
+            state
+        } catch (e: Exception) {
+            JSONObject().put("status", "unavailable")
+                .put("error_type", e.javaClass.simpleName)
+                .put("error_message", e.message.orEmpty().take(240))
+        }
     }
 
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
