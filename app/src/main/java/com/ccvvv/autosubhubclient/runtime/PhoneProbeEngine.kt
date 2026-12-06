@@ -113,6 +113,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("port", proxyRecord.port)
                         .put("type", proxyRecord.type)
                         .put("cipher", proxyRecord.cipher ?: JSONObject.NULL)
+                        .put("network", proxyRecord.network)
+                        .put("chained", proxyRecord.chained)
                         .put("password_present", proxyRecord.hasPassword))
                     .put("security", securityById[id] ?: JSONObject()
                         .put("classification", "unknown")
