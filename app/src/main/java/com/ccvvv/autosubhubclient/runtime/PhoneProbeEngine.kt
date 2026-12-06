@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
@@ -251,7 +252,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val appGate = PhoneProbeStagePolicy.applicationGate(
                     appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
                 row.put("application_checks", apps).put("application_gate",
-                    JSONObject().put("required_passes", 5).put("total_sites", appTargets.size)
+                    JSONObject().put("required_passes", 3).put("total_sites", appTargets.size)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                 // This request traverses the same local Mihomo listener and selector as the app probes.
@@ -347,14 +348,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val streams = JSONObject()
                                 targets.forEach { (key, url) -> streams.put(key, checkStreaming(key, url, proxy)) }
                                 val yes = targets.keys.count { streams.optJSONObject(it)?.optString("status") == "yes" }
+                                val streamingGate = PhoneProbeStagePolicy.streamingGate(yes)
                                 val streamingElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - streamStarted)
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
                                     row.put("streaming_checks", streams).put("streaming_elapsed_ms", streamingElapsedMs)
-                                        .put("streaming_verdict", if (yes > 0) "passed" else "failed")
-                                        .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (yes > 0) "passed" else "failed"))
+                                        .put("streaming_verdict", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
+                                        .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                                          
-                                    if (yes == 0) row.put("streaming_note", "流媒体不可用不改变基础节点状态")
+                                    if (streamingGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "failed").put("failure_stage", "streaming")
+                                        .put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
@@ -371,6 +374,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                         .put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
+                                        .put("status", "failed").put("failure_stage", "streaming")
                                          
                                 }
                             }
@@ -403,7 +407,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 2).put("delay_test_retry_rounds", 2)
+                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
@@ -515,7 +519,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * failures abort the task so they are never recorded as a bad node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        // Test five independent endpoints; require two successes to avoid one-host false positives.
+        // Test five independent endpoints; one successful endpoint is sufficient.
         val testUrls = linkedMapOf(
             "google" to "https://www.gstatic.com/generate_204",
             "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
@@ -573,9 +577,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
         }
         val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
-        val passed = passedCount >= 2
+        val passed = passedCount >= 1
         return JSONObject().put("status", if (passed) "passed" else "failed")
-            .put("required_passes", 2).put("passed_count", passedCount)
+            .put("required_passes", 1).put("passed_count", passedCount)
             .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
             .put("checks", checks).put("test_urls", JSONObject(testUrls))
             .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
@@ -746,29 +750,60 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     /** Proves that an HTTP request through this node's listener returns a public egress IP. */
     private fun checkExitIp(proxy: Proxy): JSONObject {
         val started = System.nanoTime()
-        var active: HttpURLConnection? = null
-        return try {
-            val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
-            active = c
-            c.connectTimeout = 7000
-            c.readTimeout = 7000
-            c.setRequestProperty("User-Agent", "AutoSubHub-Exit-Check/1.0")
-            val code = c.responseCode
-            check(code == 200) { "出口 IP 检查 HTTP $code" }
-            val body = c.inputStream.use { String(bounded(it, 16 * 1024), Charsets.UTF_8) }
-            val ip = Regex("(?m)^ip=([0-9a-fA-F:.]+)$").find(body)?.groupValues?.getOrNull(1)
-                ?: error("Cloudflare trace 响应中没有有效 ip 字段")
-            JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
-                .put("exit_ip", ip).put("http_status", code)
-                .put("listener", "127.0.0.1 Mihomo mixed listener")
-                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-        } catch (e: Exception) {
-            JSONObject().put("status", "failed").put("error_type", e.javaClass.simpleName)
-                .put("error_message", e.message.orEmpty().take(400))
-                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-        } finally {
-            active?.disconnect()
+        var lastError: Exception? = null
+        repeat(3) { attemptIndex ->
+            var active: HttpURLConnection? = null
+            try {
+                // Always use the worker's Mihomo listener; there is deliberately no DIRECT fallback.
+                val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
+                active = c
+                c.connectTimeout = 5000
+                c.readTimeout = 5000
+                c.setRequestProperty("User-Agent", "AutoSubHub-Exit-Check/1.0")
+                val code = c.responseCode
+                check(code == 200) { "出口 IP 检查 HTTP $code" }
+                val body = c.inputStream.use { String(bounded(it, 16 * 1024), Charsets.UTF_8) }
+                val ip = Regex("(?m)^ip=([0-9a-fA-F:.]+)$").find(body)?.groupValues?.getOrNull(1)
+                    ?: error("Cloudflare trace 响应中没有有效 ip 字段")
+                check(isPublicExitIp(ip)) { "Cloudflare trace 返回的不是有效公网 IP：$ip" }
+                return JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
+                    .put("exit_ip", ip).put("http_status", code)
+                    .put("attempt_count", attemptIndex + 1)
+                    .put("listener", "127.0.0.1 Mihomo mixed listener")
+                    .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+            } catch (e: Exception) {
+                lastError = e
+            } finally {
+                active?.disconnect()
+            }
+            if (attemptIndex < 2) Thread.sleep(1000)
         }
+        return JSONObject().put("status", "failed").put("attempt_count", 3)
+            .put("error_type", lastError?.javaClass?.simpleName ?: "UnknownError")
+            .put("error_message", lastError?.message.orEmpty().take(400))
+            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+    }
+
+    /** Reject private, loopback, link-local, multicast, reserved and documentation IP ranges. */
+    private fun isPublicExitIp(value: String): Boolean {
+        val address = try { InetAddress.getByName(value) } catch (_: Exception) { return false }
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress) return false
+        val bytes = address.address.map { it.toInt() and 0xff }
+        if (bytes.size == 4) {
+            val a = bytes[0]; val b = bytes[1]; val c = bytes[2]
+            if (a == 0 || a == 10 || a == 127 || a >= 224 ||
+                (a == 100 && b in 64..127) ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && (b == 168 || b == 0 && c == 2)) ||
+                (a == 198 && (b == 18 || b == 19 || b == 51 && c == 100)) ||
+                (a == 203 && b == 0 && c == 113)) return false
+        } else if (bytes.size == 16) {
+            if ((bytes[0] and 0xfe) == 0xfc ||
+                bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8) return false
+        } else return false
+        return true
     }
 
     private fun checkStreaming(name: String, target: String, proxy: Proxy): JSONObject {
