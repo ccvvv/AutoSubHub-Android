@@ -865,7 +865,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return JSONObject().put("status", "unavailable").put("reason", "log_file_missing")
         }
         return try {
-            val tail = file.useLines { sequence -> sequence.toList().takeLast(160) }
+            // Read only the last 64 KiB so a long-running/high-volume run cannot
+            // cause an unbounded allocation while producing a diagnostic receipt.
+            val (tail, logWasTruncated) = java.io.RandomAccessFile(file, "r").use { input ->
+                val length = input.length()
+                val start = maxOf(0L, length - 64L * 1024L)
+                input.seek(start)
+                val bytes = ByteArray((length - start).toInt())
+                input.readFully(bytes)
+                String(bytes, Charsets.UTF_8).lines().takeLast(160) to (start > 0L)
+            }
             val candidates = tail.filter {
                 it.contains(Regex("(?i)(error|failed|timeout|handshake|auth|tls|dial|proxy)"))
             }
@@ -882,7 +891,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("node_name_seen", safeLines.any { it.contains(nodeName, true) })
                 .put("matched_line_count", candidates.size)
                 .put("lines", JSONArray(safeLines))
-                .put("truncated", candidates.size > safeLines.size || tail.size >= 160)
+                .put("truncated", logWasTruncated || candidates.size > safeLines.size || tail.size >= 160)
         } catch (e: Exception) {
             JSONObject().put("status", "unavailable")
                 .put("reason", e.javaClass.simpleName)
