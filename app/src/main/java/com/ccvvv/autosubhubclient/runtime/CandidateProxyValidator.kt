@@ -14,7 +14,7 @@ object CandidateProxyValidator {
 
     fun parseAndMatch(candidateYaml: String, manifestNames: List<String>): Map<String, ProxyRecord> {
         require(manifestNames.isNotEmpty() && manifestNames.size == manifestNames.toSet().size) { "manifest 节点名称为空或重复" }
-        val options = LoaderOptions().apply { maxAliasesForCollections = 50; codePointLimit = 5 * 1024 * 1024 }
+        val options = LoaderOptions().apply { maxAliasesForCollections = 50; codePointLimit = 5 * 1024 * 1024; isAllowDuplicateKeys = false }
         val root = Yaml(SafeConstructor(options)).load<Any?>(candidateYaml) as? Map<*, *> ?: error("候选 YAML 根节点不是映射")
         val proxies = root["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
         val records = LinkedHashMap<String, ProxyRecord>()
@@ -28,7 +28,7 @@ object CandidateProxyValidator {
             require(type !in setOf("direct", "reject", "reject-drop", "pass", "dns")) { "节点 $name 不是可测速的出站代理类型：$type" }
             val server = proxy["server"]?.toString()?.trim().orEmpty()
             require(server.isNotEmpty()) { "节点 $name 缺少 server" }
-            val port = when (val raw = proxy["port"]) { is Number -> raw.toInt(); null -> 0; else -> raw.toString().trim().toIntOrNull() ?: 0 }
+            val port = proxy["port"]?.toString()?.trim()?.toIntOrNull() ?: 0
             require(port in 1..65535) { "节点 $name 的 port 无效" }
             val cipher = proxy["cipher"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             val hasPassword = proxy["password"]?.toString()?.isNotBlank() == true
