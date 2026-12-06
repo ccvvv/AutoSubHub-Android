@@ -22,6 +22,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.net.URLEncoder
 
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
@@ -66,6 +67,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         // Mihomo delay checks use the configured node worker concurrency without a separate cap.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
+        var logCollector: MihomoLogCollector? = null
         try {
             core.startVersionCheck()
             val binary = core.executable
@@ -101,6 +103,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
             val api = "http://127.0.0.1:$apiPort"
             waitApi(api, secret, process)
+            // Subscribe to Mihomo's structured /logs stream before probing nodes.
+            logCollector = MihomoLogCollector(api, secret).also { it.start() }
             // Batch-stage pipeline: every node completes a whole stage before the next stage starts.
             val rowsById = linkedMapOf<String, JSONObject>()
             names.forEach { name ->
@@ -213,6 +217,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                val nodeProbeStartedAt = System.currentTimeMillis()
                 stageStart = System.nanoTime()
                 val delayResult = testDelay(api, secret, name)
                 stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
@@ -228,7 +233,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     row.put("direct_proxy_check", directCheck)
                     stageTimes.put("direct_proxy_check_ms",
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - directCheckStarted))
-                    row.put("mihomo_error_log", collectMihomoErrorLog(log, name))
+                    row.put("mihomo_error_log", logCollector?.snapshot(nodeProbeStartedAt, System.currentTimeMillis(), name)
+                        ?: JSONObject().put("status", "unavailable").put("reason", "log_stream_not_connected"))
                     row.put("diagnostic_interpretation", when (directCheck.optString("status")) {
                         "passed" -> "mihomo_urltest_failed_but_direct_http_proxy_request_succeeded"
                         else -> "mihomo_urltest_and_direct_http_proxy_request_failed"
@@ -322,6 +328,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
                 }
             }
+            logCollector?.close()
+            logCollector = null
             stopProcess(process)
             process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
@@ -446,6 +454,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             try {
+                logCollector?.close()
+            } finally {
+            try {
                 stopExecutor(pool)
             } finally {
                 try {
@@ -453,6 +464,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 } finally {
                     config.delete()
                 }
+            }
             }
         }
     }
@@ -853,49 +865,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
             return bytes to ((System.nanoTime() - start) / 1_000_000_000.0)
         } finally { c.disconnect() }
-    }
-
-    /**
-     * Returns a bounded, credential-scrubbed snapshot of Mihomo error logs.
-     * The process is shared by concurrent workers, so lines are explicitly marked
-     * as process-wide and must not be attributed to this node with certainty.
-     */
-    private fun collectMihomoErrorLog(file: File, nodeName: String): JSONObject {
-        if (!file.isFile) {
-            return JSONObject().put("status", "unavailable").put("reason", "log_file_missing")
-        }
-        return try {
-            // Read only the last 64 KiB so a long-running/high-volume run cannot
-            // cause an unbounded allocation while producing a diagnostic receipt.
-            val (tail, logWasTruncated) = java.io.RandomAccessFile(file, "r").use { input ->
-                val length = input.length()
-                val start = maxOf(0L, length - 64L * 1024L)
-                input.seek(start)
-                val bytes = ByteArray((length - start).toInt())
-                input.readFully(bytes)
-                String(bytes, Charsets.UTF_8).lines().takeLast(160) to (start > 0L)
-            }
-            val candidates = tail.filter {
-                it.contains(Regex("(?i)(error|failed|timeout|handshake|auth|tls|dial|proxy)"))
-            }
-            val safeLines = candidates.takeLast(24).map { raw ->
-                raw
-                    .replace(Regex("(?i)(password|passwd|secret|token|key)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
-                    .replace(Regex("(?i)(https?://)[^/@\\s:]+:[^/@\\s]+@"), "$1[REDACTED]@")
-                    .take(320)
-            }
-            JSONObject().put("status", "captured")
-                .put("scope", "shared_mihomo_process")
-                .put("attribution", "concurrent_workers_may_interleave")
-                .put("node_name_hint", nodeName)
-                .put("node_name_seen", safeLines.any { it.contains(nodeName, true) })
-                .put("matched_line_count", candidates.size)
-                .put("lines", JSONArray(safeLines))
-                .put("truncated", logWasTruncated || candidates.size > safeLines.size || tail.size >= 160)
-        } catch (e: Exception) {
-            JSONObject().put("status", "unavailable")
-                .put("reason", e.javaClass.simpleName)
-        }
     }
 
     private fun reservePorts(count: Int, excluded: Int): Int {
