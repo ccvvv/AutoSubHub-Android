@@ -356,8 +356,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                         .put("streaming_verdict", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                                          
-                                    if (streamingGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "failed").put("failure_stage", "streaming")
-                                        .put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
+                                    if (streamingGate != PhoneProbeStagePolicy.Gate.PASSED) {
+                                        row.put("status", "failed")
+                                            .put("failure_stage", "streaming")
+                                            .put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
+                                    }
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
@@ -407,6 +410,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
+                .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
                 .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
