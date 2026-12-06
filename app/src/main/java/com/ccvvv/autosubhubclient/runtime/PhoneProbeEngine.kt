@@ -208,7 +208,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
             // Stage 2: a hard barrier after TCP. Only TCP survivors enter Mihomo's
             // five-address delay checks; all configured node workers may run concurrently.
-            runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
+            runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
                 val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
@@ -220,6 +220,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 if (delayResult.optString("status") == "passed") {
                     row.put("status", "delay_passed")
                 } else {
+                    // Mihomo URLTest failures alone do not reveal whether the proxy
+                    // handshake/data path is broken or only the URLTest targets fail.
+                    // Cross-check through the same worker's local mixed listener.
+                    val directCheckStarted = System.nanoTime()
+                    val directCheck = checkExitIp(proxy)
+                    row.put("direct_proxy_check", directCheck)
+                    stageTimes.put("direct_proxy_check_ms",
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - directCheckStarted))
+                    row.put("mihomo_error_log", collectMihomoErrorLog(log, name))
+                    row.put("diagnostic_interpretation", when (directCheck.optString("status")) {
+                        "passed" -> "mihomo_urltest_failed_but_direct_http_proxy_request_succeeded"
+                        else -> "mihomo_urltest_and_direct_http_proxy_request_failed"
+                    })
                     row.put("status", "failed").put("failure_stage", "mihomo_delay")
                 }
             }
@@ -828,6 +841,40 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
             return bytes to ((System.nanoTime() - start) / 1_000_000_000.0)
         } finally { c.disconnect() }
+    }
+
+    /**
+     * Returns a bounded, credential-scrubbed snapshot of Mihomo error logs.
+     * The process is shared by concurrent workers, so lines are explicitly marked
+     * as process-wide and must not be attributed to this node with certainty.
+     */
+    private fun collectMihomoErrorLog(file: File, nodeName: String): JSONObject {
+        if (!file.isFile) {
+            return JSONObject().put("status", "unavailable").put("reason", "log_file_missing")
+        }
+        return try {
+            val tail = file.useLines { sequence -> sequence.toList().takeLast(160) }
+            val candidates = tail.filter {
+                it.contains(Regex("(?i)(error|failed|timeout|handshake|auth|tls|dial|proxy)"))
+            }
+            val safeLines = candidates.takeLast(24).map { raw ->
+                raw
+                    .replace(Regex("(?i)(password|passwd|secret|token|key)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
+                    .replace(Regex("(?i)(https?://)[^/@\\s:]+:[^/@\\s]+@"), "$1[REDACTED]@")
+                    .take(320)
+            }
+            JSONObject().put("status", "captured")
+                .put("scope", "shared_mihomo_process")
+                .put("attribution", "concurrent_workers_may_interleave")
+                .put("node_name_hint", nodeName)
+                .put("node_name_seen", safeLines.any { it.contains(nodeName, true) })
+                .put("matched_line_count", candidates.size)
+                .put("lines", JSONArray(safeLines))
+                .put("truncated", candidates.size > safeLines.size || tail.size >= 160)
+        } catch (e: Exception) {
+            JSONObject().put("status", "unavailable")
+                .put("reason", e.javaClass.simpleName)
+        }
     }
 
     private fun reservePorts(count: Int, excluded: Int): Int {
