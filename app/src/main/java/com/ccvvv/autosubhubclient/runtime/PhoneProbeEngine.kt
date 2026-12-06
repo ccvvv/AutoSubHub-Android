@@ -61,7 +61,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val config = File(dir, "probe-$task.yaml")
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
-        val tcpEndpoints = TcpPreflight.endpoints(String(candidateBytes, Charsets.UTF_8))
+        val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         // Mihomo delay checks use the configured node worker concurrency without a separate cap.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
