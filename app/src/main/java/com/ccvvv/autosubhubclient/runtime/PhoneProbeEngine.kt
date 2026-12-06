@@ -509,7 +509,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val listeners = (0 until workers).joinToString("\n") { i ->
             "  - name: phone-%02d\n    type: mixed\n    listen: 127.0.0.1\n    port: %d\n    proxy: PHONE-%02d".format(i, base + i, i)
         }
-        return candidate.trimEnd() + "\n" + "allow-lan: false\nmode: rule\nlog-level: error\nipv6: false\n" +
+        return candidate.trimEnd() + "\n" + "allow-lan: false\nmode: rule\nlog-level: warning\nipv6: false\n" +
             "external-controller: 127.0.0.1:$apiPort\nsecret: \"$secret\"\nproxy-groups:\n$groups\nlisteners:\n$listeners\nrules:\n  - MATCH,DIRECT\n"
     }
 
