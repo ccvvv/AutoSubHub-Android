@@ -104,7 +104,7 @@ class PhoneNodeStatusClassifierTest {
 
     @Test
     fun completedTransferAtMinimumSpeedCanPass() {
-        val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
+        val statuses = List(5) { "passed" } + List(4) { "timeout" }
         assertEquals(
             "passed",
             PhoneNodeStatusClassifier.classify(
@@ -119,8 +119,23 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
+    fun applicationAndDownloadSuccessWithoutExitIpCannotPass() {
+        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+        assertEquals(
+            "insufficient_data",
+            PhoneNodeStatusClassifier.classify(
+                delayTransportFailureCounts = listOf(0),
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
+                downloadSpeedBps = 300000
+            )
+        )
+    }
+
+    @Test
     fun fiveApplicationsAndTransferWithoutMeasuredSpeedAreInsufficientData() {
-        val statuses = listOf("passed", "passed", "passed") + List(6) { "timeout" }
+        val statuses = List(5) { "passed" } + List(4) { "timeout" }
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
