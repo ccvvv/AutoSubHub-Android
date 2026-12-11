@@ -23,6 +23,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Semaphore
 
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
@@ -64,7 +65,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
-        // Mihomo delay checks use the configured node worker concurrency without a separate cap.
+        // Keep the requested node-worker count, but protect Mihomo's local controller from
+        // receiving hundreds of simultaneous select/URLTest API operations.
+        val delayStageSlots = Semaphore(minOf(MAX_CONCURRENT_MIHOMO_DELAY_TESTS, workers))
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -207,21 +210,32 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
-            // Stage 2: a hard barrier after TCP. Only TCP survivors enter Mihomo's
-            // five-address delay checks; all configured node workers may run concurrently.
+            // Stage 2: a hard barrier after TCP. Keep the configured worker pool,
+            // but serialize controller pressure through a bounded number of delay slots.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
-                var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
-                row.put("runtime_selection", runtimeSelection)
-                stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                stageStart = System.nanoTime()
-                val delayResult = testDelay(api, secret, name)
-                stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                row.put("delay_test", delayResult)
-                if (delayResult.optString("status") == "passed") {
-                    row.put("status", "delay_passed")
-                } else {
-                    row.put("status", "failed").put("failure_stage", "mihomo_delay")
+                var slotAcquired = false
+                try {
+                    val waitStarted = System.nanoTime()
+                    delayStageSlots.acquire()
+                    slotAcquired = true
+                    stageTimes.put("mihomo_delay_slot_wait_ms",
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - waitStarted))
+
+                    var stageStart = System.nanoTime()
+                    val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                    row.put("runtime_selection", runtimeSelection)
+                    stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                    stageStart = System.nanoTime()
+                    val delayResult = testDelay(api, secret, name)
+                    stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                    row.put("delay_test", delayResult)
+                    if (delayResult.optString("status") == "passed") {
+                        row.put("status", "delay_passed")
+                    } else {
+                        row.put("status", "failed").put("failure_stage", "mihomo_delay")
+                    }
+                } finally {
+                    if (slotAcquired) delayStageSlots.release()
                 }
             }
             val delayPassedNames = tcpPassedNames.filter {
@@ -411,7 +425,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("delay_test_timeout_ms", DELAY_TEST_TIMEOUT_MS).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("delay_test_max_concurrency", minOf(MAX_CONCURRENT_MIHOMO_DELAY_TESTS, workers))
+                .put("delay_test_retry_interval_ms", DELAY_TEST_RETRY_INTERVAL_MS)
                 .put("confirmed_dead_requires_control_node", true)
                 .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
                     .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
@@ -522,8 +538,70 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * errors) means this selected proxy failed the URL probe; transport/controller
      * failures abort the task so they are never recorded as a bad node.
      */
+    /**
+     * Runs the five-address Mihomo URLTest gate. If the first round has no successful
+     * endpoint, retry only failed endpoints once; successful endpoints are not repeated.
+     */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        // Test five independent endpoints; one successful endpoint is sufficient.
+        val firstRound = testDelayRound(api, secret, name, null)
+        if (firstRound.optString("status") == "passed") {
+            return firstRound
+                .put("rounds_executed", 1)
+                .put("retry_count", 0)
+                .put("retry_round", JSONObject().put("status", "skipped")
+                    .put("reason", "first_round_passed"))
+        }
+
+        val firstChecks = firstRound.optJSONObject("checks") ?: JSONObject()
+        val retryKeys = firstChecks.keys().asSequence()
+            .filter { firstChecks.optJSONObject(it)?.optString("status") != "passed" }
+            .toSet()
+        if (retryKeys.isEmpty()) {
+            return firstRound.put("rounds_executed", 1).put("retry_count", 0)
+        }
+
+        Thread.sleep(DELAY_TEST_RETRY_INTERVAL_MS.toLong())
+        val retryRound = testDelayRound(api, secret, name, retryKeys)
+        val retryChecks = retryRound.optJSONObject("checks") ?: JSONObject()
+        val mergedChecks = JSONObject()
+        firstChecks.keys().asSequence().forEach { key ->
+            mergedChecks.put(key, retryChecks.optJSONObject(key) ?: firstChecks.optJSONObject(key))
+        }
+        val passedCount = mergedChecks.keys().asSequence().count {
+            mergedChecks.optJSONObject(it)?.optString("status") == "passed"
+        }
+        val bestDelay = mergedChecks.keys().asSequence()
+            .mapNotNull { key ->
+                mergedChecks.optJSONObject(key)
+                    ?.takeIf { it.optString("status") == "passed" }
+                    ?.optInt("delay_ms", 0)
+                    ?.takeIf { it > 0 }
+            }.minOrNull()
+
+        return JSONObject()
+            .put("status", if (passedCount >= 1) "passed" else "failed")
+            .put("required_passes", 1)
+            .put("passed_count", passedCount)
+            .put("delay_ms", bestDelay ?: 0)
+            .put("timeout_ms", DELAY_TEST_TIMEOUT_MS)
+            .put("rounds_executed", 2)
+            .put("retry_count", 1)
+            .put("retry_interval_ms", DELAY_TEST_RETRY_INTERVAL_MS)
+            .put("retry_keys", JSONArray(retryKeys.sorted()))
+            .put("checks", mergedChecks)
+            .put("test_urls", firstRound.optJSONObject("test_urls") ?: JSONObject())
+            .put("first_round", firstRound)
+            .put("retry_round", retryRound)
+            .put("error", if (passedCount >= 1) JSONObject.NULL else "all_test_urls_failed")
+    }
+
+    /** Executes one URLTest round. A non-null key set limits the round to failed URLs only. */
+    private fun testDelayRound(
+        api: String,
+        secret: String,
+        name: String,
+        onlyKeys: Set<String>?
+    ): JSONObject {
         val testUrls = linkedMapOf(
             "google" to "https://www.gstatic.com/generate_204",
             "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
@@ -531,10 +609,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             "apple" to "http://captive.apple.com/hotspot-detect.html",
             "github" to "https://github.com/"
         )
-        val timeoutMs = 5000
+        val timeoutMs = DELAY_TEST_TIMEOUT_MS
         val checks = JSONObject()
         var bestDelay: Int? = null
-        testUrls.forEach { (key, testUrl) ->
+        testUrls.filterKeys { onlyKeys == null || it in onlyKeys }.forEach { (key, testUrl) ->
             val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
             val encodedUrl = java.net.URLEncoder.encode(testUrl, "UTF-8")
             val connection = try {
@@ -580,13 +658,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 connection.disconnect()
             }
         }
-        val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
-        val passed = passedCount >= 1
-        return JSONObject().put("status", if (passed) "passed" else "failed")
-            .put("required_passes", 1).put("passed_count", passedCount)
-            .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
-            .put("checks", checks).put("test_urls", JSONObject(testUrls))
-            .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
+        val passedCount = checks.keys().asSequence().count {
+            checks.optJSONObject(it)?.optString("status") == "passed"
+        }
+        return JSONObject()
+            .put("status", if (passedCount >= 1) "passed" else "failed")
+            .put("required_passes", 1)
+            .put("passed_count", passedCount)
+            .put("delay_ms", bestDelay ?: 0)
+            .put("timeout_ms", timeoutMs)
+            .put("checks", checks)
+            .put("test_urls", JSONObject(testUrls))
+            .put("error", if (passedCount >= 1) JSONObject.NULL else "all_test_urls_failed")
     }
 
     private fun delayTransportFailureCount(result: JSONObject): Int {
@@ -900,6 +983,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     companion object {
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val MAX_CONCURRENT_MIHOMO_DELAY_TESTS = 20
+        private const val DELAY_TEST_TIMEOUT_MS = 5000
+        private const val DELAY_TEST_RETRY_INTERVAL_MS = 1000
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
