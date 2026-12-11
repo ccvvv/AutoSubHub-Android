@@ -334,16 +334,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
                     if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
                     stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                    row.put("download_check", downloadResult)
-                    val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
-                    val downloadGate = PhoneProbeStagePolicy.downloadGate(
-                        downloadResult.optString("status"), speed,
-                        PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                    row.put("speed_gate", JSONObject()
-                        .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                        .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                    row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
-                    if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
+
                 }
             }
             stopProcess(process)
