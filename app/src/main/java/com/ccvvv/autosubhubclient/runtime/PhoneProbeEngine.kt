@@ -934,6 +934,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         stage = "early_slow_reject"
                         break
                     }
+                    if (elapsedMs >= 2000L && currentSpeed >= 600000L) {
+                        decision = "passed"
+                        stage = "early_fast_pass"
+                        break
+                    }
                 }
             }
 
