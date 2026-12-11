@@ -138,14 +138,14 @@ class NodeHistoryActivity : Activity() {
                             else item.optLong("download_speed_bps", -1L)
                             if (speed >= 0L) {
                                 append("下载速度：").append(String.format(java.util.Locale.US, "%.1f", speed / 1000.0))
-                                    .append(" KB/s（门槛 500 KB/s）\\n")
-                            } else append("下载速度：未取得有效数据\\n")
+                                    .append(" KB/s（门槛 500 KB/s）\n")
+                            } else append("下载速度：未取得有效数据\n")
                             val verdict = speedGate?.optString("status")
                                 ?: downloadCheck?.optString("status")
                                 ?: "unknown"
-                            append("下载测速：").append(if (verdict == "passed") "通过" else if (verdict == "failed") "失败" else "未完成").append('\\n')
+                            append("下载测速：").append(if (verdict == "passed") "通过" else if (verdict == "failed") "失败" else "未完成").append('\n')
                             if (downloadCheck?.optBoolean("boundary_recheck_used", false) == true) {
-                                append("边界复测：已追加 1 秒采样\\n")
+                                append("边界复测：已追加 1 秒采样\n")
                             }
                         }
                         append("诊断：").append(item.toString(2))
