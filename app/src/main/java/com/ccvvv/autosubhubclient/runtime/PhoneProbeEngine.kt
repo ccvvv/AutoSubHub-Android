@@ -47,9 +47,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("live_verified", false)
             nodeId to security
         }
-        val names = ArrayList<String>()
-        for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
-        require(names.isNotEmpty() && names.toSet().size == names.size)
+        // NodeIdentity has already normalized and uniqueness-checked manifest names.
+        // Reuse its ordered keys so YAML parsing, Mihomo selectors and receipt IDs share one key.
+        val names = ids.keys.toList()
+        require(names.isNotEmpty())
         // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
         val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
         val namesById = ids.entries.associate { (name, id) -> id to name }
