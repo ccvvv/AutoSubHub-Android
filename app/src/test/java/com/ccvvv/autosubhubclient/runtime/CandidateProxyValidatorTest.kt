@@ -24,7 +24,7 @@ class CandidateProxyValidatorTest {
         assertTrue(record.hasPassword)
     }
 
-    @Test fun matchesManifestAndYamlNamesAfterTrimmingBoundaryWhitespace() {
+    @Test fun matchesManifestAndYamlNamesWithExactBoundaryWhitespace() {
         val yaml = """
             proxies:
               - name: "  edge-node  "
@@ -35,9 +35,9 @@ class CandidateProxyValidatorTest {
                 password: secret
         """.trimIndent()
 
-        val records = CandidateProxyValidator.parseAndMatch(yaml, listOf(" edge-node "))
-        assertEquals(setOf("edge-node"), records.keys)
-        assertEquals("edge-node", records.getValue("edge-node").name)
+        val records = CandidateProxyValidator.parseAndMatch(yaml, listOf("  edge-node  "))
+        assertEquals(setOf("  edge-node  "), records.keys)
+        assertEquals("  edge-node  ", records.getValue("  edge-node  ").name)
     }
 
     @Test fun rejectsManifestYamlNameMismatch() {
