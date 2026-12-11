@@ -238,7 +238,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
 
             // Stage 3: a hard barrier after all delay checks. App reachability and
-            // the existing 5 MiB download gate run only for delay-stage survivors.
+            // the 500 KB/s time-boxed download gate run only for delay-stage survivors.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -885,7 +885,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             var totalBytes = 0L
             val warmupStart = System.nanoTime()
             while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - warmupStart) < 500 && totalBytes < maxBytes) {
-                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                val n = try {
+                    input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                } catch (_: SocketTimeoutException) {
+                    break
+                }
                 if (n < 0) break
                 totalBytes += n
             }
@@ -897,7 +901,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             var eof = false
             while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sampleStart) < 5000 &&
                 totalBytes < maxBytes && !eof) {
-                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                val n = try {
+                    input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                } catch (_: SocketTimeoutException) {
+                    eof = true
+                    break
+                }
                 if (n < 0) {
                     eof = true
                     break
@@ -941,7 +950,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         val extraStart = System.nanoTime()
                         while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - extraStart) < 1000 &&
                             totalBytes < maxBytes && !eof) {
-                            val n = input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                            val n = try {
+                                input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - totalBytes).toInt())
+                            } catch (_: SocketTimeoutException) {
+                                eof = true
+                                break
+                            }
                             if (n < 0) {
                                 eof = true
                                 break
