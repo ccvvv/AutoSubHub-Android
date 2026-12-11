@@ -877,7 +877,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     private fun downloadFast(proxy: Proxy, maxBytes: Long): DownloadMeasurement {
         val c = URL("https://speed.cloudflare.com/__down?bytes=$maxBytes").openConnection(proxy) as HttpURLConnection
         c.connectTimeout = 5000
-        c.readTimeout = 2000
+        c.readTimeout = 500
         c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
         c.setRequestProperty("Accept-Encoding", "identity")
         try {
@@ -903,6 +903,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 return DownloadMeasurement(totalBytes, warmupSeconds, warmupSpeed, warmupStatus, "warmup_reached_limit")
             }
 
+            c.readTimeout = 2000
             val sampleStart = System.nanoTime()
             var sampleBytes = 0L
             var nextSampleAtMs = 250L
