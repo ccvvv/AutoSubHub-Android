@@ -534,13 +534,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
     /**
-     * Uses Mihomo's native URLTest endpoint. A returned 4xx (except controller/auth
-     * errors) means this selected proxy failed the URL probe; transport/controller
-     * failures abort the task so they are never recorded as a bad node.
-     */
-    /**
      * Runs the five-address Mihomo URLTest gate. If the first round has no successful
      * endpoint, retry only failed endpoints once; successful endpoints are not repeated.
+     * If all five requests return transient timeout responses, pause and verify the
+     * local controller before retrying so a controller outage is not blamed on a node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
         val firstRound = testDelayRound(api, secret, name, null)
@@ -560,7 +557,20 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             return firstRound.put("rounds_executed", 1).put("retry_count", 0)
         }
 
-        Thread.sleep(DELAY_TEST_RETRY_INTERVAL_MS.toLong())
+        val controllerPressure = firstChecks.length() == 5 && delayTransportFailureCount(firstRound) == 5
+        val backoffMs = if (controllerPressure) MIHOMO_CONTROLLER_BACKOFF_MS else DELAY_TEST_RETRY_INTERVAL_MS
+        Thread.sleep(backoffMs.toLong())
+        var controllerHealthCheck = JSONObject().put("status", "not_required")
+        if (controllerPressure) {
+            try {
+                apiCall("$api/version", secret, "GET")
+                controllerHealthCheck = JSONObject().put("status", "passed").put("endpoint", "/version")
+            } catch (e: Exception) {
+                throw ProbeInfrastructureException(
+                    "Mihomo 控制器健康检查失败；停止测速以避免把控制器故障判为节点失败", e
+                )
+            }
+        }
         val retryRound = testDelayRound(api, secret, name, retryKeys)
         val retryChecks = retryRound.optJSONObject("checks") ?: JSONObject()
         val mergedChecks = JSONObject()
@@ -586,7 +596,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             .put("timeout_ms", DELAY_TEST_TIMEOUT_MS)
             .put("rounds_executed", 2)
             .put("retry_count", 1)
-            .put("retry_interval_ms", DELAY_TEST_RETRY_INTERVAL_MS)
+            .put("retry_interval_ms", backoffMs)
+            .put("controller_health_check", controllerHealthCheck)
             .put("retry_keys", JSONArray(retryKeys.sorted()))
             .put("checks", mergedChecks)
             .put("test_urls", firstRound.optJSONObject("test_urls") ?: JSONObject())
@@ -986,6 +997,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         private const val MAX_CONCURRENT_MIHOMO_DELAY_TESTS = 20
         private const val DELAY_TEST_TIMEOUT_MS = 5000
         private const val DELAY_TEST_RETRY_INTERVAL_MS = 1000
+        private const val MIHOMO_CONTROLLER_BACKOFF_MS = 3000
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
