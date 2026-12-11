@@ -121,7 +121,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("classification", "unknown")
                         .put("config_only", true)
                         .put("live_verified", false))
-                    .put("status", "pending").put("download_speed_bps", 0)
+                    .put("status", "pending")
                     .put("stage_timings_ms", JSONObject())
                 rowsById[id] = row
                 results.add(row)
@@ -434,6 +434,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
+            val downloadPassedCount = ordered.count { it.optJSONObject("speed_gate")?.optString("status") == "passed" }
+            val downloadFailedCount = ordered.count { it.optJSONObject("speed_gate")?.optString("status") == "failed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
             val receipt = JSONObject().put("schema_version", 2).put("status", if (ordered.size == names.size) "completed" else "partial")
@@ -466,7 +468,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
                  .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", passedCount).put("failed", ordered.size - passedCount))
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount)
+                    .put("download_passed", downloadPassedCount).put("download_failed", downloadFailedCount))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
@@ -905,7 +908,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         try {
             check(c.responseCode == 200) { "下载测速 HTTP " + c.responseCode }
             val length = c.getHeaderField("Content-Length")?.toLongOrNull()
-            if (length != null) check(length > 0) { "下载测速文件长度无效：$length" }
+            if (length != null) check(length >= maxBytes) { "下载测速文件长度不足：$length/$maxBytes" }
             val input = c.inputStream
             val buffer = ByteArray(65536)
 
@@ -994,7 +997,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     companion object {
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
-        private const val MIN_DOWNLOAD_SPEED_BPS = 500000L
         private const val DOWNLOAD_WARMUP_MS = 500L
         private const val DOWNLOAD_SAMPLE_MS = 5000L
         private const val DOWNLOAD_BOUNDARY_EXTENSION_MS = 1000L
