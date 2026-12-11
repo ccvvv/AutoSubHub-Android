@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
-        val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
+        val total: Int, val passed: Int, val status: String)
 
     fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
         require(workers in 1..300)
@@ -177,7 +177,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                val downloadSummary = if (stageLabel == "应用+下载") {
+                                    val measured = row.optJSONObject("download_check")
+                                    val gate = row.optJSONObject("speed_gate")?.optString("status")
+                                    if (measured != null && measured.has("download_speed_bps")) {
+                                        val kbps = measured.optLong("download_speed_bps") / 1000.0
+                                        val speedLabel = String.format(java.util.Locale.US, "%.1f", kbps)
+                                        "\\n下载速度：${speedLabel} KB/s；下载测速：${if (gate == "passed") "通过" else "失败"}"
+                                    } else "\\n下载测速：未执行（前置检查未通过）"
+                                } else ""
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒）${downloadSummary}\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
@@ -264,7 +273,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     row.put("status", "failed").put("failure_stage", "exit_ip")
                 } else {
                     stageStart = System.nanoTime()
-                    val transferBytes = 5242880L
+                    val transferBytes = MAX_DOWNLOAD_BYTES
                     row.put("download_probe_bytes", transferBytes)
                     val downloadResult = try {
                         var attempts = 1
@@ -280,15 +289,31 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             try { download(proxy, transferBytes) }
                             catch (second: Exception) { second.addSuppressed(first); throw second }
                         }
-                        val (bytes, seconds) = transfer
+                        val bytes = transfer.measuredBytes
+                        val seconds = transfer.measuredSeconds
                         val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                        val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
-                        row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                            .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                            .put("speed_category", category)
-                        val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
-                            .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
-                            .put("download_speed_bps", speed).put("speed_category", category)
+                        val passed = speed >= PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS
+                        row.put("downloaded_bytes", bytes)
+                            .put("download_warmup_bytes", transfer.warmupBytes)
+                            .put("max_download_bytes", transferBytes)
+                            .put("elapsed_seconds", seconds)
+                            .put("download_speed_bps", speed)
+                            .put("download_speed_kbps", speed / 1000.0)
+                        val result = JSONObject()
+                            .put("status", if (passed) "passed" else "failed")
+                            .put("downloaded_bytes", bytes)
+                            .put("warmup_bytes", transfer.warmupBytes)
+                            .put("max_download_bytes", transferBytes)
+                            .put("elapsed_seconds", seconds)
+                            .put("download_speed_bps", speed)
+                            .put("download_speed_kbps", speed / 1000.0)
+                            .put("threshold_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                            .put("warmup_ms", DOWNLOAD_WARMUP_MS)
+                            .put("sample_duration_ms", DOWNLOAD_SAMPLE_MS)
+                            .put("boundary_extension_ms", DOWNLOAD_BOUNDARY_EXTENSION_MS)
+                            .put("boundary_margin_percent", DOWNLOAD_BOUNDARY_MARGIN_PERCENT)
+                            .put("boundary_recheck_used", transfer.boundaryRecheckUsed)
+                            .put("sampling_mode", "5s_fast_gate_plus_1s_boundary_recheck")
                             .put("attempt_count", attempts)
                         firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
                         result
@@ -297,6 +322,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("error_type", e.javaClass.simpleName)
                             .put("error_message", e.message.orEmpty().take(500))
                     }
+                    row.put("download_check", downloadResult)
+                    val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
+                    val downloadGate = PhoneProbeStagePolicy.downloadGate(
+                        downloadResult.optString("status"), speed,
+                        PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                    row.put("speed_gate", JSONObject()
+                        .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                        .put("minimum_kbps", 500)
+                        .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                    row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
+                    if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
                     stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                     row.put("download_check", downloadResult)
                     val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
@@ -398,8 +434,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
-            val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
-            val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
             val receipt = JSONObject().put("schema_version", 2).put("status", if (ordered.size == names.size) "completed" else "partial")
@@ -408,7 +442,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                .put("workers", workers).put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                .put("download_sampling", JSONObject().put("warmup_ms", DOWNLOAD_WARMUP_MS)
+                    .put("sample_ms", DOWNLOAD_SAMPLE_MS).put("boundary_extension_ms", DOWNLOAD_BOUNDARY_EXTENSION_MS)
+                    .put("boundary_margin_percent", DOWNLOAD_BOUNDARY_MARGIN_PERCENT)
+                    .put("max_download_bytes", MAX_DOWNLOAD_BYTES))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
                 .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
@@ -423,12 +461,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
                     .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
                     .put("x", "https://x.com/"))
-                .put("download_url", "https://speed.cloudflare.com/__down?bytes=5242880").put("max_download_bytes", 5242880)
+                .put("download_url", "https://speed.cloudflare.com/__down?bytes=${MAX_DOWNLOAD_BYTES}").put("max_download_bytes", MAX_DOWNLOAD_BYTES)
                 .put("streaming_urls", JSONObject().put("netflix", "https://www.netflix.com/title/80018499")
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
                  .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal))
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
@@ -437,7 +475,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
-            return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
+            return Outcome(task, receiptFile, ordered.size, names.size, passedCount,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             try {
@@ -846,27 +884,83 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         }
     }
 
-    private fun download(proxy: Proxy, expectedBytes: Long = 5242880L): Pair<Long, Double> {
-        val c = URL("https://speed.cloudflare.com/__down?bytes=$expectedBytes").openConnection(proxy) as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 5000
-        c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1"); c.setRequestProperty("Accept-Encoding", "identity")
-        val start = System.nanoTime()
+    private data class DownloadMeasurement(
+        val measuredBytes: Long,
+        val warmupBytes: Long,
+        val measuredSeconds: Double,
+        val boundaryRecheckUsed: Boolean
+    )
+
+    /**
+     * Measures a live transfer without waiting for the full 20 MiB response.
+     * Connection/TLS setup and the 500 ms warmup are excluded from the speed.
+     */
+    private fun download(proxy: Proxy, maxBytes: Long = MAX_DOWNLOAD_BYTES): DownloadMeasurement {
+        val c = URL("https://speed.cloudflare.com/__down?bytes=$maxBytes")
+            .openConnection(proxy) as HttpURLConnection
+        c.connectTimeout = 5000
+        c.readTimeout = DOWNLOAD_READ_TIMEOUT_MS
+        c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
+        c.setRequestProperty("Accept-Encoding", "identity")
         try {
             check(c.responseCode == 200) { "下载测速 HTTP " + c.responseCode }
             val length = c.getHeaderField("Content-Length")?.toLongOrNull()
-            if (length != null) check(length >= expectedBytes)
-            var bytes = 0L
-            c.inputStream.use { input ->
-                val buffer = ByteArray(65536)
-                while (bytes < expectedBytes) {
-                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), expectedBytes - bytes).toInt())
-                    if (n < 0) break
-                    bytes += n
-                }
+            if (length != null) check(length > 0) { "下载测速文件长度无效：$length" }
+            val input = c.inputStream
+            val buffer = ByteArray(65536)
+
+            // Warmup receives real payload to stabilize the path, but its bytes/time
+            // are deliberately excluded from the measured average.
+            val warmupStarted = System.nanoTime()
+            var warmupBytes = 0L
+            while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - warmupStarted) < DOWNLOAD_WARMUP_MS &&
+                warmupBytes < maxBytes) {
+                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), maxBytes - warmupBytes).toInt())
+                if (n < 0) break
+                warmupBytes += n
             }
-            check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
-            return bytes to ((System.nanoTime() - start) / 1_000_000_000.0)
-        } finally { c.disconnect() }
+
+            val sampleStarted = System.nanoTime()
+            var measuredBytes = 0L
+            while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sampleStarted) < DOWNLOAD_SAMPLE_MS &&
+                warmupBytes + measuredBytes < maxBytes) {
+                val remaining = maxBytes - warmupBytes - measuredBytes
+                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (n < 0) break
+                measuredBytes += n
+            }
+            var measuredNanos = System.nanoTime() - sampleStarted
+            check(measuredBytes > 0L) { "下载测速采样阶段没有收到有效数据" }
+
+            val firstSeconds = measuredNanos / 1_000_000_000.0
+            val firstSpeed = if (firstSeconds > 0.0) (measuredBytes / firstSeconds).toLong() else 0L
+            val decision = PhoneProbeStagePolicy.downloadSamplingDecision(
+                firstSpeed,
+                PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS,
+                DOWNLOAD_BOUNDARY_MARGIN_PERCENT
+            )
+
+            var rechecked = false
+            if (decision == PhoneProbeStagePolicy.DownloadSamplingDecision.RECHECK &&
+                warmupBytes + measuredBytes < maxBytes) {
+                rechecked = true
+                val extensionStarted = System.nanoTime()
+                while (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - extensionStarted) < DOWNLOAD_BOUNDARY_EXTENSION_MS &&
+                    warmupBytes + measuredBytes < maxBytes) {
+                    val remaining = maxBytes - warmupBytes - measuredBytes
+                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (n < 0) break
+                    measuredBytes += n
+                }
+                measuredNanos += System.nanoTime() - extensionStarted
+            }
+
+            val seconds = measuredNanos / 1_000_000_000.0
+            check(seconds > 0.0) { "下载测速有效耗时无效" }
+            return DownloadMeasurement(measuredBytes, warmupBytes, seconds, rechecked)
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun reservePorts(count: Int, excluded: Int): Int {
@@ -900,6 +994,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     companion object {
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val MIN_DOWNLOAD_SPEED_BPS = 500000L
+        private const val DOWNLOAD_WARMUP_MS = 500L
+        private const val DOWNLOAD_SAMPLE_MS = 5000L
+        private const val DOWNLOAD_BOUNDARY_EXTENSION_MS = 1000L
+        private const val DOWNLOAD_BOUNDARY_MARGIN_PERCENT = 10
+        private const val DOWNLOAD_READ_TIMEOUT_MS = 1500
+        private const val MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
