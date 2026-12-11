@@ -904,7 +904,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 return DownloadMeasurement(totalBytes, totalBytes, warmupSeconds, warmupSpeed, warmupStatus, "warmup_reached_limit")
             }
 
-            c.readTimeout = 2000
+            c.readTimeout = 1000
             val sampleStart = System.nanoTime()
             var sampleBytes = 0L
             var nextSampleAtMs = 250L
