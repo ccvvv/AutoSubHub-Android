@@ -440,8 +440,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("x", "https://x.com/"))
                 .put("download_url", "https://speed.cloudflare.com/__down?bytes=20971520").put("max_download_bytes", 20971520)
                 .put("download_sampling", JSONObject().put("warmup_ms", 500).put("sample_interval_ms", 250).put("first_stage_max_ms", 5000)
-                    .put("early_decision_after_ms", 2000).put("early_fail_below_bps", 400000)
-                    .put("early_pass_at_or_above_bps", 600000).put("clear_fail_below_bps", 450000)
+                    .put("early_fail_after_ms", 2000).put("early_fail_below_bps", 400000)
+                    .put("clear_fail_below_bps", 450000)
                     .put("clear_pass_at_or_above_bps", 550000).put("boundary_extra_ms", 1000)
                     .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                     .put("max_bytes", 20971520))
@@ -873,7 +873,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val bytes: Long, val seconds: Double, val speedBps: Long, val status: String, val stage: String
     )
 
-    /** Time-boxed probe: 500ms warmup, up to 5s sampling, then 1s for borderline results. */
+    /** Time-boxed probe: reject obvious slow nodes after 2s; otherwise sample up to 5s, then 1s if borderline. */
     private fun downloadFast(proxy: Proxy, maxBytes: Long): DownloadMeasurement {
         val c = URL("https://speed.cloudflare.com/__down?bytes=$maxBytes").openConnection(proxy) as HttpURLConnection
         c.connectTimeout = 5000
@@ -930,11 +930,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     if (elapsedMs >= 2000L && currentSpeed < 400000L) {
                         decision = "failed"
                         stage = "early_slow_reject"
-                        break
-                    }
-                    if (elapsedMs >= 2000L && currentSpeed >= 600000L) {
-                        decision = "passed"
-                        stage = "early_fast_pass"
                         break
                     }
                 }
