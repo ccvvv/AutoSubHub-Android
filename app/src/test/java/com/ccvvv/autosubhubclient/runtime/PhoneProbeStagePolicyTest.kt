@@ -37,6 +37,23 @@ class PhoneProbeStagePolicyTest {
                 "timeout", "timeout", "timeout", "timeout")))
     }
 
+    @Test fun downloadSamplingRejectsClearlySlowNodesWithoutRecheck() {
+        assertEquals(PhoneProbeStagePolicy.DownloadSamplingDecision.REJECT,
+            PhoneProbeStagePolicy.downloadSamplingDecision(449999, 500000))
+    }
+
+    @Test fun downloadSamplingAcceptsClearlyFastNodesWithoutRecheck() {
+        assertEquals(PhoneProbeStagePolicy.DownloadSamplingDecision.ACCEPT,
+            PhoneProbeStagePolicy.downloadSamplingDecision(550001, 500000))
+    }
+
+    @Test fun downloadSamplingRechecksTheTenPercentBoundaryBand() {
+        assertEquals(PhoneProbeStagePolicy.DownloadSamplingDecision.RECHECK,
+            PhoneProbeStagePolicy.downloadSamplingDecision(450000, 500000))
+        assertEquals(PhoneProbeStagePolicy.DownloadSamplingDecision.RECHECK,
+            PhoneProbeStagePolicy.downloadSamplingDecision(550000, 500000))
+    }
+
     @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.streamingGate(1))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
