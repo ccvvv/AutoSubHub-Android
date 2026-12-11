@@ -46,7 +46,7 @@ class PhoneProbeStagePolicyTest {
             PhoneProbeStagePolicy.downloadGate("failed", 900000L, 500000L))
     }
 
-    @Test fun streamingRequiresAtLeastOneConfirmedUnlock()
+    @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.streamingGate(1))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
