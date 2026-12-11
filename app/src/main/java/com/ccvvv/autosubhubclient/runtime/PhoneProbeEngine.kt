@@ -183,8 +183,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     if (measured != null && measured.has("download_speed_bps")) {
                                         val kbps = measured.optLong("download_speed_bps") / 1000.0
                                         val speedLabel = String.format(java.util.Locale.US, "%.1f", kbps)
-                                        "\\n下载速度：${speedLabel} KB/s；下载测速：${if (gate == "passed") "通过" else "失败"}"
-                                    } else "\\n下载测速：未执行（前置检查未通过）"
+                                        "\n下载速度：${speedLabel} KB/s；下载测速：${if (gate == "passed") "通过" else "失败"}"
+                                    } else "\n下载测速：未执行（前置检查未通过）"
                                 } else ""
                                 onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒）${downloadSummary}\n＊－－－－－－－－－－ $percent%")
                             }
