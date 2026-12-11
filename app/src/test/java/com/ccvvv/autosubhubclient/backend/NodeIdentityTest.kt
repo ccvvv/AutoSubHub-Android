@@ -21,11 +21,11 @@ class NodeIdentityTest {
     }
 
     @Test
-    fun normalizesLeadingAndTrailingWhitespaceWhilePreservingUnicodeName() {
+    fun preservesLeadingAndTrailingWhitespaceInUnicodeProxyName() {
         val manifest = JSONObject().put("nodes", JSONArray().put(
             JSONObject().put("name", "  🐉ConfigV2RayNG  ").put("node_id", fingerprint)
         ))
-        assertEquals(mapOf("🐉ConfigV2RayNG" to fingerprint),
+        assertEquals(mapOf("  🐉ConfigV2RayNG  " to fingerprint),
             NodeIdentity.validateManifest(manifest))
     }
 
@@ -47,12 +47,12 @@ class NodeIdentityTest {
         NodeIdentity.validateManifest(manifest)
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsNamesThatBecomeDuplicatesAfterWhitespaceNormalization() {
+    @Test
+    fun allowsDistinctNamesThatDifferByBoundaryWhitespace() {
         val nodes = JSONArray()
             .put(JSONObject().put("name", "node").put("node_id", fingerprint))
             .put(JSONObject().put("name", " node ").put("node_id", "a".repeat(64)))
-        NodeIdentity.validateManifest(JSONObject().put("nodes", nodes))
+        assertEquals(listOf("node", " node "), NodeIdentity.validateManifest(JSONObject().put("nodes", nodes)).keys.toList())
     }
 
     @Test(expected = IllegalArgumentException::class)
