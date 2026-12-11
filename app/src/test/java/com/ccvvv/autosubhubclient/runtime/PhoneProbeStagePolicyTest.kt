@@ -37,7 +37,16 @@ class PhoneProbeStagePolicyTest {
                 "timeout", "timeout", "timeout", "timeout")))
     }
 
-    @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {
+    @Test fun downloadGateRequires500KbPerSecond() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
+            PhoneProbeStagePolicy.downloadGate("passed", 500000L, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("passed", 499999L, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("failed", 900000L, 500000L))
+    }
+
+    @Test fun streamingRequiresAtLeastOneConfirmedUnlock()
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.streamingGate(1))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
