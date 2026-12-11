@@ -568,7 +568,7 @@ class MainActivity : Activity() {
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
-                            "通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
+                            "通过：${outcome.passed}（下载速度均需达到 500 KB/s）\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
                         appendMihomoLog(message)

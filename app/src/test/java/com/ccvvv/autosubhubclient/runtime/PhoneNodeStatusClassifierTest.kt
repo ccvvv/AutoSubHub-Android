@@ -97,7 +97,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 199999
+                downloadSpeedBps = 499999
             )
         )
     }
@@ -112,7 +112,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 200000,
+                downloadSpeedBps = 500000,
                 exitIpStatus = "passed"
             )
         )
@@ -128,7 +128,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 300000
+                downloadSpeedBps = 600000
             )
         )
     }

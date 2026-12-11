@@ -130,7 +130,26 @@ class NodeHistoryActivity : Activity() {
                             ).append('\n')
                         }
                         if (item.has("failure_stage")) append("失败阶段：").append(item.optString("failure_stage")).append('\n')
-                        if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
+                        val downloadCheck = item.optJSONObject("download_check")
+                        val speedGate = item.optJSONObject("speed_gate")
+                        val speed = if (downloadCheck?.has("download_speed_bps") == true)
+                            downloadCheck.optLong("download_speed_bps")
+                        else item.optLong("download_speed_bps", -1L)
+                        if (speed >= 0L) {
+                            append("下载速度：").append(String.format(java.util.Locale.US, "%.1f", speed / 1000.0))
+                                .append(" KB/s（门槛 500 KB/s）\n")
+                        } else append("下载速度：未测速\n")
+                        val verdict = speedGate?.optString("status")
+                            ?: downloadCheck?.optString("status")
+                            ?: "not_run"
+                        append("下载测速：").append(
+                            if (verdict == "passed") "通过"
+                            else if (verdict == "failed" || verdict in setOf("timeout", "connection_failed", "dns_failed", "tls_failed", "incomplete")) "失败"
+                            else "未执行（前置检查未通过）"
+                        ).append('\n')
+                        if (downloadCheck?.optBoolean("boundary_recheck_used", false) == true) {
+                            append("边界复测：已追加 1 秒采样\n")
+                        }
                         append("诊断：").append(item.toString(2))
                     }
                     found += Row(receiptIndex, details, endpoint?.takeIf { !it.server.isNullOrBlank() && !it.port.isNullOrBlank() }?.let { "${it.server}:${it.port}" })

@@ -12,6 +12,26 @@ object PhoneProbeStagePolicy {
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
+    enum class DownloadSamplingDecision { REJECT, ACCEPT, RECHECK }
+
+    /** Fast decision band: clearly below/above the threshold is decided after 5s;
+     * values within ±10% receive one additional second of sampling. */
+    fun downloadSamplingDecision(
+        speedBps: Long,
+        thresholdBps: Long,
+        marginPercent: Int = 10
+    ): DownloadSamplingDecision {
+        require(thresholdBps > 0)
+        require(marginPercent in 1..49)
+        val lower = thresholdBps * (100 - marginPercent) / 100
+        val upper = thresholdBps * (100 + marginPercent) / 100
+        return when {
+            speedBps < lower -> DownloadSamplingDecision.REJECT
+            speedBps > upper -> DownloadSamplingDecision.ACCEPT
+            else -> DownloadSamplingDecision.RECHECK
+        }
+    }
+
     fun nextStage(stage: Stage, gate: Gate): Stage? {
         if (gate != Gate.PASSED && !(stage == Stage.TCP && gate == Gate.NOT_APPLICABLE)) return null
         return when (stage) {
