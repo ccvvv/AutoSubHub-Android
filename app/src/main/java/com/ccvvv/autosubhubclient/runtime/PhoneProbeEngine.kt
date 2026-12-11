@@ -298,6 +298,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                             .put("download_sample_stage", transfer.stage)
                         val result = JSONObject().put("status", transfer.status)
                             .put("downloaded_bytes", transfer.bytes)
+                            .put("total_downloaded_bytes", transfer.totalBytes)
                             .put("expected_download_bytes", maxDownloadBytes)
                             .put("elapsed_seconds", transfer.seconds)
                             .put("download_speed_bps", speed)
@@ -870,7 +871,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     }
 
     private data class DownloadMeasurement(
-        val bytes: Long, val seconds: Double, val speedBps: Long, val status: String, val stage: String
+        val bytes: Long, val totalBytes: Long, val seconds: Double, val speedBps: Long, val status: String, val stage: String
     )
 
     /** Time-boxed probe: reject obvious slow nodes after 2s; otherwise sample up to 5s, then 1s if borderline. */
@@ -900,7 +901,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (totalBytes >= maxBytes) {
                 val warmupSpeed = if (warmupSeconds > 0.0) (totalBytes / warmupSeconds).toLong() else 0L
                 val warmupStatus = if (warmupSpeed >= PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS) "passed" else "failed"
-                return DownloadMeasurement(totalBytes, warmupSeconds, warmupSpeed, warmupStatus, "warmup_reached_limit")
+                return DownloadMeasurement(totalBytes, totalBytes, warmupSeconds, warmupSpeed, warmupStatus, "warmup_reached_limit")
             }
 
             c.readTimeout = 2000
@@ -976,7 +977,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                 }
             }
-            return DownloadMeasurement(totalBytes, elapsedSeconds, speedBps, decision ?: "failed", stage)
+            return DownloadMeasurement(sampleBytes, totalBytes, elapsedSeconds, speedBps, decision ?: "failed", stage)
         } finally {
             c.disconnect()
         }
