@@ -396,7 +396,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val futures = (0 until activeWorkers).map { worker ->
                     completion.submit(Callable {
                         val selector = "PHONE-%02d".format(worker)
-                        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
+                        val proxy = if (stageLabel == "TCP") Proxy.NO_PROXY else
+                            Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                         while (true) {
                             val index = nextIndex.getAndIncrement()
                             if (index >= stageNames.size) break
