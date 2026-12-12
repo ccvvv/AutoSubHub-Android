@@ -1,0 +1,94 @@
+package com.ccvvv.autosubhubclient.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SingBoxConfigConverterTest {
+    @Test fun convertsShadowsocks2022AndMixedInbound() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "ss2022", "type" to "ss", "server" to "example.com",
+                "port" to 443, "cipher" to "2022-blake3-chacha20-poly1305",
+                "password" to "test-password"
+            ), 2080
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        val inbound = converted.config.getJSONArray("inbounds").getJSONObject(0)
+        assertEquals("shadowsocks", outbound.getString("type"))
+        assertEquals("2022-blake3-chacha20-poly1305", outbound.getString("method"))
+        assertEquals(2080, inbound.getInt("listen_port"))
+        assertEquals("probe-outbound", converted.config.getJSONObject("route").getString("final"))
+    }
+
+    @Test fun convertsVlessRealityWebSocket() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "vless-reality", "type" to "vless", "server" to "example.com",
+                "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                "servername" to "cdn.example.com", "network" to "ws",
+                "ws-opts" to mapOf("path" to "/edge", "headers" to mapOf("Host" to "cdn.example.com")),
+                "reality-opts" to mapOf("public-key" to "public-key", "short-id" to "abcd")
+            ), 2081
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        val tls = outbound.getJSONObject("tls")
+        assertTrue(tls.getBoolean("enabled"))
+        assertEquals("cdn.example.com", tls.getString("server_name"))
+        assertEquals("abcd", tls.getJSONObject("reality").getString("short_id"))
+        assertEquals("ws", outbound.getJSONObject("transport").getString("type"))
+        assertEquals("/edge", outbound.getJSONObject("transport").getString("path"))
+    }
+
+    @Test fun convertsTrojanGrpcAndTls() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "trojan-grpc", "type" to "trojan", "server" to "example.com",
+                "port" to 443, "password" to "secret", "network" to "grpc",
+                "grpc-opts" to mapOf("grpc-service-name" to "gateway"),
+                "sni" to "service.example.com"
+            ), 2082
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("trojan", outbound.getString("type"))
+        assertEquals("gateway", outbound.getJSONObject("transport").getString("service_name"))
+        assertEquals("service.example.com", outbound.getJSONObject("tls").getString("server_name"))
+    }
+
+    @Test fun convertsHysteria2AndTuic() {
+        val hy2 = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "hy2", "type" to "hysteria2", "server" to "example.com",
+                "port" to 443, "password" to "secret",
+                "obfs" to mapOf("type" to "salamander", "password" to "obfs-secret")
+            ), 2083
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("hysteria2", hy2.getString("type"))
+        assertEquals("salamander", hy2.getJSONObject("obfs").getString("type"))
+
+        val tuic = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "tuic", "type" to "tuic", "server" to "example.com",
+                "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                "password" to "secret", "congestion-controller" to "bbr"
+            ), 2084
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("tuic", tuic.getString("type"))
+        assertEquals("bbr", tuic.getString("congestion_control"))
+    }
+
+    @Test fun rejectsUnsupportedTransportInsteadOfSilentlyChangingSemantics() {
+        val error = runCatching {
+            SingBoxConfigConverter.convert(
+                mapOf(
+                    "name" to "unsupported", "type" to "vless", "server" to "example.com",
+                    "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                    "network" to "h2"
+                ), 2085
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertFalse(error?.message.orEmpty().isBlank())
+    }
+}
