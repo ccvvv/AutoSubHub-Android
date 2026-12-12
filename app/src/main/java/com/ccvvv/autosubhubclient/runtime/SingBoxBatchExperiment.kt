@@ -12,7 +12,7 @@ class SingBoxBatchExperiment(
     private val probe: SingBoxNodeProbe,
     private val maxNodes: Int = DEFAULT_MAX_NODES
 ) {
-    data class NodeInput(val nodeId: String, val proxy: Map<*, *>)
+    data class NodeInput(val nodeId: String, val proxy: Map<*, *>, val nodeIdSource: String = "manifest")
     data class Outcome(val requested: Int, val tested: Int, val passed: Int, val receipt: JSONObject)
 
     init {
@@ -33,6 +33,7 @@ class SingBoxBatchExperiment(
             onProgress("sing-box A/B：${index + 1}/${selected.size} · ${node.proxy["name"] ?: node.nodeId}")
             val row = JSONObject().put("node_id", node.nodeId)
                 .put("engine", "sing-box")
+                .put("node_id_source", node.nodeIdSource)
                 .put("status", "failed")
             try {
                 val result = probe.test(node.proxy)
