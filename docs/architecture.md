@@ -2,60 +2,72 @@
 
 ## Product boundary
 
-The Android client is a standalone product. It must not import, build, or vendor the AutoSubHub backend repository.
+The Android client is the phone-side tester and receipt uploader. AutoSubHub remains authoritative for candidate generation, receipt validation and final subscription publication. The Android app does not import or build the backend repository.
 
-The client connects to a configurable backend through a versioned contract. AutoSubHub remains authoritative for candidate data, receipt validation and final subscription publication.
-
-## High-level system
+## Runtime architecture
 
 ```text
 Android UI
-  └─ Task Coordinator ── Persistent Task Store
-       ├─ Backend Port ── GitHub read / SSH upload adapter
-       ├─ Probe Port ──── Probe Engine
-       │                    ├─ Python + packages
-       │                    ├─ Mihomo ARM64 process
-       │                    └─ receipt / diagnostics
-       └─ Storage Manager ── retention / safe cleanup
-
-Runtime Manager: Python, Git, OpenSSH, Mihomo, minimal shell
-Security Manager: SSH keys, credentials, encrypted user-controlled backup
+  └─ NewApp task coordinator
+       ├─ Candidate snapshot / manifest validator
+       ├─ PhoneProbeEngine
+       │    ├─ Global TCP preflight
+       │    ├─ Batch config builder
+       │    ├─ One sing-box ARM64 process per runtime batch
+       │    │    ├─ worker 0: mixed inbound + selector 0
+       │    │    ├─ worker 1: mixed inbound + selector 1
+       │    │    └─ ...
+       │    ├─ application + exit-IP + download checks
+       │    ├─ streaming checks
+       │    └─ receipt + batch checkpoints
+       ├─ GitHub read-only candidate adapter
+       └─ SSH receipt uploader / remote verification
 ```
 
-The UI sends typed commands to the Task Coordinator. The Probe Engine does not read GitHub credentials or decide which repository/branch to use. The Storage Manager deletes files only after receiving verified remote-publication proof.
+Mihomo is not used by the production Android runtime. The app bundles the official sing-box v1.14.7 Android ARM64 executable and starts it as a child process. The process owns the whole current runtime batch; it is not restarted for each node.
 
 ## Candidate snapshot lifecycle
 
 1. Validate the configured repository and data branch.
-2. Resolve the latest commit touching `candidate/subscription.yaml`.
-3. Download the YAML and `candidate/manifest.json` from that immutable commit.
-4. Verify exact YAML SHA-256, manifest schema, node identities and candidate count.
-5. Store both files atomically as one immutable local generation.
-6. Pass the exact candidate commit and snapshot to the Probe Engine.
+2. Resolve the latest candidate snapshot and immutable commit.
+3. Download the YAML and manifest.
+4. Verify YAML SHA-256, manifest schema, node identities and candidate count.
+5. Keep the candidate snapshot immutable for the complete task.
+6. Use the manifest node IDs as the receipt identity; raw proxy names are only conversion and runtime keys.
 
-The app does not build a parallel candidate-history merger or cursor. The existing Termux workflow remains the operational fallback until the Android runtime and receipt uploader are proven compatible.
+## Global probe stages
 
-## Probe and receipt lifecycle
+The outer scheduler processes the complete manifest in 1,000-node batches while preserving one global stage order:
 
-The Task Coordinator supplies an immutable job input, candidate snapshot, manifest, and probe options including user-selected concurrency. The Probe Engine returns one result per candidate plus receipt JSON, candidate/manifest sidecars, hashes and diagnostics. It does not upload receipts or store Git credentials.
+1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.
+2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.
+3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch, so the global worker queue does not need modulo partitioning.
+4. Run application checks, exit-IP verification and 5 MiB download checks through the selected worker listener. Application checks stop after 3 successes from the 9 configured URLs. The download gate requires at least 500 KB/s and a real speed value.
+5. After all application/download work for the batch, run streaming checks through the same batch core. Up to 6 services are checked; one confirmed success is sufficient.
+6. Persist the batch receipt/checkpoint before moving to the next batch.
 
-An interrupted task is not a completed receipt. A complete local probe is not equivalent to a published receipt. Upload acknowledgement is not remote verification. Local artifacts become cleanup-eligible only after the remote receipt and sidecars are independently verified.
+The TCP worker setting is limited to 1–300. Runtime worker concurrency is limited to 1–20. These are configuration limits, not device performance guarantees. There is no 100-node experiment limit.
 
-## Logical modules
+## sing-box configuration conversion
 
-The first Gradle build may remain a single Android module. Split modules only when useful.
+The converter currently supports Shadowsocks (including the accepted 2022 cipher set), Trojan, VLESS, VMess, Hysteria2 and TUIC. It maps TCP, WebSocket and gRPC transports where applicable, VLESS Reality and supported Shadowsocks plugins.
 
-| Module | Responsibility | Must not own |
-| --- | --- | --- |
-| `app` | Screens, navigation, user actions, status | Git commands, probe algorithm |
-| `core:task` | Queue, pause/resume/cancel, recovery | GitHub-specific paths |
-| `core:backend-api` | Backend ports and versioned contract | Probe process execution |
-| `backend:github-git` | Git fetch/push, branch mapping, remote verification | UI and probe algorithm |
-| `core:probe` | Input validation, probe orchestration, receipt creation | GitHub credentials and upload |
-| `core:runtime` | Tool validation, process launch, logs, cleanup | Candidate business rules |
-| `core:security` | SSH key lifecycle and secret protection | Receipt lifecycle |
-| `core:storage` | Local files, task database, retention and safe cleanup | Publishing decisions |
+Unsupported protocols, transport features or missing chained-proxy dependencies are recorded as per-node `singbox_config` failures. They are not silently translated and do not discard supported nodes in the same batch. A chain dependency must be present and convertible in the same runtime batch.
 
-## Performance gate
+Each worker has a unique mixed inbound and selector tag. The Clash-compatible API is bound to loopback with a random per-task secret. There is no DIRECT fallback in the probe selectors.
 
-Concurrency is a user setting (default 50, configurable from 1 to 300). The selected value must be passed to the actual probe scheduler; storing or displaying the value alone does not prove concurrency support. Compare Termux and Android on the same device, candidate set and network. Record elapsed time, throughput, success count, CPU, memory, temperature and long-run stability. 300 is a configurable ceiling, not a verified performance claim.
+## Receipt and recovery lifecycle
+
+The probe engine owns testing and receipt creation, not GitHub upload. It writes one result per candidate, plus candidate YAML and manifest sidecars. The outer batch scheduler stores completed batch results and checkpoints so a task can resume without repeating already completed batches.
+
+An interrupted task is not a completed receipt. A complete local probe is not equivalent to a published receipt. Upload acknowledgement is not remote verification. Local artifacts remain available until the existing upload and remote-verification rules permit cleanup.
+
+## Runtime cleanup
+
+Before a manual reset, the runtime initializer scans process command lines for this app's private sing-box binary and session config path. It checks process UID, rechecks the command line before termination, waits for confirmed process exit, then removes only sing-box session directories and incomplete batch checkpoints. Completed receipts, candidate snapshots, SSH credentials and the copied sing-box core are preserved.
+
+## CI verification
+
+CI verifies the upstream Android ARM64 archive SHA-256, runs unit tests, emits a generated batch config and validates it with the official sing-box Linux CLI, builds the APK, verifies the packaged sing-box binary and license asset, and checks the stable APK signing certificate.
+
+These checks establish build and config-schema validity. They do not replace on-device tests for child-process startup, actual proxy traffic, exit IP, download speed or streaming availability.
