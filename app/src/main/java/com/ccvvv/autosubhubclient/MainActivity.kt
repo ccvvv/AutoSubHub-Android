@@ -473,7 +473,7 @@ class MainActivity : Activity() {
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
+            text = "正式测速：尚未开始。将执行 9 个应用站点（至少 3 个通过）、六项流媒体（至少 1 项通过）和 5 MiB 下载测速（至少 500 KB/s）。"
         }
         root.addView(probeStatus)
         val resetProbeButton = Button(this).apply {
@@ -542,7 +542,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；9 个应用站点（至少 3 个通过）+ 六项流媒体（至少 1 项通过）+ 5 MiB 下载（至少 500 KB/s）")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
