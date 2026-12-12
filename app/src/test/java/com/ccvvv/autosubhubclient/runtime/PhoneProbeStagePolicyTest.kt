@@ -26,6 +26,12 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(0))
     }
 
+    @Test fun delayRetriesOnlyWhenFirstRoundHasNoPassingAddress() {
+        assertTrue(PhoneProbeStagePolicy.shouldRetryDelay(0))
+        assertFalse(PhoneProbeStagePolicy.shouldRetryDelay(1))
+        assertFalse(PhoneProbeStagePolicy.shouldRetryDelay(5))
+    }
+
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
