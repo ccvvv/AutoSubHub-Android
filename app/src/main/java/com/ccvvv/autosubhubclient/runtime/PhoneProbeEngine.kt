@@ -94,10 +94,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val completedReceipt = JSONObject(completedReceiptFile.readText())
                 if (completedReceipt.optString("candidate_sha256") == originalHash) {
                     val summary = completedReceipt.optJSONObject("summary") ?: JSONObject()
+                    checkpointRoot.deleteRecursively()
                     return Outcome(task, completedReceiptFile,
                         summary.optInt("tested"), summary.optInt("total"),
                         summary.optInt("passed"), summary.optInt("high"), summary.optInt("normal"), "completed")
-                    checkpointRoot.deleteRecursively()
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
@@ -105,6 +105,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val nodeIndexByName = (0 until allNodes.length()).associate {
                 allNodes.getJSONObject(it).getString("name").trim() to it
             }
+            require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
             val dependencyByName = proxyByName.mapValues { (_, value) ->
                 (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
             }
