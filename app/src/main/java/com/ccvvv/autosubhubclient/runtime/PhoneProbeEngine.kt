@@ -468,6 +468,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("download_url", "https://speed.cloudflare.com/__down?bytes=20971520").put("max_download_bytes", 20971520)
                 .put("download_sampling", JSONObject().put("warmup_ms", 500).put("sample_interval_ms", 250).put("first_stage_max_ms", 5000)
                     .put("early_fail_after_ms", 2000).put("early_fail_below_bps", 400000)
+                    .put("early_pass_at_or_above_bps", 600000)
                     .put("clear_fail_below_bps", 450000)
                     .put("clear_pass_at_or_above_bps", 550000).put("boundary_extra_ms", 1000)
                     .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
