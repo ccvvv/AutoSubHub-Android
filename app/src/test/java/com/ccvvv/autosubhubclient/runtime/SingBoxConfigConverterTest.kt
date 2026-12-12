@@ -6,6 +6,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SingBoxConfigConverterTest {
+    @Test fun convertsHttpAndSocks5() {
+        val socks = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "socks", "type" to "socks5", "server" to "example.com",
+                "port" to 1080, "username" to "user", "password" to "pass"
+            ), 2088
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("socks", socks.getString("type"))
+        assertEquals("5", socks.getString("version"))
+        assertEquals("user", socks.getString("username"))
+
+        val http = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "http", "type" to "http", "server" to "example.com",
+                "port" to 8080, "username" to "user", "password" to "pass"
+            ), 2089
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("http", http.getString("type"))
+        assertEquals("pass", http.getString("password"))
+        assertFalse(http.has("tls"))
+    }
+
     @Test fun convertsShadowsocks2022AndMixedInbound() {
         val converted = SingBoxConfigConverter.convert(
             mapOf(
