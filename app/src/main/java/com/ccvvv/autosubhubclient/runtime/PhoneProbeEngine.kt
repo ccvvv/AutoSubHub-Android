@@ -59,10 +59,47 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     "候选 YAML 节点名称为空或规范化后重复：$canonicalName"
                 }
             }
-            val task = "phone-" + UUID.randomUUID().toString()
-            val batchRoot = File(filesDir, "probe-batches/$task").apply { mkdirs() }
-            val batchResults = ArrayList<JSONObject>(bundle.candidateCount)
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
+            val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
+            val checkpointFile = File(checkpointRoot, "checkpoint.json")
+            val existingCheckpoint = if (checkpointFile.isFile) {
+                runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
+            } else null
+            val reusableCheckpoint = existingCheckpoint != null &&
+                existingCheckpoint.optString("candidate_sha256") == originalHash &&
+                existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
+                existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
+                existingCheckpoint.optInt("batch_size", -1) == BATCH_SIZE
+            if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
+            check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
+            val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
+                .put("candidate_sha256", originalHash)
+                .put("candidate_commit", bundle.candidateCommit)
+                .put("candidate_count", bundle.candidateCount)
+                .put("batch_size", BATCH_SIZE)
+                .put("task_id", "phone-" + UUID.randomUUID().toString())
+                .put("completed_batches", JSONArray())
+            val task = checkpoint.optString("task_id")
+            val completedBatches = mutableSetOf<Int>()
+            checkpoint.optJSONArray("completed_batches")?.let { saved ->
+                for (i in 0 until saved.length()) {
+                    val number = saved.optInt(i, -1)
+                    if (number in 1..batchRanges.size && File(checkpointRoot, "batch-$number.json").isFile) {
+                        completedBatches.add(number)
+                    }
+                }
+            }
+            val completedReceiptFile = File(filesDir, "receipts/$task/receipt.json")
+            if (completedReceiptFile.isFile) {
+                val completedReceipt = JSONObject(completedReceiptFile.readText())
+                if (completedReceipt.optString("candidate_sha256") == originalHash) {
+                    val summary = completedReceipt.optJSONObject("summary") ?: JSONObject()
+                    return Outcome(task, completedReceiptFile,
+                        summary.optInt("tested"), summary.optInt("total"),
+                        summary.optInt("passed"), summary.optInt("high"), summary.optInt("normal"), "completed")
+                }
+            }
+            val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
             val nodeOrder = (0 until allNodes.length()).associate { allNodes.getJSONObject(it).getString("node_id") to it }
             val nodeIndexByName = (0 until allNodes.length()).associate {
                 allNodes.getJSONObject(it).getString("name").trim() to it
@@ -73,6 +110,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             try {
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
+                    val savedBatchFile = File(checkpointRoot, "batch-$batchNumber.json")
+                    if (batchNumber in completedBatches && savedBatchFile.isFile) {
+                        onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复")
+                        return@forEachIndexed
+                    }
+                    completedBatches.remove(batchNumber)
                     val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
                     val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
                     // Keep dialer-proxy dependencies beside the nodes that reference them.
@@ -127,14 +170,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                     val batchReceipt = JSONObject(outcome.receiptFile.readText())
                     val batchRows = batchReceipt.getJSONArray("results")
+                    val selectedRows = JSONArray()
                     for (rowIndex in 0 until batchRows.length()) {
                         val row = batchRows.getJSONObject(rowIndex)
-                        if (row.optString("node_id") in selectedIds) batchResults.add(row)
+                        if (row.optString("node_id") in selectedIds) selectedRows.put(row)
                     }
+                    require(selectedRows.length() == indexes.size) {
+                        "第 $batchNumber 批回执覆盖不完整：${selectedRows.length()}/${indexes.size}"
+                    }
+                    // Persist each completed batch before releasing its temporary Mihomo files.
+                    atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
+                    completedBatches.add(batchNumber)
+                    checkpoint.put("completed_batches", JSONArray(completedBatches.sorted()))
+                    atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                     outcome.receiptFile.parentFile?.deleteRecursively()
                     batchCandidate.delete()
                     batchManifestFile.delete()
-                    onProgress("第 $batchNumber/${batchRanges.size} 批完成：${indexes.size}/${indexes.size}")
+                    onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
+                }
+                val batchResults = ArrayList<JSONObject>(bundle.candidateCount)
+                batchRanges.indices.forEach { batchIndex ->
+                    val saved = JSONArray(File(checkpointRoot, "batch-" + (batchIndex + 1) + ".json").readText())
+                    for (rowIndex in 0 until saved.length()) batchResults.add(saved.getJSONObject(rowIndex))
                 }
                 val ordered = batchResults.sortedBy { nodeOrder[it.optString("node_id")] ?: Int.MAX_VALUE }
                 require(ordered.size == bundle.candidateCount) {
@@ -186,6 +243,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
                 atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
                 onProgress("全部批次完成：${ordered.size}/${bundle.candidateCount}；回执已生成")
+                checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, ordered.size, bundle.candidateCount, passed, high, normal, "completed")
             } finally {
                 batchRoot.deleteRecursively()
