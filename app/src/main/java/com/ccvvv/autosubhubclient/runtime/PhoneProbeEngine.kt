@@ -195,11 +195,17 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val node = allNodes.getJSONObject(index)
                     node.getString("name").trim() to (tcpRowsById[node.getString("node_id")]?.optJSONObject("tcp_check") ?: JSONObject())
                 }
-                onProgress("全部 TCP 批次已完成；现在才启动 Mihomo 真实代理阶段")
-                batchRanges.forEachIndexed { batchIndex, indexes ->
+                val runtimeIndexes = (0 until allNodes.length()).filter { index ->
+                    val id = allNodes.getJSONObject(index).getString("node_id")
+                    tcpRowsById[id]?.optString("status") == "tcp_passed"
+                }
+                val runtimeRanges = runtimeIndexes.chunked(BATCH_SIZE)
+                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 Mihomo 真实代理阶段")
+                val runtimeRangesForProgress = runtimeRanges
+                runtimeRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
-                    if (savedBatchFile.isFile) {
+                    if (savedBatchFile.isFile && runCatching { JSONArray(savedBatchFile.readText()).length() == indexes.size }.getOrDefault(false)) {
                         val resumedPercent = (batchNumber * 100 / batchRanges.size).coerceIn(0, 100)
                         onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复：$resumedPercent%")
                         return@forEachIndexed
@@ -279,7 +285,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     batchManifestFile.delete()
                     onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
                 }
-                val batchFiles = batchRanges.indices.map { File(checkpointRoot, "runtime-batch-" + (it + 1) + ".json") }
+                val runtimeRowsById = LinkedHashMap<String, JSONObject>()
+                runtimeRanges.forEachIndexed { index, indexes ->
+                    val saved = JSONArray(File(checkpointRoot, "runtime-batch-" + (index + 1) + ".json").readText())
+                    require(saved.length() == indexes.size) { "真实代理阶段断点回执数量不匹配" }
+                    for (i in 0 until saved.length()) {
+                        val row = saved.getJSONObject(i)
+                        runtimeRowsById[row.getString("node_id")] = row
+                    }
+                }
+                val batchFiles = batchRanges.mapIndexed { index, indexes ->
+                    val merged = JSONArray()
+                    indexes.forEach { nodeIndex ->
+                        val id = allNodes.getJSONObject(nodeIndex).getString("node_id")
+                        val row = tcpRowsById[id]?.takeIf { it.optString("status") == "failed" }
+                            ?: runtimeRowsById[id]
+                            ?: error("最终回执缺少节点：" + id)
+                        merged.put(row)
+                    }
+                    val file = File(checkpointRoot, "final-batch-" + (index + 1) + ".json")
+                    atomicWrite(file, merged.toString().toByteArray(Charsets.UTF_8))
+                    file
+                }
                 var tested = 0
                 var passed = 0
                 batchFiles.forEach { batchFile ->
