@@ -4,6 +4,7 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URL
 
 /**
@@ -35,9 +36,12 @@ class SingBoxSingleNodeProbe(
         }
         var code: Int? = null
         var coreStarted = false
+        var listenerReady = false
         try {
             core.start(converted.config.toString())
             coreStarted = true
+            awaitListener(port)
+            listenerReady = true
             val connection = URL(TEST_URL).openConnection(
                 Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
             ) as HttpURLConnection
@@ -65,11 +69,26 @@ class SingBoxSingleNodeProbe(
                 listenPort = port,
                 httpCode = code,
                 error = error.message ?: error.javaClass.simpleName,
-                failureStage = if (coreStarted) "proxy_request" else "core_start"
+                failureStage = when { !coreStarted -> "core_start"; !listenerReady -> "local_listener"; else -> "proxy_request" }
             )
         } finally {
             core.stop()
         }
+    }
+
+    private fun awaitListener(port: Int) {
+        val deadline = System.nanoTime() + 3_000_000_000L
+        var lastError: Exception? = null
+        while (System.nanoTime() < deadline) {
+            try {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 250) }
+                return
+            } catch (error: Exception) {
+                lastError = error
+                Thread.sleep(50)
+            }
+        }
+        throw IllegalStateException("sing-box 本地 mixed 监听端口未就绪：${lastError?.message}")
     }
 
     companion object {
