@@ -68,8 +68,8 @@ object SingBoxConfigConverter {
                     outbound.put("obfs", JSONObject().put("type", "salamander")
                         .put("password", required(obfs, "password")))
                 }
-                proxy[" up"]?.toString()?.toIntOrNull()?.let { outbound.put("up_mbps", it) }
-                proxy[" down"]?.toString()?.toIntOrNull()?.let { outbound.put("down_mbps", it) }
+                proxy["up"]?.toString()?.toIntOrNull()?.let { outbound.put("up_mbps", it) }
+                proxy["down"]?.toString()?.toIntOrNull()?.let { outbound.put("down_mbps", it) }
             }
             "tuic" -> {
                 outbound.put("uuid", required(proxy, "uuid"))
