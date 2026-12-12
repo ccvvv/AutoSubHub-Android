@@ -32,10 +32,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
 
-    fun run(bundle: CandidateSubscriptionBundle, workers: Int, tcpWorkers: Int = DEFAULT_TCP_WORKERS, onProgress: (String) -> Unit = {}): Outcome {
+    fun run(
+        bundle: CandidateSubscriptionBundle,
+        workers: Int,
+        tcpWorkers: Int = DEFAULT_TCP_WORKERS,
+        skipTcpPreflight: Boolean = false,
+        tcpResults: Map<String, JSONObject> = emptyMap(),
+        skipBatchWrapper: Boolean = false,
+        onProgress: (String) -> Unit = {}
+    ): Outcome {
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
-        if (bundle.candidateCount > BATCH_SIZE) {
+        if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
@@ -67,6 +75,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
             } else null
             val reusableCheckpoint = existingCheckpoint != null &&
+                existingCheckpoint.optInt("checkpoint_version", -1) == 2 &&
                 existingCheckpoint.optString("candidate_sha256") == originalHash &&
                 existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
                 existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
@@ -74,6 +83,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
             check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
             val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
+                .put("checkpoint_version", 2)
                 .put("candidate_sha256", originalHash)
                 .put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_count", bundle.candidateCount)
@@ -114,16 +124,87 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
             }
             try {
+                // GLOBAL STAGE A: all TCP batches must finish before any Mihomo runtime starts.
+                val tcpRowsById = LinkedHashMap<String, JSONObject>()
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
-                    val savedBatchFile = File(checkpointRoot, "batch-$batchNumber.json")
-                    if (batchNumber in completedBatches && savedBatchFile.isFile) {
+                    val tcpFile = File(checkpointRoot, "tcp-batch-$batchNumber.json")
+                    val savedTcp = if (tcpFile.isFile) runCatching { JSONArray(tcpFile.readText()) }.getOrNull() else null
+                    if (savedTcp != null && savedTcp.length() == indexes.size) {
+                        for (i in 0 until savedTcp.length()) { val row = savedTcp.getJSONObject(i); tcpRowsById[row.getString("node_id")] = row }
+                        onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复")
+                        return@forEachIndexed
+                    }
+                    val targetNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val includedIndexes = LinkedHashSet<Int>()
+                    val dependencyQueue = java.util.ArrayDeque<String>()
+                    targetNames.forEach { dependencyQueue.addLast(it) }
+                    while (dependencyQueue.isNotEmpty()) {
+                        val name = dependencyQueue.removeFirst()
+                        val index = nodeIndexByName[name] ?: error("节点 " + name + " 引用了不在 manifest 中的 dialer-proxy")
+                        if (includedIndexes.add(index)) { val dep = dependencyByName[name].orEmpty(); if (dep.isNotBlank()) dependencyQueue.addLast(dep) }
+                    }
+                    val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val selectedProxies = includedNames.map { name -> proxyByName[name] ?: error("候选 YAML 找不到节点：" + name) }
+                    val batchYamlRoot = LinkedHashMap<Any?, Any?>()
+                    yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
+                    batchYamlRoot["proxies"] = selectedProxies
+                    val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                    val batchCandidate = File(batchRoot, "tcp-candidate-" + batchNumber + ".yaml")
+                    val batchManifestFile = File(batchRoot, "tcp-manifest-" + batchNumber + ".json")
+                    batchCandidate.writeBytes(batchBytes)
+                    val batchManifest = JSONObject()
+                    val manifestKeys = manifest.keys()
+                    while (manifestKeys.hasNext()) { val key = manifestKeys.next(); if (key != "nodes") batchManifest.put(key, manifest.get(key)) }
+                    val subsetNodes = JSONArray()
+                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
+                    batchManifest.put("nodes", subsetNodes)
+                    batchManifestFile.writeText(batchManifest.toString())
+                    val batchNames = (0 until subsetNodes.length()).map { subsetNodes.getJSONObject(it).getString("name").trim() }
+                    val records = CandidateProxyValidator.parseAndMatch(String(batchBytes, Charsets.UTF_8), batchNames)
+                    val endpoints = TcpPreflight.endpoints(records)
+                    val tcpPool = Executors.newFixedThreadPool(minOf(tcpWorkers, targetNames.size))
+                    val tcpBatchRows = try {
+                        targetNames.map { name -> tcpPool.submit(Callable {
+                            val node = allNodes.getJSONObject(nodeIndexByName.getValue(name))
+                            val endpoint = endpoints[name] ?: error("找不到节点 TCP 端点：" + name)
+                            val result = TcpPreflight.test(endpoint)
+                            val passed = result.status != "failed"
+                            JSONObject().put("node_id", node.getString("node_id")).put("status", if (passed) "tcp_passed" else "failed")
+                                .put("failure_stage", if (passed) JSONObject.NULL else "tcp_preflight")
+                                .put("tcp_check", JSONObject().put("status", result.status).put("endpoint_applicable", endpoint.applicable)
+                                    .put("endpoint_reason", endpoint.reason).put("elapsed_ms", result.elapsedMs)
+                                    .put("error_type", result.errorType).put("error_message", result.errorMessage))
+                        }) }.map { it.get() }
+                    } finally { stopExecutor(tcpPool) }
+                    val byId = tcpBatchRows.associateBy { it.getString("node_id") }
+                    val ordered = JSONArray()
+                    indexes.forEach { index ->
+                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        val row = byId[id] ?: error("TCP 阶段回执缺少节点：" + id)
+                        ordered.put(row); tcpRowsById[id] = row
+                    }
+                    atomicWrite(tcpFile, ordered.toString().toByteArray(Charsets.UTF_8))
+                    batchCandidate.delete(); batchManifestFile.delete()
+                    onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批完成（" + indexes.size + " 个目标）")
+                }
+                require(tcpRowsById.size == bundle.candidateCount) { "全局 TCP 阶段回执不完整：" + tcpRowsById.size + "/" + bundle.candidateCount }
+                checkpoint.put("completed_tcp_batches", JSONArray((1..batchRanges.size).toList()))
+                atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+                val tcpInfoByName = (0 until allNodes.length()).associate { index ->
+                    val node = allNodes.getJSONObject(index)
+                    node.getString("name").trim() to (tcpRowsById[node.getString("node_id")]?.optJSONObject("tcp_check") ?: JSONObject())
+                }
+                onProgress("全部 TCP 批次已完成；现在才启动 Mihomo 真实代理阶段")
+                batchRanges.forEachIndexed { batchIndex, indexes ->
+                    val batchNumber = batchIndex + 1
+                    val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
+                    if (savedBatchFile.isFile) {
                         val resumedPercent = (batchNumber * 100 / batchRanges.size).coerceIn(0, 100)
                         onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复：$resumedPercent%")
                         return@forEachIndexed
                     }
-                    completedBatches.remove(batchNumber)
-                    val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
+                                        val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
                     val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
                     // Keep dialer-proxy dependencies beside the nodes that reference them.
                     // Dependencies may be tested again in their own batch, but only their
@@ -167,7 +248,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         sha256(batchBytes), batchBytes.size, includedIndexes.size
                     )
                     onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
-                    val outcome = run(batchBundle, workers, tcpWorkers) { message ->
+                    val runtimeTcpInfo = batchNames.associateWith { tcpInfoByName[it] ?: JSONObject() }
+                    val outcome = run(batchBundle, workers, tcpWorkers,
+                        skipTcpPreflight = true, tcpResults = runtimeTcpInfo, skipBatchWrapper = true) { message ->
                         val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
                             val local = match.groupValues[1].toInt().coerceIn(0, 100)
                             val global = (((batchIndex * 100) + local) / batchRanges.size).coerceIn(0, 100)
@@ -187,15 +270,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                     // Persist each completed batch before releasing its temporary Mihomo files.
                     atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
-                    completedBatches.add(batchNumber)
-                    checkpoint.put("completed_batches", JSONArray(completedBatches.sorted()))
+                    checkpoint.put("completed_runtime_batches", JSONArray((1..batchRanges.size).filter {
+                        File(checkpointRoot, "runtime-batch-$it.json").isFile
+                    }))
                     atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                     outcome.receiptFile.parentFile?.deleteRecursively()
                     batchCandidate.delete()
                     batchManifestFile.delete()
                     onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
                 }
-                val batchFiles = batchRanges.indices.map { File(checkpointRoot, "batch-" + (it + 1) + ".json") }
+                val batchFiles = batchRanges.indices.map { File(checkpointRoot, "runtime-batch-" + (it + 1) + ".json") }
                 var tested = 0
                 var passed = 0
                 batchFiles.forEach { batchFile ->
@@ -371,6 +455,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("live_verified", false))
                     .put("status", "pending").put("download_speed_bps", 0)
                     .put("stage_timings_ms", JSONObject())
+                if (skipTcpPreflight) {
+                    row.put("status", "tcp_passed")
+                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                }
                 rowsById[id] = row
                 results.add(row)
             }
@@ -457,28 +545,37 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
             // Stage 1: finish TCP preflight for the complete manifest before any node
             // is selected in Mihomo or receives an HTTP/application/download probe.
-            val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
-            try {
-                runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers, stageExecutor = tcpPool) { name, _, _, row, stageTimes ->
-                val endpoint = tcpEndpoints[name]
-                    ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
-                val tcpResult = TcpPreflight.test(endpoint)
-                stageTimes.put("tcp_preflight_ms", tcpResult.elapsedMs)
-                row.put("tcp_check", JSONObject().put("status", tcpResult.status)
-                    .put("endpoint_applicable", endpoint.applicable)
-                    .put("endpoint_reason", endpoint.reason)
-                    .put("elapsed_ms", tcpResult.elapsedMs)
-                    .put("error_type", tcpResult.errorType)
-                    .put("error_message", tcpResult.errorMessage))
-                if (tcpResult.status == "failed") {
-                    row.put("status", "failed").put("failure_stage", "tcp_preflight")
-                } else {
-                    // not_applicable (UDP/QUIC/chained) remains eligible for Mihomo proof.
+            if (!skipTcpPreflight) {
+                val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
+                try {
+                    runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers, stageExecutor = tcpPool) { name, _, _, row, stageTimes ->
+                    val endpoint = tcpEndpoints[name]
+                        ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
+                    val tcpResult = TcpPreflight.test(endpoint)
+                    stageTimes.put("tcp_preflight_ms", tcpResult.elapsedMs)
+                    row.put("tcp_check", JSONObject().put("status", tcpResult.status)
+                        .put("endpoint_applicable", endpoint.applicable)
+                        .put("endpoint_reason", endpoint.reason)
+                        .put("elapsed_ms", tcpResult.elapsedMs)
+                        .put("error_type", tcpResult.errorType)
+                        .put("error_message", tcpResult.errorMessage))
+                    if (tcpResult.status == "failed") {
+                        row.put("status", "failed").put("failure_stage", "tcp_preflight")
+                    } else {
+                        // not_applicable (UDP/QUIC/chained) remains eligible for Mihomo proof.
+                        row.put("status", "tcp_passed")
+                    }
+                    }
+                } finally {
+                    stopExecutor(tcpPool)
+                }
+    
+            } else {
+                names.forEach { name ->
+                    val row = rowsById.getValue(ids.getValue(name))
                     row.put("status", "tcp_passed")
+                    tcpResults[name]?.let { row.put("tcp_check", it) }
                 }
-                }
-            } finally {
-                stopExecutor(tcpPool)
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
