@@ -329,7 +329,7 @@ class MainActivity : Activity() {
         })
 
         root.addView(Button(this).apply {
-            text = "下载并验证 sing-box 核心"
+            text = "安装并验证 sing-box 核心"
             setOnClickListener {
                 isEnabled = false
                 singBoxStatus.text = "正在验证 sing-box ARM64 核心…"
