@@ -156,7 +156,7 @@ class MainActivity : Activity() {
             }
         }
         root.addView(connectButton)
-        val mihomoLog = TextView(this).apply {
+        val runtimeLog = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -182,7 +182,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        fun appendMihomoLog(message: String) = runtimeLogAppender?.invoke(message)
+        fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
 
         val downloadQueueButton = Button(this).apply {
             text = "下载待测池快照"
@@ -258,125 +258,6 @@ class MainActivity : Activity() {
             }
         }
         root.addView(downloadQueueButton)
-        val mihomoStatus = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, padding / 3, 0, padding / 3)
-            text = "Mihomo 核心尚未验证"
-        }
-        root.addView(mihomoStatus)
-
-
-
-        root.addView(Button(this).apply {
-            text = "校验候选订阅的 Mihomo 配置"
-            setOnClickListener {
-                isEnabled = false
-                mihomoStatus.text = "正在校验待测池快照配置…"
-                appendMihomoLog("开始待测池快照配置校验")
-                ioExecutor.execute {
-                    try {
-                        val workspace = File(filesDir, "candidate-subscriptions")
-                        val candidateFile = workspace.listFiles()
-                            ?.filter { it.isDirectory && it.name.startsWith("candidate-") }
-                            ?.sortedByDescending { it.lastModified() }
-                            ?.firstOrNull()
-                            ?.let { File(it, "subscription.yaml") }
-                            ?: throw IllegalStateException("请先点击“下载待测池快照”")
-                        appendMihomoLog("使用本地候选文件：${candidateFile.name}")
-                        val result = MihomoCoreManager(applicationContext)
-                            .validateCandidateSubscription(candidateFile)
-                        appendMihomoLog("候选配置校验结果：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = result
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("候选配置校验失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "候选配置校验失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        })
-
-        root.addView(Button(this).apply {
-            text = "复制运行日志"
-            setOnClickListener {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Mihomo 运行日志", mihomoLog.text))
-                Toast.makeText(this@MainActivity, "日志已复制", Toast.LENGTH_SHORT).show()
-            }
-        })
-
-        val mihomoTestButton = Button(this).apply {
-            text = "下载并验证 Mihomo 核心"
-            setOnClickListener {
-                isEnabled = false
-                mihomoStatus.text = "正在验证 Mihomo 核心…"
-                appendMihomoLog("开始核心安装/版本验证")
-                ioExecutor.execute {
-                    try {
-                        appendMihomoLog("检查核心文件；必要时下载官方 ARM64 核心并校验 SHA-256")
-                        val result = MihomoCoreManager(applicationContext).startVersionCheck()
-                        appendMihomoLog("版本检查输出：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心验证成功：$result"
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("核心验证失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心验证失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        root.addView(mihomoTestButton)
-        val mihomoSmokeButton = Button(this).apply {
-            text = "测试核心加载配置并启动/停止"
-            setOnClickListener {
-                isEnabled = false
-                mihomoStatus.text = "正在校验最小配置并测试启动…"
-                appendMihomoLog("开始最小配置校验与核心启动测试")
-                ioExecutor.execute {
-                    try {
-                        appendMihomoLog("生成本地 smoke-test.yaml，校验配置")
-                        val result = MihomoCoreManager(applicationContext).testMinimalConfig()
-                        appendMihomoLog("测试结果：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心启动测试通过：$result"
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("核心启动测试失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心启动测试失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        root.addView(mihomoSmokeButton)
         val sshHeading = TextView(this).apply {
             text = "GitHub SSH 部署密钥"
             textSize = 16f
@@ -531,7 +412,6 @@ class MainActivity : Activity() {
             }
         }
         root.addView(singBoxExperimentButton)
-        root.addView(resetProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
             setOnClickListener {
