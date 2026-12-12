@@ -63,6 +63,19 @@ class SingBoxConfigConverterTest {
         assertEquals("/edge", outbound.getJSONObject("transport").getString("path"))
     }
 
+    @Test fun rejectsUnsupportedShadowsocksCipherPerNode() {
+        val error = runCatching {
+            SingBoxConfigConverter.convert(
+                mapOf(
+                    "name" to "bad-cipher", "type" to "ss", "server" to "example.com",
+                    "port" to 443, "cipher" to "not-a-cipher", "password" to "secret"
+                ), 2092
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("cipher"))
+    }
+
     @Test fun mapsShadowsocksPluginOptionsToSingBoxString() {
         val converted = SingBoxConfigConverter.convert(
             mapOf(
