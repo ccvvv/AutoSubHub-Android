@@ -854,7 +854,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
         val runtimeType = node.optString("type").trim().lowercase()
         val expected = expectedType.trim().lowercase()
-        val aliases = mapOf("ss" to "shadowsocks", "hy2" to "hysteria2")
+        val aliases = mapOf("ss" to "shadowsocks", "hy2" to "hysteria2", "socks5" to "socks")
         val typeMatches = runtimeType == expected ||
             runtimeType == aliases[expected] || aliases[runtimeType] == expected
         check(runtimeType.isNotBlank() && typeMatches) {
