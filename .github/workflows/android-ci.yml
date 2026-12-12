@@ -71,6 +71,17 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
+      - name: Verify Mihomo core is absent from APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          if unzip -Z1 "$APK" | grep -qiE 'mihomo|Mihomo'; then
+            echo "Unexpected Mihomo payload found in sing-box-only APK"
+            exit 1
+          fi
+          echo "Verified: no Mihomo core or Mihomo asset is packaged"
+
       - name: Verify sing-box libbox native payload inside APK
         shell: bash
         run: |
