@@ -238,6 +238,21 @@ class SingBoxSingleNodeProbe(
     }
 
     private fun checkDownload(proxy: Proxy): JSONObject {
+        val started = System.nanoTime()
+        val first = downloadAttempt(proxy)
+        if (!PhoneProbeRetryPolicy.shouldRetry(first.optString("status"))) {
+            return first.put("attempt_count", 1)
+                .put("total_elapsed_ms", elapsed(started))
+        }
+        Thread.sleep(350)
+        val second = downloadAttempt(proxy)
+        return second.put("attempt_count", 2)
+            .put("retry_reason", first.optString("status"))
+            .put("first_attempt", first)
+            .put("total_elapsed_ms", elapsed(started))
+    }
+
+    private fun downloadAttempt(proxy: Proxy): JSONObject {
         val expected = 5L * 1024 * 1024
         val start = System.nanoTime()
         var active: HttpURLConnection? = null
