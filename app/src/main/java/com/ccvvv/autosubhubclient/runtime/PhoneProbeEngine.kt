@@ -201,13 +201,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
                 val runtimeRanges = runtimeIndexes.chunked(BATCH_SIZE)
                 onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 Mihomo 真实代理阶段")
-                val runtimeRangesForProgress = runtimeRanges
                 runtimeRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
                     if (savedBatchFile.isFile && runCatching { JSONArray(savedBatchFile.readText()).length() == indexes.size }.getOrDefault(false)) {
-                        val resumedPercent = (batchNumber * 100 / batchRanges.size).coerceIn(0, 100)
-                        onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复：$resumedPercent%")
+                        val resumedPercent = (batchNumber * 100 / runtimeRanges.size).coerceIn(0, 100)
+                        onProgress("第 $batchNumber/${runtimeRanges.size} 批已从本地断点恢复：$resumedPercent%")
                         return@forEachIndexed
                     }
                                         val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
@@ -253,16 +252,16 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         bundle.candidateCommit, batchCandidate, batchManifestFile,
                         sha256(batchBytes), batchBytes.size, includedIndexes.size
                     )
-                    onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
+                    onProgress("准备测速：第 $batchNumber/${runtimeRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
                     val runtimeTcpInfo = batchNames.associateWith { tcpInfoByName[it] ?: JSONObject() }
                     val outcome = run(batchBundle, workers, tcpWorkers,
                         skipTcpPreflight = true, tcpResults = runtimeTcpInfo, skipBatchWrapper = true) { message ->
                         val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
                             val local = match.groupValues[1].toInt().coerceIn(0, 100)
-                            val global = (((batchIndex * 100) + local) / batchRanges.size).coerceIn(0, 100)
+                            val global = (((batchIndex * 100) + local) / runtimeRanges.size).coerceIn(0, 100)
                             "$global%"
                         }
-                        onProgress("第 $batchNumber/${batchRanges.size} 批：$mapped")
+                        onProgress("第 $batchNumber/${runtimeRanges.size} 批：$mapped")
                     }
                     val batchReceipt = JSONObject(outcome.receiptFile.readText())
                     val batchRows = batchReceipt.getJSONArray("results")
@@ -276,14 +275,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                     // Persist each completed batch before releasing its temporary Mihomo files.
                     atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
-                    checkpoint.put("completed_runtime_batches", JSONArray((1..batchRanges.size).filter {
+                    checkpoint.put("completed_runtime_batches", JSONArray((1..runtimeRanges.size).filter {
                         File(checkpointRoot, "runtime-batch-$it.json").isFile
                     }))
                     atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                     outcome.receiptFile.parentFile?.deleteRecursively()
                     batchCandidate.delete()
                     batchManifestFile.delete()
-                    onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
+                    onProgress("第 $batchNumber/${runtimeRanges.size} 批已保存：${indexes.size}/${indexes.size}")
                 }
                 val runtimeRowsById = LinkedHashMap<String, JSONObject>()
                 runtimeRanges.forEachIndexed { index, indexes ->
