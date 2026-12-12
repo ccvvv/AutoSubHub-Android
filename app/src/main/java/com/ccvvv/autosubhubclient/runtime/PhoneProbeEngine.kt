@@ -312,8 +312,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), mihomoNames, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
-        val pool = Executors.newFixedThreadPool(maxOf(workers, tcpWorkers))
-        // Executor capacity supports the TCP-only concurrency burst; later stages use workers.
+        val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -383,6 +382,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 progressEnd: Int,
                 stageTimingKey: String,
                 stageWorkers: Int = workers,
+                stageExecutor: ExecutorService = pool,
                 action: (String, String, Proxy, JSONObject, JSONObject) -> Unit
             ) {
                 if (stageNames.isEmpty()) {
@@ -392,7 +392,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
                 val activeWorkers = minOf(stageWorkers, stageNames.size)
-                val completion = java.util.concurrent.ExecutorCompletionService<Unit>(pool)
+                val completion = java.util.concurrent.ExecutorCompletionService<Unit>(stageExecutor)
                 val futures = (0 until activeWorkers).map { worker ->
                     completion.submit(Callable {
                         val selector = "PHONE-%02d".format(worker)
@@ -456,7 +456,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
             // Stage 1: finish TCP preflight for the complete manifest before any node
             // is selected in Mihomo or receives an HTTP/application/download probe.
-            runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers) { name, _, _, row, stageTimes ->
+            val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
+            try {
+                runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers, stageExecutor = tcpPool) { name, _, _, row, stageTimes ->
                 val endpoint = tcpEndpoints[name]
                     ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
                 val tcpResult = TcpPreflight.test(endpoint)
@@ -473,6 +475,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     // not_applicable (UDP/QUIC/chained) remains eligible for Mihomo proof.
                     row.put("status", "tcp_passed")
                 }
+                }
+            } finally {
+                stopExecutor(tcpPool)
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
