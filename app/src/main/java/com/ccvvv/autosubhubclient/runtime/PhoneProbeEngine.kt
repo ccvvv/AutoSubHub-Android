@@ -867,6 +867,64 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         throw IllegalStateException("Mihomo 控制器启动超时", last)
     }
 
+    private fun waitSingBoxApi(api: String, secret: String, core: SingBoxCoreManager) {
+        var last: Exception? = null
+        repeat(12) {
+            check(core.isRunning()) { "sing-box 批次核心提前退出" }
+            try {
+                apiCall("$api/version", secret, "GET")
+                return
+            } catch (error: Exception) {
+                last = error
+                Thread.sleep(250)
+            }
+        }
+        throw ProbeInfrastructureException("sing-box Clash API 启动失败", last)
+    }
+
+    private fun selectSingBox(
+        api: String,
+        secret: String,
+        selector: String,
+        outboundTag: String,
+        displayName: String,
+        expectedType: String
+    ): JSONObject {
+        val encodedSelector = java.net.URLEncoder.encode(selector, "UTF-8").replace("+", "%20")
+        val encodedTag = java.net.URLEncoder.encode(outboundTag, "UTF-8").replace("+", "%20")
+        apiCall("$api/proxies/$encodedSelector", secret, "PUT",
+            JSONObject().put("name", outboundTag).toString().toByteArray())
+        val selected = try {
+            JSONObject(String(apiCall("$api/proxies/$encodedSelector", secret, "GET"), Charsets.UTF_8))
+        } catch (error: Exception) {
+            throw ProbeInfrastructureException("sing-box selector 响应 JSON 无法解析：$selector", error)
+        }
+        check(selected.optString("now") == outboundTag) {
+            "sing-box selector 未切换到目标节点：$displayName"
+        }
+        val all = selected.optJSONArray("all")
+            ?: throw ProbeInfrastructureException("sing-box selector 未返回候选 outbound 列表：$selector")
+        val available = (0 until all.length()).map { all.optString(it) }
+        check(outboundTag in available) { "sing-box selector 不包含目标 outbound：$displayName" }
+        val node = try {
+            JSONObject(String(apiCall("$api/proxies/$encodedTag", secret, "GET"), Charsets.UTF_8))
+        } catch (error: Exception) {
+            throw ProbeInfrastructureException("sing-box 目标 outbound 运行时对象无法解析：$displayName", error)
+        }
+        val runtimeType = node.optString("type").trim().lowercase()
+        val expected = expectedType.trim().lowercase()
+        val aliases = mapOf("ss" to "shadowsocks", "hy2" to "hysteria2")
+        val typeMatches = runtimeType == expected ||
+            runtimeType == aliases[expected] || aliases[runtimeType] == expected
+        check(runtimeType.isNotBlank() && typeMatches) {
+            "sing-box 目标 outbound 类型不匹配：$displayName expected=$expected actual=$runtimeType"
+        }
+        return JSONObject().put("status", "passed")
+            .put("core", "sing-box").put("selector", selector)
+            .put("selected_name", displayName).put("selected_outbound", outboundTag)
+            .put("runtime_type", runtimeType)
+    }
+
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
     /**
