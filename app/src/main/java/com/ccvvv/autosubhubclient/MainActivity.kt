@@ -168,20 +168,20 @@ class MainActivity : Activity() {
         }
         val runtimeLogScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(sing-boxLog)
+            addView(runtimeLog)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (180 * resources.displayMetrics.density).toInt()
             )
         }
-        root.addView(sing-boxLogScroll)
+        root.addView(runtimeLogScroll)
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = sing-boxLog.text.toString()
-                    sing-boxLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
+                    val existing = runtimeLog.text.toString()
+                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
                         "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    sing-boxLogScroll.post { sing-boxLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                 }
             }
         }
@@ -325,7 +325,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-            }.also { it.tag = "singbox-validate" }
+            }.also { it.setTag("singbox-validate") }
         })
 
         root.addView(Button(this).apply {
@@ -415,7 +415,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-            }.also { it.tag = "singbox-smoke" }
+            }.also { it.setTag("singbox-smoke") }
         })
 
         root.addView(Button(this).apply {
@@ -545,7 +545,7 @@ class MainActivity : Activity() {
                         isEnabled = false
                         initializationRunning = true
                         probeStatus.text = "正在初始化测速环境：检查残留 sing-box 进程…"
-                        appendsing-boxLog("手动初始化开始：先核验并清理异常残留 sing-box 进程，再清理临时文件")
+                        appendruntimeLog("手动初始化开始：先核验并清理异常残留 sing-box 进程，再清理临时文件")
                         ioExecutor.execute {
                             try {
                                 val result = ProbeRuntimeInitializer(filesDir).initialize()
@@ -554,7 +554,7 @@ class MainActivity : Activity() {
                                         probeStatus.text =
                                             "测速环境初始化完成：已终止 ${result.terminatedProcesses} 个残留 sing-box 进程；删除 ${result.deletedFiles} 个临时文件，释放 ${formatBytes(result.deletedBytes)}。\n" +
                                                 "进程已确认退出，临时端口已释放；回执和候选快照均已保留。下一次正式测速将创建新任务，从第 1 个节点开始。"
-                                        appendsing-boxLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
+                                        appendruntimeLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
@@ -563,7 +563,7 @@ class MainActivity : Activity() {
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) {
                                         probeStatus.text = "测速环境初始化失败：${error.message ?: error.javaClass.simpleName}。未确认清理完成，不应开始测速。"
-                                        appendsing-boxLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
+                                        appendruntimeLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
@@ -594,19 +594,19 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
-                appendsing-boxLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
+                appendruntimeLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
-                        appendsing-boxLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
-                        appendsing-boxLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
+                        appendruntimeLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
+                        appendruntimeLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
                         val outcome = PhoneProbeEngine(applicationContext, filesDir).run(candidate, workers, tcpWorkers) { progress ->
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
                                 progress.startsWith("首个实际领取节点已确认：")) {
-                                appendsing-boxLog(progress)
+                                appendruntimeLog(progress)
                             }
                             // Keep the on-screen status synchronized with each completed node.
                             // The progress line is the live status for the probe screen.
@@ -623,7 +623,7 @@ class MainActivity : Activity() {
                             "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
-                        appendsing-boxLog(message)
+                        appendruntimeLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
@@ -634,7 +634,7 @@ class MainActivity : Activity() {
                         }
                     } catch (error: Exception) {
                         val detail = android.util.Log.getStackTraceString(error)
-                        appendsing-boxLog("正式测速失败：$detail")
+                        appendruntimeLog("正式测速失败：$detail")
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
@@ -698,7 +698,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
-                                appendsing-boxLog("GitHub 回执状态刷新：\n$message")
+                                appendruntimeLog("GitHub 回执状态刷新：\n$message")
                                 isEnabled = true
                             }
                         }
