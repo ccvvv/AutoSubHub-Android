@@ -33,7 +33,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val total: Int, val passed: Int, val status: String)
 
     fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
-        require(workers in 1..300)
+        require(workers in 1..20)
         if (bundle.candidateCount > BATCH_SIZE) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
