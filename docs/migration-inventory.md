@@ -1,5 +1,8 @@
 # Existing probe migration inventory
 
+> Historical migration reference. The production Android NewApp runtime has since been migrated to the bundled sing-box v1.14.7 Android ARM64 core. Current implementation and stage behavior are documented in [architecture.md](architecture.md); the Mihomo references below describe the original Termux/backend probe being ported, not the current Android runtime.
+
+
 Reviewed against the current `ccvvv/AutoSubHub` main branch. This is an inventory, not a copy of backend code.
 
 ## Runtime dependencies found
