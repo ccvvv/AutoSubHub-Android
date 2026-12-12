@@ -13,7 +13,13 @@ object CandidateProxyValidator {
     )
 
     fun parseAndMatch(candidateYaml: String, manifestNames: List<String>): Map<String, ProxyRecord> {
-        require(manifestNames.isNotEmpty() && manifestNames.size == manifestNames.toSet().size) { "manifest 节点名称为空或重复" }
+        // Manifest names originate from JSON and may contain trailing whitespace that
+        // YAML-side parsing already removes. Normalize both sides before set comparison.
+        val expectedNames = manifestNames.map { it.trim() }
+        require(expectedNames.isNotEmpty() && expectedNames.all { it.isNotEmpty() } &&
+            expectedNames.size == expectedNames.toSet().size) {
+            "manifest 节点名称为空或规范化后重复"
+        }
         val options = LoaderOptions().apply { maxAliasesForCollections = 50; codePointLimit = 5 * 1024 * 1024; setAllowDuplicateKeys(false) }
         val root = Yaml(SafeConstructor(options)).load<Any?>(candidateYaml) as? Map<*, *> ?: error("候选 YAML 根节点不是映射")
         val proxies = root["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
@@ -39,7 +45,7 @@ object CandidateProxyValidator {
             }
             records[name] = ProxyRecord(name, server, port, type, cipher, hasPassword, proxy["network"]?.toString()?.trim()?.lowercase().orEmpty(), proxy["dialer-proxy"]?.toString()?.isNotBlank() == true)
         }
-        val expected = manifestNames.toSet()
+        val expected = expectedNames.toSet()
         val actual = records.keys
         val missing = expected - actual
         val unexpected = actual - expected
