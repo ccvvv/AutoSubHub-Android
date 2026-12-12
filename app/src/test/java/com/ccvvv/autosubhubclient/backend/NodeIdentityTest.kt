@@ -21,13 +21,21 @@ class NodeIdentityTest {
     }
 
     @Test
-    fun preservesEmojiAndTrailingSpaceExactlyAsMihomoProxyName() {
+    fun trimsTrailingWhitespaceToMatchNormalizedProxyName() {
         val exactName = "🐉ConfigV2RayNG "
         val manifest = JSONObject().put("nodes", JSONArray().put(
             JSONObject().put("name", exactName).put("node_id", fingerprint)
         ))
-        assertEquals(mapOf(exactName to fingerprint),
+        assertEquals(mapOf("🐉ConfigV2RayNG" to fingerprint),
             NodeIdentity.validateManifest(manifest))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsNamesThatBecomeDuplicatesAfterTrimming() {
+        val nodes = JSONArray()
+            .put(JSONObject().put("name", "VCONFING").put("node_id", fingerprint))
+            .put(JSONObject().put("name", "VCONFING ").put("node_id", "a".repeat(64)))
+        NodeIdentity.validateManifest(JSONObject().put("nodes", nodes))
     }
 
     @Test(expected = IllegalArgumentException::class)
