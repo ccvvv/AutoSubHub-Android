@@ -23,6 +23,18 @@ object SingBoxConfigConverter {
             .put("server", server).put("server_port", port)
 
         when (type) {
+            "socks", "socks5" -> {
+                outbound.put("type", "socks")
+                    .put("version", proxy["version"]?.toString()?.takeIf { it.isNotBlank() } ?: "5")
+                proxy["username"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("username", it) }
+                proxy["password"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
+            }
+            "http" -> {
+                outbound.put("type", "http")
+                proxy["username"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("username", it) }
+                proxy["password"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("password", it) }
+                if (truth(proxy["tls"])) outbound.put("tls", tls(proxy, defaultServerName = server))
+            }
             "ss", "shadowsocks" -> {
                 outbound.put("type", "shadowsocks")
                     .put("method", required(proxy, "cipher"))
