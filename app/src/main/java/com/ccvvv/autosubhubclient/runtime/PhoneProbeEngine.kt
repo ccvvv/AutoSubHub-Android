@@ -90,7 +90,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             }
             val completedReceiptFile = File(filesDir, "receipts/$task/receipt.json")
-            if (completedReceiptFile.isFile) {
+            if (completedReceiptFile.isFile &&
+                File(completedReceiptFile.parentFile, "receipt.candidate.yaml").isFile &&
+                File(completedReceiptFile.parentFile, "receipt.manifest.json").isFile) {
                 val completedReceipt = JSONObject(completedReceiptFile.readText())
                 if (completedReceipt.optString("candidate_sha256") == originalHash) {
                     val summary = completedReceipt.optJSONObject("summary") ?: JSONObject()
@@ -101,7 +103,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
-            val nodeOrder = (0 until allNodes.length()).associate { allNodes.getJSONObject(it).getString("node_id") to it }
             val nodeIndexByName = (0 until allNodes.length()).associate {
                 allNodes.getJSONObject(it).getString("name").trim() to it
             }
@@ -240,7 +241,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("total", bundle.candidateCount).put("passed", passed)
                         .put("failed", tested - passed))
                 val taskDir = File(filesDir, "receipts/$task")
-                check(taskDir.mkdirs()) { "无法创建最终回执目录" }
+                check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
                 atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
                 atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
