@@ -64,11 +64,33 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val batchResults = ArrayList<JSONObject>(bundle.candidateCount)
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
             val nodeOrder = (0 until allNodes.length()).associate { allNodes.getJSONObject(it).getString("node_id") to it }
+            val nodeIndexByName = (0 until allNodes.length()).associate {
+                allNodes.getJSONObject(it).getString("name").trim() to it
+            }
+            val dependencyByName = proxyByName.mapValues { (_, value) ->
+                (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
+            }
             try {
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
-                    val selectedProxies = batchNames.map { name ->
+                    val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+                    // Keep dialer-proxy dependencies beside the nodes that reference them.
+                    // Dependencies may be tested again in their own batch, but only their
+                    // owning batch contributes their row to the final 24k-node receipt.
+                    val includedIndexes = LinkedHashSet<Int>()
+                    val dependencyQueue = java.util.ArrayDeque<String>()
+                    batchNames.forEach { dependencyQueue.addLast(it) }
+                    while (dependencyQueue.isNotEmpty()) {
+                        val name = dependencyQueue.removeFirst()
+                        val index = nodeIndexByName[name] ?: error("节点 $name 引用了不在 manifest 中的 dialer-proxy")
+                        if (includedIndexes.add(index)) {
+                            val dependency = dependencyByName[name].orEmpty()
+                            if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
+                        }
+                    }
+                    val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val selectedProxies = includedNames.map { name ->
                         proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
                     }
                     val batchYamlRoot = LinkedHashMap<Any?, Any?>()
@@ -87,14 +109,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         if (key != "nodes") batchManifest.put(key, manifest.get(key))
                     }
                     val subsetNodes = JSONArray()
-                    indexes.forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
+                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
                     batchManifest.put("nodes", subsetNodes)
                     batchManifestFile.writeText(batchManifest.toString())
                     val batchBundle = CandidateSubscriptionBundle(
                         bundle.candidateCommit, batchCandidate, batchManifestFile,
-                        sha256(batchBytes), batchBytes.size, indexes.size
+                        sha256(batchBytes), batchBytes.size, includedIndexes.size
                     )
-                    onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个节点）")
+                    onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
                     val outcome = run(batchBundle, workers) { message ->
                         val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
                             val local = match.groupValues[1].toInt().coerceIn(0, 100)
@@ -105,11 +127,14 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     }
                     val batchReceipt = JSONObject(outcome.receiptFile.readText())
                     val batchRows = batchReceipt.getJSONArray("results")
-                    for (rowIndex in 0 until batchRows.length()) batchResults.add(batchRows.getJSONObject(rowIndex))
+                    for (rowIndex in 0 until batchRows.length()) {
+                        val row = batchRows.getJSONObject(rowIndex)
+                        if (row.optString("node_id") in selectedIds) batchResults.add(row)
+                    }
                     outcome.receiptFile.parentFile?.deleteRecursively()
                     batchCandidate.delete()
                     batchManifestFile.delete()
-                    onProgress("第 $batchNumber/${batchRanges.size} 批完成：${outcome.tested}/${indexes.size}")
+                    onProgress("第 $batchNumber/${batchRanges.size} 批完成：${indexes.size}/${indexes.size}")
                 }
                 val ordered = batchResults.sortedBy { nodeOrder[it.optString("node_id")] ?: Int.MAX_VALUE }
                 require(ordered.size == bundle.candidateCount) {
