@@ -39,13 +39,27 @@ class SingBoxCoreManager(
 
     @Synchronized
     fun start(configJson: String, listenPort: Int) {
+        startInternal(configJson, listOf(listenPort), null)
+    }
+
+    @Synchronized
+    fun startBatch(configJson: String, listenPorts: List<Int>, apiPort: Int) {
+        require(listenPorts.isNotEmpty()) { "sing-box mixed 入站端口列表为空" }
+        require(apiPort in 1024..65535) { "sing-box API 端口无效" }
+        startInternal(configJson, listenPorts, apiPort)
+    }
+
+    private fun startInternal(configJson: String, listenPorts: List<Int>, apiPort: Int?) {
         check(process == null) { "sing-box 核心已经运行" }
-        require(listenPort in 1024..65535) { "sing-box 监听端口无效" }
+        require(listenPorts.all { it in 1024..65535 } && listenPorts.size == listenPorts.toSet().size) {
+            "sing-box 监听端口无效或重复"
+        }
         val config = JSONObject(configJson)
         val inbounds = config.optJSONArray("inbounds") ?: error("sing-box 配置缺少 inbounds")
-        require((0 until inbounds.length()).any {
-            inbounds.getJSONObject(it).optInt("listen_port", -1) == listenPort
-        }) { "sing-box 配置监听端口与测速端口不一致" }
+        val configuredPorts = (0 until inbounds.length()).map {
+            inbounds.getJSONObject(it).optInt("listen_port", -1)
+        }.toSet()
+        require(listenPorts.all { it in configuredPorts }) { "sing-box 配置缺少指定的 mixed 入站端口" }
         configFile.writeText(config.toString(2))
 
         val binary = executable
@@ -68,23 +82,29 @@ class SingBoxCoreManager(
         ).directory(baseDir).redirectErrorStream(true).redirectOutput(logFile).start()
         process = started
         try {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            val portsToWait = listenPorts + listOfNotNull(apiPort)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             var last: Exception? = null
             while (System.nanoTime() < deadline) {
                 check(started.isAlive) {
                     "sing-box 进程提前退出：${logFile.takeIf { it.isFile }?.readText()?.take(2500).orEmpty()}"
                 }
-                try {
-                    Socket().use { socket ->
-                        socket.connect(InetSocketAddress("127.0.0.1", listenPort), 300)
+                var allReady = true
+                for (port in portsToWait) {
+                    try {
+                        Socket().use { socket ->
+                            socket.connect(InetSocketAddress("127.0.0.1", port), 300)
+                        }
+                    } catch (error: Exception) {
+                        allReady = false
+                        last = error
+                        break
                     }
-                    return
-                } catch (error: Exception) {
-                    last = error
-                    Thread.sleep(100)
                 }
+                if (allReady) return
+                Thread.sleep(100)
             }
-            throw IllegalStateException("sing-box mixed 入站监听启动超时", last)
+            throw IllegalStateException("sing-box mixed/API 监听启动超时", last)
         } catch (error: Exception) {
             stop()
             throw error
