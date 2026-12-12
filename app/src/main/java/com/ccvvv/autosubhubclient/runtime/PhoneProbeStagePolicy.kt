@@ -65,6 +65,6 @@ object PhoneProbeStagePolicy {
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(24, requestedWorkers, eligibleNodes)
+        return minOf(20, requestedWorkers, eligibleNodes)
     }
 }
