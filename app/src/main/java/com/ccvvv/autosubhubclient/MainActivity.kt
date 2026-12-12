@@ -29,6 +29,12 @@ import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
+import com.ccvvv.autosubhubclient.runtime.SingBoxBatchExperiment
+import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
+import com.ccvvv.autosubhubclient.runtime.SingBoxSingleNodeProbe
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
@@ -597,6 +603,93 @@ class MainActivity : Activity() {
             }
         }
         root.addView(formalProbeButton)
+
+        val singBoxExperimentButton = Button(this).apply {
+            text = "sing-box 独立 A/B 实验（最多 100 个节点）"
+            setOnClickListener {
+                if (probeRunning || initializationRunning) {
+                    probeStatus.text = "正式测速或初始化正在运行，不能启动 sing-box 实验。"
+                    return@setOnClickListener
+                }
+                isEnabled = false
+                probeRunning = true
+                probeStatus.text = "正在准备 sing-box 独立实验…"
+                appendMihomoLog("开始 sing-box 独立实验：最多前 100 个节点；不修改 Mihomo 正式流程和正式回执")
+                ioExecutor.execute {
+                    try {
+                        val config = BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
+                        val transport = GitHubReadOnlyTransport(config)
+                        val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
+                        val manifest = JSONObject(candidate.manifestFile.readText())
+                        val idsByName = com.ccvvv.autosubhubclient.backend.NodeIdentity.validateManifest(manifest)
+                        val options = LoaderOptions().apply {
+                            maxAliasesForCollections = 50
+                            codePointLimit = 64 * 1024 * 1024
+                            setAllowDuplicateKeys(false)
+                        }
+                        val yamlRoot = Yaml(SafeConstructor(options)).load<Any?>(candidate.candidateFile.readText(Charsets.UTF_8)) as? Map<*, *>
+                            ?: error("候选 YAML 根节点不是映射")
+                        val proxies = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
+                        val proxyByName = LinkedHashMap<String, Map<*, *>>()
+                        proxies.forEachIndexed { index, item ->
+                            val proxy = item as? Map<*, *> ?: error("proxies[$index] 不是映射")
+                            val name = proxy["name"]?.toString()?.trim().orEmpty()
+                            require(name.isNotBlank() && proxyByName.put(name, proxy) == null) {
+                                "候选 YAML 节点名称为空或重复：$name"
+                            }
+                        }
+                        val nodesArray = manifest.getJSONArray("nodes")
+                        require(nodesArray.length() == candidate.candidateCount) { "manifest 节点数与候选快照不一致" }
+                        val inputs = (0 until nodesArray.length()).map { index ->
+                            val node = nodesArray.getJSONObject(index)
+                            val name = node.getString("name").trim()
+                            val nodeId = idsByName[name] ?: error("manifest 缺少原始 node_id：$name")
+                            val proxy = proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
+                            SingBoxBatchExperiment.NodeInput(nodeId, proxy)
+                        }
+                        val core = SingBoxCoreManager(applicationContext)
+                        val outcome = SingBoxBatchExperiment(SingBoxSingleNodeProbe(core)).run(inputs) { progress ->
+                            appendMihomoLog(progress)
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                            }
+                        }
+                        core.stop()
+                        outcome.receipt.put("candidate_commit", candidate.candidateCommit)
+                            .put("candidate_sha256", candidate.candidateSha256)
+                            .put("candidate_count", candidate.candidateCount)
+                        val outputDir = File(filesDir, "singbox-ab").apply { mkdirs() }
+                        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+                        val receiptFile = File(outputDir, "singbox-ab-$stamp.json")
+                        receiptFile.writeText(outcome.receipt.toString(2), Charsets.UTF_8)
+                        val message = "sing-box 独立实验完成：${outcome.tested}/${outcome.requested}\n" +
+                            "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
+                            "范围：最多前 100 个节点；未运行的其余节点不计入结果\n" +
+                            "独立回执：${receiptFile.absolutePath}\n" +
+                            "正式 Mihomo 回执未修改。"
+                        appendMihomoLog(message)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeStatus.text = message
+                                probeRunning = false
+                                isEnabled = true
+                            }
+                        }
+                    } catch (error: Exception) {
+                        val detail = android.util.Log.getStackTraceString(error)
+                        appendMihomoLog("sing-box 独立实验失败：$detail")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeStatus.text = "sing-box 实验失败：${error.message ?: error.javaClass.simpleName}"
+                                probeRunning = false
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        root.addView(singBoxExperimentButton)
         root.addView(resetProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
