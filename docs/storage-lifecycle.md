@@ -14,7 +14,7 @@ Prevent completed probe batches and uploaded payloads from accumulating indefini
 | --- | --- | --- |
 | Candidate YAML and manifest/metadata | Keep; required for retry and receipt validation | Delete according to cleanup policy |
 | Full receipt JSON and sidecars | Keep; never discard an unconfirmed result | Delete payload after audit record is safely stored |
-| Temporary Mihomo config and generated runtime files | Remove after process shutdown and task finalization, unless needed for diagnosis | Remove |
+| Temporary sing-box config and generated runtime files | Remove after process shutdown and task finalization, unless needed for diagnosis | Remove |
 | Probe scratch files and transient downloads | Remove when no process is using them | Remove |
 | Debug logs | Keep while task is active or failed | Retain bounded recent logs; older logs may be pruned |
 | Task summary / audit record | Keep | Keep; small and durable |
