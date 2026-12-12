@@ -65,6 +65,19 @@ object SingBoxBatchConfigBuilder {
             }
         }
         unsupported.keys.forEach { converted.remove(it) }
+        var removedDependent: Boolean
+        do {
+            removedDependent = false
+            converted.keys.toList().forEach { name ->
+                val detourName = proxyMaps.first { it["name"]?.toString()?.trim() == name }
+                    ["dialer-proxy"]?.toString()?.trim().orEmpty()
+                if (detourName.isNotEmpty() && detourName !in converted) {
+                    unsupported[name] = "dialer-proxy 目标节点不可用：$detourName"
+                    converted.remove(name)
+                    removedDependent = true
+                }
+            }
+        } while (removedDependent)
         val finalTags = converted.keys.mapIndexed { index, name -> name to "node-%05d".format(index) }.toMap()
         converted.forEach { (name, outbound) ->
             outbound.put("tag", finalTags.getValue(name))
