@@ -73,6 +73,9 @@ jobs:
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
+      - name: Validate generated sing-box batch config with official core
+        run: bash scripts/check-sing-box-config.sh
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
