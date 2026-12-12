@@ -163,9 +163,9 @@ class MainActivity : Activity() {
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
             text = "运行日志：等待操作"
         }
-        val mihomoLogScroll = ScrollView(this).apply {
+        val runtimeLogScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(mihomoLog)
+            addView(runtimeLog)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (180 * resources.displayMetrics.density).toInt()
@@ -323,7 +323,7 @@ class MainActivity : Activity() {
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "sing-box 独立实验：最多测试前 100 个节点；不运行 Mihomo 核心。"
+            text = "sing-box 独立实验：最多测试前 100 个节点；仅使用 sing-box 核心。"
         }
         root.addView(probeStatus)
         val singBoxExperimentButton = Button(this).apply {
@@ -336,7 +336,7 @@ class MainActivity : Activity() {
                 isEnabled = false
                 probeRunning = true
                 probeStatus.text = "正在准备 sing-box 独立实验…"
-                appendMihomoLog("开始 sing-box 独立实验：最多前 100 个节点；不修改 Mihomo 正式流程和正式回执")
+                appendRuntimeLog("开始 sing-box 独立实验：最多前 100 个节点；不影响正式版本和正式回执")
                 ioExecutor.execute {
                     try {
                         val config = BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
