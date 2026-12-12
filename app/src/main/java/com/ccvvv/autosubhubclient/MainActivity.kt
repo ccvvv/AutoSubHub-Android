@@ -342,7 +342,10 @@ class MainActivity : Activity() {
                     try {
                         val config = BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
                         val transport = GitHubReadOnlyTransport(config)
-                        val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
+                        val candidate = transport.loadLatestLocalCandidateSnapshot(
+                            File(filesDir, "candidate-subscriptions"),
+                            allowMissingNodeIdsForExperiment = true
+                        )
                         val manifest = JSONObject(candidate.manifestFile.readText())
                         // This is an isolated experiment, not a production receipt. Do not block
                         // sing-box conversion when a legacy manifest omits node_id; use a clearly
