@@ -80,8 +80,7 @@ object SingBoxBatchConfigBuilder {
         val finalTags = converted.keys.mapIndexed { index, name -> name to "node-%05d".format(index) }.toMap()
         converted.forEach { (name, outbound) ->
             outbound.put("tag", finalTags.getValue(name))
-            val detourName = proxyMaps.first { it["name"]?.toString()?.trim() == name }
-                ["dialer-proxy"]?.toString()?.trim().orEmpty()
+            val detourName = proxyMapByName.getValue(name)["dialer-proxy"]?.toString()?.trim().orEmpty()
             if (detourName.isNotEmpty()) outbound.put("detour", finalTags.getValue(detourName))
             outbounds.put(outbound)
         }
