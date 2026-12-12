@@ -43,7 +43,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
             val yamlOptions = LoaderOptions().apply {
                 maxAliasesForCollections = 50
-                codePointLimit = 5 * 1024 * 1024
+                codePointLimit = 64 * 1024 * 1024
                 setAllowDuplicateKeys(false)
             }
             val yamlRoot = Yaml(SafeConstructor(yamlOptions)).load<Any?>(String(originalBytes, Charsets.UTF_8)) as? Map<*, *>
