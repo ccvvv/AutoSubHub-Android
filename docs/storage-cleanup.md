@@ -19,7 +19,7 @@ A successful local Git push exit code or a UI message saying "uploaded" is not e
 | --- | --- | --- |
 | Candidate YAML and its manifest/metadata snapshot | Yes | Only after the completed batch's full receipt bundle is verified remotely |
 | Completed probe receipt and its candidate/manifest sidecars | Yes | Only after remote read-back, hashes and node coverage all pass |
-| Temporary Mihomo config, generated proxy lists and per-run scratch files | Yes | After the associated process has stopped and the batch has reached a terminal state |
+| Temporary sing-box config, generated proxy lists and per-run scratch files | Yes | After the associated process has stopped and the batch has reached a terminal state |
 | Temporary logs and diagnostic traces | Yes, bounded | Delete after successful completion; retain recent failure diagnostics for troubleshooting |
 | Untested candidates | No | Keep until tested or explicitly discarded by the user |
 | Test results waiting for upload | No | Keep and retry upload; never clean on network failure |
