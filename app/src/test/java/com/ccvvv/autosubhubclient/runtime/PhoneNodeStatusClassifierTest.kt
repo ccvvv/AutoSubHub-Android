@@ -56,8 +56,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = false,
-                downloadSpeedBps = 700000,
-                exitIpStatus = "passed"
+                downloadSpeedBps = 700000
             )
         )
     }
@@ -70,8 +69,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 500000,
-                exitIpStatus = "passed"
+                downloadSpeedBps = 500000
             )
         )
     }
@@ -96,8 +94,7 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 499999,
-                exitIpStatus = "passed"
+                downloadSpeedBps = 499999
             )
         )
     }
@@ -110,16 +107,15 @@ class PhoneNodeStatusClassifierTest {
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 500000,
-                exitIpStatus = "passed"
+                downloadSpeedBps = 500000
             )
         )
     }
 
     @Test
-    fun applicationAndDownloadSuccessWithoutExitIpCannotPass() {
+    fun applicationAndDownloadSuccessPassWithoutExitIp() {
         assertEquals(
-            "insufficient_data",
+            "passed",
             PhoneNodeStatusClassifier.classify(
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
@@ -136,8 +132,7 @@ class PhoneNodeStatusClassifierTest {
             PhoneNodeStatusClassifier.classify(
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
-                controlNodeAvailable = false,
-                exitIpStatus = "passed"
+                controlNodeAvailable = false
             )
         )
     }
