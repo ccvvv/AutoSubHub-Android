@@ -1,22 +1,19 @@
 package com.ccvvv.autosubhubclient.runtime
 
 /**
- * Explicit four-stage acceptance policy for phone-side node probing.
- *
- * A stage may only be entered when the preceding stage passed. This policy
- * deliberately does not treat unsupported TCP transports as successful TCP
- * checks: they are marked not_applicable and must still pass Mihomo delay.
+ * Explicit acceptance pipeline for phone-side node probing.
+ * TCP is a coarse precheck; survivors proceed directly to application/download
+ * verification, then streaming verification. Mihomo delay API is not used.
  */
 object PhoneProbeStagePolicy {
-    enum class Stage { TCP, MIHOMO_DELAY, APPLICATIONS_AND_DOWNLOAD, STREAMING, COMPLETE }
+    enum class Stage { TCP, APPLICATIONS_AND_DOWNLOAD, STREAMING, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
     fun nextStage(stage: Stage, gate: Gate): Stage? {
         if (gate != Gate.PASSED && !(stage == Stage.TCP && gate == Gate.NOT_APPLICABLE)) return null
         return when (stage) {
-            Stage.TCP -> Stage.MIHOMO_DELAY
-            Stage.MIHOMO_DELAY -> Stage.APPLICATIONS_AND_DOWNLOAD
+            Stage.TCP -> Stage.APPLICATIONS_AND_DOWNLOAD
             Stage.APPLICATIONS_AND_DOWNLOAD -> Stage.STREAMING
             Stage.STREAMING -> Stage.COMPLETE
             Stage.COMPLETE -> null
@@ -27,9 +24,8 @@ object PhoneProbeStagePolicy {
         if (stage == Stage.TCP) true else nextStage(precedingStage(stage), precedingGate) == stage
 
     private fun precedingStage(stage: Stage): Stage = when (stage) {
-        Stage.TCP -> Stage.TCP // TCP is the first stage; special-cased below.
-        Stage.MIHOMO_DELAY -> Stage.TCP
-        Stage.APPLICATIONS_AND_DOWNLOAD -> Stage.MIHOMO_DELAY
+        Stage.TCP -> Stage.TCP
+        Stage.APPLICATIONS_AND_DOWNLOAD -> Stage.TCP
         Stage.STREAMING -> Stage.APPLICATIONS_AND_DOWNLOAD
         Stage.COMPLETE -> Stage.STREAMING
     }
@@ -37,11 +33,6 @@ object PhoneProbeStagePolicy {
     fun applicationGate(statuses: List<String>, requiredPasses: Int = 3): Gate {
         require(requiredPasses in 1..statuses.size)
         return if (statuses.count { it == "passed" } >= requiredPasses) Gate.PASSED else Gate.FAILED
-    }
-
-    fun delayGate(passedAddresses: Int, requiredPasses: Int = 1): Gate {
-        require(requiredPasses >= 1)
-        return if (passedAddresses >= requiredPasses) Gate.PASSED else Gate.FAILED
     }
 
     fun streamingGate(confirmedUnlocks: Int, requiredYes: Int = 1): Gate {
@@ -74,6 +65,6 @@ object PhoneProbeStagePolicy {
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(24, requestedWorkers, eligibleNodes)
+        return minOf(20, requestedWorkers, eligibleNodes)
     }
 }

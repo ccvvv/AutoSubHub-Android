@@ -4,6 +4,9 @@ import com.ccvvv.autosubhubclient.backend.CandidateSubscriptionBundle
 import com.ccvvv.autosubhubclient.backend.NodeIdentity
 import org.json.JSONArray
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -27,10 +30,231 @@ import java.util.concurrent.TimeUnit
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
-        val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
+        val total: Int, val passed: Int, val status: String)
 
     fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
-        require(workers in 1..300)
+        require(workers in 1..20)
+        if (bundle.candidateCount > BATCH_SIZE) {
+            val originalBytes = bundle.candidateFile.readBytes()
+            val originalHash = sha256(originalBytes)
+            require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
+            val manifest = JSONObject(bundle.manifestFile.readText())
+            val allNodes = manifest.getJSONArray("nodes")
+            require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
+            val yamlOptions = LoaderOptions().apply {
+                maxAliasesForCollections = 50
+                codePointLimit = 64 * 1024 * 1024
+                setAllowDuplicateKeys(false)
+            }
+            val yamlRoot = Yaml(SafeConstructor(yamlOptions)).load<Any?>(String(originalBytes, Charsets.UTF_8)) as? Map<*, *>
+                ?: error("候选 YAML 根节点不是映射")
+            val originalProxies = yamlRoot["proxies"] as? List<*>
+                ?: error("候选 YAML 缺少 proxies 列表")
+            val proxyByName = LinkedHashMap<String, Any?>()
+            originalProxies.forEachIndexed { index, item ->
+                val proxy = item as? Map<*, *> ?: error("proxies[$index] 不是映射")
+                val rawName = proxy["name"]?.toString().orEmpty()
+                val canonicalName = rawName.trim()
+                require(canonicalName.isNotEmpty() && proxyByName.put(canonicalName, item) == null) {
+                    "候选 YAML 节点名称为空或规范化后重复：$canonicalName"
+                }
+            }
+            val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
+            val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
+            val checkpointFile = File(checkpointRoot, "checkpoint.json")
+            val existingCheckpoint = if (checkpointFile.isFile) {
+                runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
+            } else null
+            val reusableCheckpoint = existingCheckpoint != null &&
+                existingCheckpoint.optString("candidate_sha256") == originalHash &&
+                existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
+                existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
+                existingCheckpoint.optInt("batch_size", -1) == BATCH_SIZE
+            if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
+            check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
+            val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
+                .put("candidate_sha256", originalHash)
+                .put("candidate_commit", bundle.candidateCommit)
+                .put("candidate_count", bundle.candidateCount)
+                .put("batch_size", BATCH_SIZE)
+                .put("task_id", "phone-" + UUID.randomUUID().toString())
+                .put("completed_batches", JSONArray())
+            val task = checkpoint.optString("task_id")
+            val completedBatches = mutableSetOf<Int>()
+            checkpoint.optJSONArray("completed_batches")?.let { saved ->
+                for (i in 0 until saved.length()) {
+                    val number = saved.optInt(i, -1)
+                    if (number in 1..batchRanges.size && File(checkpointRoot, "batch-$number.json").isFile) {
+                        completedBatches.add(number)
+                    }
+                }
+            }
+            val completedReceiptFile = File(filesDir, "receipts/$task/receipt.json")
+            if (completedReceiptFile.isFile &&
+                File(completedReceiptFile.parentFile, "receipt.candidate.yaml").isFile &&
+                File(completedReceiptFile.parentFile, "receipt.manifest.json").isFile) {
+                val completedReceipt = JSONObject(completedReceiptFile.readText())
+                if (completedReceipt.optString("candidate_sha256") == originalHash) {
+                    val summary = completedReceipt.optJSONObject("summary") ?: JSONObject()
+                    checkpointRoot.deleteRecursively()
+                    return Outcome(task, completedReceiptFile,
+                        summary.optInt("tested"), summary.optInt("total"),
+                        summary.optInt("passed"), "completed")
+                }
+            }
+            val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
+            val nodeIndexByName = (0 until allNodes.length()).associate {
+                allNodes.getJSONObject(it).getString("name").trim() to it
+            }
+            require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
+            val uniqueNodeIds = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+            require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
+            val dependencyByName = proxyByName.mapValues { (_, value) ->
+                (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
+            }
+            try {
+                batchRanges.forEachIndexed { batchIndex, indexes ->
+                    val batchNumber = batchIndex + 1
+                    val savedBatchFile = File(checkpointRoot, "batch-$batchNumber.json")
+                    if (batchNumber in completedBatches && savedBatchFile.isFile) {
+                        val resumedPercent = (batchNumber * 100 / batchRanges.size).coerceIn(0, 100)
+                        onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复：$resumedPercent%")
+                        return@forEachIndexed
+                    }
+                    completedBatches.remove(batchNumber)
+                    val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+                    // Keep dialer-proxy dependencies beside the nodes that reference them.
+                    // Dependencies may be tested again in their own batch, but only their
+                    // owning batch contributes their row to the final 24k-node receipt.
+                    val includedIndexes = LinkedHashSet<Int>()
+                    val dependencyQueue = java.util.ArrayDeque<String>()
+                    batchNames.forEach { dependencyQueue.addLast(it) }
+                    while (dependencyQueue.isNotEmpty()) {
+                        val name = dependencyQueue.removeFirst()
+                        val index = nodeIndexByName[name] ?: error("节点 $name 引用了不在 manifest 中的 dialer-proxy")
+                        if (includedIndexes.add(index)) {
+                            val dependency = dependencyByName[name].orEmpty()
+                            if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
+                        }
+                    }
+                    val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val selectedProxies = includedNames.map { name ->
+                        proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
+                    }
+                    val batchYamlRoot = LinkedHashMap<Any?, Any?>()
+                    yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
+                    batchYamlRoot["proxies"] = selectedProxies
+                    val batchYaml = Yaml().dump(batchYamlRoot)
+                    val batchCandidate = File(batchRoot, "candidate-$batchNumber.yaml")
+                    val batchManifestFile = File(batchRoot, "manifest-$batchNumber.json")
+                    val batchBytes = batchYaml.toByteArray(Charsets.UTF_8)
+                    batchCandidate.writeBytes(batchBytes)
+                    // Copy only manifest metadata; never clone the complete 24k-node array per batch.
+                    val batchManifest = JSONObject()
+                    val manifestKeys = manifest.keys()
+                    while (manifestKeys.hasNext()) {
+                        val key = manifestKeys.next()
+                        if (key != "nodes") batchManifest.put(key, manifest.get(key))
+                    }
+                    val subsetNodes = JSONArray()
+                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
+                    batchManifest.put("nodes", subsetNodes)
+                    batchManifestFile.writeText(batchManifest.toString())
+                    val batchBundle = CandidateSubscriptionBundle(
+                        bundle.candidateCommit, batchCandidate, batchManifestFile,
+                        sha256(batchBytes), batchBytes.size, includedIndexes.size
+                    )
+                    onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
+                    val outcome = run(batchBundle, workers) { message ->
+                        val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
+                            val local = match.groupValues[1].toInt().coerceIn(0, 100)
+                            val global = (((batchIndex * 100) + local) / batchRanges.size).coerceIn(0, 100)
+                            "$global%"
+                        }
+                        onProgress("第 $batchNumber/${batchRanges.size} 批：$mapped")
+                    }
+                    val batchReceipt = JSONObject(outcome.receiptFile.readText())
+                    val batchRows = batchReceipt.getJSONArray("results")
+                    val selectedRows = JSONArray()
+                    for (rowIndex in 0 until batchRows.length()) {
+                        val row = batchRows.getJSONObject(rowIndex)
+                        if (row.optString("node_id") in selectedIds) selectedRows.put(row)
+                    }
+                    require(selectedRows.length() == indexes.size) {
+                        "第 $batchNumber 批回执覆盖不完整：${selectedRows.length()}/${indexes.size}"
+                    }
+                    // Persist each completed batch before releasing its temporary Mihomo files.
+                    atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
+                    completedBatches.add(batchNumber)
+                    checkpoint.put("completed_batches", JSONArray(completedBatches.sorted()))
+                    atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+                    outcome.receiptFile.parentFile?.deleteRecursively()
+                    batchCandidate.delete()
+                    batchManifestFile.delete()
+                    onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
+                }
+                val batchFiles = batchRanges.indices.map { File(checkpointRoot, "batch-" + (it + 1) + ".json") }
+                var tested = 0
+                var passed = 0
+                batchFiles.forEach { batchFile ->
+                    val saved = JSONArray(batchFile.readText())
+                    tested += saved.length()
+                    for (rowIndex in 0 until saved.length()) {
+                        if (saved.getJSONObject(rowIndex).optString("status") == "passed") passed++
+                    }
+                }
+                require(tested == bundle.candidateCount) {
+                    "分批测速结果不完整：$tested/${bundle.candidateCount}"
+                }
+                val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
+                val receipt = JSONObject()
+                    .put("schema_version", 2).put("status", "completed")
+                    .put("task_id", task).put("created_at", now).put("completed_at", now)
+                    .put("candidate_sha256", originalHash).put("candidate_commit", bundle.candidateCommit)
+                    .put("candidate_commits", JSONArray().put(bundle.candidateCommit))
+                    .put("candidate_batch_count", batchRanges.size)
+                    .put("candidate_batch_size", BATCH_SIZE)
+                    .put("queue_candidate_count", bundle.candidateCount)
+                    .put("receipt_candidate_count", tested)
+                    .put("candidate_source", "published-subscriptions candidate snapshot")
+                    .put("device", "android").put("workers", workers)
+                    .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                    .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
+                    .put("streaming_timeout_seconds", 8)
+                    .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3)
+                    .put("exit_ip_retry_interval_ms", 1000)
+                    .put("service_urls", JSONObject()
+                        .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
+                        .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
+                        .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
+                        .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
+                        .put("x", "https://x.com/"))
+                    .put("download_url", "https://speed.cloudflare.com/__down?bytes=5242880")
+                    .put("max_download_bytes", 5242880)
+                    .put("streaming_urls", JSONObject()
+                        .put("netflix", "https://www.netflix.com/title/80018499")
+                        .put("youtube_premium", "https://www.youtube.com/premium")
+                        .put("disney_plus", "https://www.disneyplus.com/")
+                        .put("bilibili", "https://api.bilibili.com/x/web-interface/nav")
+                        .put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
+                    .put("summary", JSONObject().put("tested", tested)
+                        .put("total", bundle.candidateCount).put("passed", passed)
+                        .put("failed", tested - passed))
+                val taskDir = File(filesDir, "receipts/$task")
+                check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
+                val receiptFile = File(taskDir, "receipt.json")
+                atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
+                atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
+                atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
+                onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
+                checkpointRoot.deleteRecursively()
+                return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
+            } finally {
+                batchRoot.deleteRecursively()
+            }
+        }
         val candidateBytes = bundle.candidateFile.readBytes()
         val hash = sha256(candidateBytes)
         require(hash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
@@ -202,7 +426,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                val speedLabel = if (row.has("download_speed_bps")) {
+                                    String.format(java.util.Locale.US, "%.0f KB/s", row.optLong("download_speed_bps") / 1000.0)
+                                } else "未测速"
+                                val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
+                                val nodeDetail = if (stageLabel == "应用+下载") "；下载 $speedLabel；$resultLabel" else ""
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒$nodeDetail）\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
@@ -245,30 +474,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
-            // Stage 2: a hard barrier after TCP. Only TCP survivors enter Mihomo's
-            // five-address delay checks; all configured node workers may run concurrently.
-            runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
-                var stageStart = System.nanoTime()
-                val mihomoName = mihomoNamesByCanonical.getValue(name)
-                val runtimeSelection = select(api, secret, selector, mihomoName, proxyRecords.getValue(name).type)
-                row.put("runtime_selection", runtimeSelection)
-                stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                stageStart = System.nanoTime()
-                val delayResult = testDelay(api, secret, mihomoName)
-                stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                row.put("delay_test", delayResult)
-                if (delayResult.optString("status") == "passed") {
-                    row.put("status", "delay_passed")
-                } else {
-                    row.put("status", "failed").put("failure_stage", "mihomo_delay")
-                }
-            }
-            val delayPassedNames = tcpPassedNames.filter {
-                rowsById.getValue(ids.getValue(it)).optString("status") == "delay_passed"
-            }
-
-            // Stage 3: a hard barrier after all delay checks. App reachability and
-            // the existing 5 MiB download gate run only for delay-stage survivors.
+            // Stage 2: TCP survivors proceed directly to runtime selection and application checks.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -280,7 +486,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
+            runBatchStage(tcpPassedNames, "应用+下载", 25, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
                 val runtimeSelection = select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
@@ -321,13 +527,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                         val (bytes, seconds) = transfer
                         val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                        val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
                         row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                             .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                            .put("speed_category", category)
                         val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
                             .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
-                            .put("download_speed_bps", speed).put("speed_category", category)
+                            .put("download_speed_bps", speed)
                             .put("attempt_count", attempts)
                         firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
                         result
@@ -404,7 +608,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:$name（流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                val finalRow = synchronized(results) { results.first { it.optString("node_id") == ids[name] } }
+                                val speedLabel = if (finalRow.has("download_speed_bps")) {
+                                    String.format(java.util.Locale.US, "%.0f KB/s", finalRow.optLong("download_speed_bps") / 1000.0)
+                                } else "未测速"
+                                val finalStatus = if (finalRow.optString("status") == "passed") "通过" else "失败"
+                                onProgress("正在测速:$name（下载 $speedLabel；最终 $finalStatus；流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
@@ -437,26 +646,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
-            val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
-            val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
             val receipt = JSONObject().put("schema_version", 2).put("status", if (ordered.size == names.size) "completed" else "partial")
                 .put("task_id", task).put("created_at", now).put("completed_at", now)
                 .put("candidate_sha256", hash).put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
+                .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                .put("workers", workers).put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
                 .put("confirmed_dead_requires_control_node", true)
-                .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
-                    .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
-                    .put("microsoft", "https://www.msftconnecttest.com/connecttest.txt")
-                    .put("apple", "http://captive.apple.com/hotspot-detect.html")
-                    .put("github", "https://github.com/"))
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                     .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
                     .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
@@ -467,7 +669,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
                  .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal))
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
@@ -476,7 +678,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
-            return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
+            return Outcome(task, receiptFile, ordered.size, names.size, passedCount,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             try {
@@ -561,139 +763,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * errors) means this selected proxy failed the URL probe; transport/controller
      * failures abort the task so they are never recorded as a bad node.
      */
-    private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        val totalStarted = System.nanoTime()
-        // Keep all five independent probes for diagnostics. One success is sufficient,
-        // so stop issuing further controller requests as soon as the gate is satisfied.
-        val testUrls = linkedMapOf(
-            "google" to "https://www.gstatic.com/generate_204",
-            "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
-            "microsoft" to "https://www.msftconnecttest.com/connecttest.txt",
-            "apple" to "http://captive.apple.com/hotspot-detect.html",
-            "github" to "https://github.com/"
-        )
-        val timeoutMs = 5000
-        val checks = JSONObject()
-        var bestDelay: Int? = null
-        for ((key, testUrl) in testUrls) {
-            val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-            val encodedUrl = java.net.URLEncoder.encode(testUrl, "UTF-8")
-            var completed = false
-            var lastTimeout: SocketTimeoutException? = null
-            for (attempt in 0..1) {
-                val connection = try {
-                    (URL("$api/proxies/$encodedName/delay?url=$encodedUrl&timeout=$timeoutMs")
-                        .openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 5000
-                        // Mihomo's URLTest timeout is 5s; allow controller scheduling and
-                        // response serialization time without changing the node test limit.
-                        readTimeout = 12000
-                        setRequestProperty("Authorization", "Bearer $secret")
-                        setRequestProperty("Connection", "close")
-                    }
-                } catch (e: Exception) {
-                    throw ProbeInfrastructureException("无法建立 Mihomo 延迟测试请求", e)
-                }
-                val requestStarted = System.nanoTime()
-                try {
-                    val code = connection.responseCode
-                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                    val body = stream?.use { bounded(it, 8192) } ?: ByteArray(0)
-                    val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    val detail = String(body, Charsets.UTF_8).take(500)
-                    if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
-                        Log.e("AutoSubHubProbe", "Mihomo delay API rejected node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
-                        throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
-                    }
-                    Log.i("AutoSubHubProbe", "Mihomo delay API response node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
-                    if (code !in 200..299) {
-                        checks.put(key, JSONObject().put("status", "failed")
-                            .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
-                            .put("http_status", code).put("timeout_ms", timeoutMs)
-                            .put("test_url", testUrl).put("detail", detail)
-                            .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                            .put("elapsed_ms", requestElapsedMs))
-                    } else {
-                        val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
-                            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
-                        if (delay <= 0) {
-                            checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
-                                .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                                .put("elapsed_ms", requestElapsedMs))
-                        } else {
-                            checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
-                                .put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                                .put("elapsed_ms", requestElapsedMs))
-                            if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
-                        }
-                    }
-                    completed = true
-                    break
-                } catch (e: SocketTimeoutException) {
-                    lastTimeout = e
-                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
-                    if (attempt == 0) {
-                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
-                        }
-                    }
-                } catch (e: ProbeInfrastructureException) {
-                    throw e
-                } catch (e: Exception) {
-                    var current: Throwable? = e
-                    var socketTimeout = false
-                    while (current != null) {
-                        if (current is SocketTimeoutException) { socketTimeout = true; break }
-                        current = current.cause
-                    }
-                    if (!socketTimeout) {
-                        val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                        Log.e("AutoSubHubProbe", "Mihomo delay API transport error node=$name url=$key attempt=${attempt + 1} elapsed_ms=$requestElapsedMs", e)
-                        throw ProbeInfrastructureException("Mihomo 延迟测试接口请求失败", e)
-                    }
-                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
-                    lastTimeout = e as? SocketTimeoutException
-                        ?: SocketTimeoutException(e.message ?: "Mihomo API read timeout").also { it.initCause(e) }
-                    if (attempt == 0) {
-                        Log.w("AutoSubHubProbe", "Mihomo delay API timeout; retrying once node=$name url=$key", e)
-                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
-                        }
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-            }
-            if (!completed) {
-                throw ProbeInfrastructureException("Mihomo 延迟测试接口连续读取超时（单地址重试后仍失败）", lastTimeout)
-            }
-            if (bestDelay != null) break
-        }
-        val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
-        val passed = passedCount >= 1
-        return JSONObject().put("status", if (passed) "passed" else "failed")
-            .put("required_passes", 1).put("passed_count", passedCount)
-            .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
-            .put("checks", checks).put("test_urls", JSONObject(testUrls))
-            .put("tested_url_count", checks.length())
-            .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - totalStarted))
-            .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
-    }
-
-    private fun delayTransportFailureCount(result: JSONObject): Int {
-        val checks = result.optJSONObject("checks") ?: return 0
-        return checks.keys().asSequence().count {
-            checks.optJSONObject(it)?.optString("error") == "node_timeout_or_unreachable"
-        }
-    }
-
     private fun classifyProbeException(error: Throwable): String {
         val message = error.message.orEmpty()
         val httpCode = Regex("""HTTP\s+(\d{3})""").find(message)
@@ -984,6 +1053,33 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return out.toByteArray()
     }
 
+    private fun atomicWriteReceiptFromBatches(file: File, metadata: JSONObject, batchFiles: List<File>) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        try {
+            java.io.BufferedWriter(java.io.OutputStreamWriter(tmp.outputStream(), Charsets.UTF_8)).use { writer ->
+                val prefix = metadata.toString()
+                check(prefix.endsWith("}")) { "回执元数据 JSON 格式错误" }
+                writer.write(prefix.substring(0, prefix.length - 1))
+                writer.write(",\"results\":[")
+                var first = true
+                batchFiles.forEach { batchFile ->
+                    val rows = JSONArray(batchFile.readText())
+                    for (index in 0 until rows.length()) {
+                        if (!first) writer.write(",")
+                        writer.write(rows.getJSONObject(index).toString())
+                        first = false
+                    }
+                }
+                writer.write("]}")
+                writer.flush()
+            }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
+    }
+
     private fun atomicWrite(file: File, bytes: ByteArray) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         try {
@@ -998,6 +1094,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
     companion object {
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val BATCH_SIZE = 1000
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }

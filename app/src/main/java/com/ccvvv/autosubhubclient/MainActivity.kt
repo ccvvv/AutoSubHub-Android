@@ -439,7 +439,7 @@ class MainActivity : Activity() {
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
         addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
         val concurrencyLabel = TextView(this).apply {
-            text = "测速并发（1～300）"
+            text = "测速并发（1～20）"
             textSize = 16f
             setPadding(0, padding, 0, padding / 3)
         }
@@ -447,13 +447,13 @@ class MainActivity : Activity() {
         val concurrencyInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
-            hint = "默认 200"
-            setText(preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).toString())
+            hint = "默认 20"
+            setText(preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY).toString())
         }
         root.addView(concurrencyInput)
         val concurrencyStatus = TextView(this).apply {
             textSize = 12f
-            text = "当前设置：" + preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
+            text = "当前设置：" + preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
         }
         root.addView(concurrencyStatus)
         root.addView(Button(this).apply {
@@ -461,7 +461,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val value = concurrencyInput.text.toString().toIntOrNull()
                 if (value == null || value !in MIN_PROBE_CONCURRENCY..MAX_PROBE_CONCURRENCY) {
-                    concurrencyStatus.text = "请输入 1～300 之间的整数"
+                    concurrencyStatus.text = "请输入 1～20 之间的整数"
                     return@setOnClickListener
                 }
                 preferences.edit().putInt(KEY_PROBE_CONCURRENCY, value).apply()
@@ -473,7 +473,7 @@ class MainActivity : Activity() {
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "正式测速：尚未开始。将执行五站验证、六项流媒体检测和 5 MiB 下载测速。"
+            text = "正式测速：尚未开始。将执行 9 个应用站点（至少 3 个通过）、六项流媒体（至少 1 项通过）和 5 MiB 下载测速（至少 500 KB/s）。"
         }
         root.addView(probeStatus)
         val resetProbeButton = Button(this).apply {
@@ -486,7 +486,7 @@ class MainActivity : Activity() {
                 android.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("初始化测速环境？")
                     .setMessage(
-                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
+                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志、未完成的分批测速断点，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
                             "不会删除 Mihomo 核心、待测池快照、任何完整回执（包括待上传回执）、SSH 凭据或 GitHub 记录。"
                     )
                     .setNegativeButton("取消", null)
@@ -542,7 +542,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；9 个应用站点（至少 3 个通过）+ 六项流媒体（至少 1 项通过）+ 5 MiB 下载（至少 500 KB/s）")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
@@ -568,7 +568,7 @@ class MainActivity : Activity() {
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
-                            "通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
+                            "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
                         appendMihomoLog(message)
@@ -764,8 +764,8 @@ class MainActivity : Activity() {
     companion object {
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_PROBE_CONCURRENCY = "probe_concurrency"
-        private const val DEFAULT_PROBE_CONCURRENCY = 200
+        private const val DEFAULT_PROBE_CONCURRENCY = 20
         private const val MIN_PROBE_CONCURRENCY = 1
-        private const val MAX_PROBE_CONCURRENCY = 300
+        private const val MAX_PROBE_CONCURRENCY = 20
     }
 }

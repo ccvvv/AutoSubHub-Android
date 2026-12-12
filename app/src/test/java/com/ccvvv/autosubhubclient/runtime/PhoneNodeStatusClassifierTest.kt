@@ -5,13 +5,16 @@ import org.junit.Test
 
 class PhoneNodeStatusClassifierTest {
     private val allTransportFailures = List(9) { "connection_failed" }
+    private val threeApplicationsPassed = listOf(
+        "passed", "passed", "passed", "timeout", "timeout",
+        "timeout", "timeout", "timeout", "timeout"
+    )
 
     @Test
-    fun confirmedDeadRequiresTwoDelayRoundsNineAppFailuresTransferFailureAndControl() {
+    fun confirmedDeadRequiresNineAppFailuresTransferFailureAndControl() {
         assertEquals(
             "confirmed_dead",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
@@ -24,23 +27,9 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = false
-            )
-        )
-    }
-
-    @Test
-    fun oneDelayRoundCannotConfirmDeath() {
-        assertEquals(
-            "temporarily_failed",
-            PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5),
-                applicationStatuses = allTransportFailures,
-                downloadStatus = "timeout",
-                controlNodeAvailable = true
             )
         )
     }
@@ -51,7 +40,6 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "service_restricted",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = statuses,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
@@ -65,22 +53,35 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "service_restricted",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
-                controlNodeAvailable = false
+                controlNodeAvailable = false,
+                downloadSpeedBps = 700000,
+                exitIpStatus = "passed"
             )
         )
     }
 
     @Test
-    fun fiveApplicationsButFailedFullTransferIsRetryable() {
-        val statuses = List(5) { "passed" } + List(4) { "connection_failed" }
+    fun threeApplicationsAndSuccessfulTransferCanPass() {
+        assertEquals(
+            "passed",
+            PhoneNodeStatusClassifier.classify(
+                applicationStatuses = threeApplicationsPassed,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
+                downloadSpeedBps = 500000,
+                exitIpStatus = "passed"
+            )
+        )
+    }
+
+    @Test
+    fun failedFullTransferIsRetryableEvenWhenApplicationsPass() {
         assertEquals(
             "temporarily_failed",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
+                applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
             )
@@ -88,31 +89,28 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
-    fun completedTransferBelowMinimumSpeedIsRejected() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+    fun completedTransferBelow500KbPerSecondIsRejected() {
         assertEquals(
             "temporarily_failed",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
+                applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 199999
+                downloadSpeedBps = 499999,
+                exitIpStatus = "passed"
             )
         )
     }
 
     @Test
-    fun completedTransferAtMinimumSpeedCanPass() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+    fun completedTransferAt500KbPerSecondCanPass() {
         assertEquals(
             "passed",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
+                applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 200000,
+                downloadSpeedBps = 500000,
                 exitIpStatus = "passed"
             )
         )
@@ -120,29 +118,26 @@ class PhoneNodeStatusClassifierTest {
 
     @Test
     fun applicationAndDownloadSuccessWithoutExitIpCannotPass() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
+                applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 300000
+                downloadSpeedBps = 600000
             )
         )
     }
 
     @Test
-    fun fiveApplicationsAndTransferWithoutMeasuredSpeedAreInsufficientData() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+    fun successfulDownloadWithoutMeasuredSpeedIsInsufficientData() {
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
-                applicationStatuses = statuses,
+                applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
-                controlNodeAvailable = false
+                controlNodeAvailable = false,
+                exitIpStatus = "passed"
             )
         )
     }
