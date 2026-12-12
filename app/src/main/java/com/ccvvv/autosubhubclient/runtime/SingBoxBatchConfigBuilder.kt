@@ -36,6 +36,7 @@ object SingBoxBatchConfigBuilder {
         require(names.all { it.isNotBlank() } && names.size == names.toSet().size) {
             "sing-box 批次节点名称为空或重复"
         }
+        val proxyMapByName = proxyMaps.associateBy { it["name"]?.toString()?.trim().orEmpty() }
         val converted = LinkedHashMap<String, JSONObject>()
         val unsupported = LinkedHashMap<String, String>()
         proxyMaps.forEachIndexed { index, proxy ->
@@ -53,8 +54,7 @@ object SingBoxBatchConfigBuilder {
         converted.forEach { (name, outbound) ->
             val tag = tags.getValue(name)
             outbound.put("tag", tag)
-            val detourName = proxyMaps.first { it["name"]?.toString()?.trim() == name }
-                ["dialer-proxy"]?.toString()?.trim().orEmpty()
+            val detourName = proxyMapByName.getValue(name)["dialer-proxy"]?.toString()?.trim().orEmpty()
             if (detourName.isNotEmpty()) {
                 val detourTag = tags[detourName]
                 if (detourTag == null || detourTag == tag) {
@@ -69,8 +69,7 @@ object SingBoxBatchConfigBuilder {
         do {
             removedDependent = false
             converted.keys.toList().forEach { name ->
-                val detourName = proxyMaps.first { it["name"]?.toString()?.trim() == name }
-                    ["dialer-proxy"]?.toString()?.trim().orEmpty()
+                val detourName = proxyMapByName.getValue(name)["dialer-proxy"]?.toString()?.trim().orEmpty()
                 if (detourName.isNotEmpty() && detourName !in converted) {
                     unsupported[name] = "dialer-proxy 目标节点不可用：$detourName"
                     converted.remove(name)
