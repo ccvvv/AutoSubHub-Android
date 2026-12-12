@@ -118,6 +118,23 @@ class SingBoxCoreManager(
         stopProcess(running)
     }
 
+    fun version(): String {
+        val output = File(baseDir, "version.log")
+        val binary = executable
+        val versionProcess = ProcessBuilder(
+            "/system/bin/linker64", binary.absolutePath, "version"
+        ).directory(baseDir).redirectErrorStream(true).redirectOutput(output).start()
+        if (!versionProcess.waitFor(10, TimeUnit.SECONDS)) {
+            stopProcess(versionProcess)
+            throw IllegalStateException("sing-box version 命令超时")
+        }
+        val text = output.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        check(versionProcess.exitValue() == 0 && text.isNotBlank()) {
+            "sing-box 核心验证失败：${text.take(1500)}"
+        }
+        return text
+    }
+
     @Synchronized
     fun isRunning(): Boolean = process?.isAlive == true
 
