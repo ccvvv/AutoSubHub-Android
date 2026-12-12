@@ -179,7 +179,19 @@ class SingBoxSingleNodeProbe(
             }
             val host = url.host.removePrefix("www.").lowercase()
             val expectedHost = URL(target).host.removePrefix("www.").lowercase()
-            check(host == expectedHost || host.endsWith(".$expectedHost")) {
+            val allowedHosts = mapOf(
+                "youtube" to setOf("youtube.com", "youtube-nocookie.com"),
+                "telegram" to setOf("telegram.org"),
+                "google" to setOf("google.com"),
+                "chatgpt" to setOf("chatgpt.com", "openai.com"),
+                "github" to setOf("github.com"),
+                "wikipedia" to setOf("wikipedia.org"),
+                "discord" to setOf("discord.com"),
+                "reddit" to setOf("reddit.com"),
+                "x" to setOf("x.com", "twitter.com")
+            )[name].orEmpty()
+            check(host == expectedHost || host.endsWith(".$expectedHost") ||
+                allowedHosts.any { host == it || host.endsWith(".$it") }) {
                 "$name 重定向到非预期域名：$host"
             }
             val type = connection.getHeaderField("Content-Type").orEmpty().lowercase()
