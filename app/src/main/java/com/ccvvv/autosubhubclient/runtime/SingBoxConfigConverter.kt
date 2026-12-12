@@ -34,9 +34,10 @@ object SingBoxConfigConverter {
                     }
                     val opts = proxy["plugin-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
                     outbound.put("plugin", if (plugin == "obfs-local") "obfs-local" else "v2ray-plugin")
-                    val pluginOpts = JSONObject()
-                    opts.forEach { (k, v) -> if (k != null && v != null) pluginOpts.put(k.toString(), v) }
-                    outbound.put("plugin_options", pluginOpts)
+                    val pluginOpts = opts.entries
+                        .filter { it.key != null && it.value != null }
+                        .joinToString(";") { (key, value) -> "${key}=${value}" }
+                    if (pluginOpts.isNotBlank()) outbound.put("plugin_opts", pluginOpts)
                 }
             }
             "trojan" -> {
@@ -47,7 +48,11 @@ object SingBoxConfigConverter {
             "vless" -> {
                 outbound.put("uuid", required(proxy, "uuid"))
                 proxy["flow"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("flow", it) }
-                outbound.put("tls", tls(proxy, defaultServerName = server))
+                val reality = proxy["reality-opts"] as? Map<*, *>
+                val hasTls = truth(proxy["tls"]) || reality != null ||
+                    proxy["servername"] != null || proxy["sni"] != null ||
+                    !(proxy["alpn"] as? List<*>).isNullOrEmpty() || truth(proxy["skip-cert-verify"])
+                if (hasTls) outbound.put("tls", tls(proxy, defaultServerName = server))
                 applyTransport(outbound, proxy)
             }
             "vmess" -> {
