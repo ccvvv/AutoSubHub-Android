@@ -310,7 +310,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 singBoxStatus.text = message
-                                root.findViewWithTag<Button>("singbox-validate")?.isEnabled = true
+                                isEnabled = true
                             }
                         }
                     } catch (error: Exception) {
@@ -321,11 +321,11 @@ class MainActivity : Activity() {
                         }
                     } finally {
                         runOnUiThread {
-                            if (!isFinishing && !isDestroyed) root.findViewWithTag<Button>("singbox-validate")?.isEnabled = true
+                            if (!isFinishing && !isDestroyed) isEnabled = true
                         }
                     }
                 }
-            }.also { it.setTag("singbox-validate") }
+            }
         })
 
         root.addView(Button(this).apply {
@@ -410,12 +410,12 @@ class MainActivity : Activity() {
                     } finally {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                root.findViewWithTag<Button>("singbox-smoke")?.isEnabled = true
+                                isEnabled = true
                             }
                         }
                     }
                 }
-            }.also { it.setTag("singbox-smoke") }
+            }
         })
 
         root.addView(Button(this).apply {
