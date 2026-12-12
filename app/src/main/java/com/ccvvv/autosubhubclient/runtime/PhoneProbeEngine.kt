@@ -406,60 +406,33 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             names.add(canonicalName)
         }
         require(names.isNotEmpty()) { "manifest 节点列表为空" }
-        // Mihomo must see and be addressed by the exact raw proxy name from YAML.
-        // Canonical names remain the internal keys used by the receipt and identity maps.
-        val mihomoNames = names.map { mihomoNamesByCanonical.getValue(it) }
-        // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
+        // Bind raw Clash proxy maps to canonical manifest names for per-batch conversion.
         val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
+        val yamlRoot = Yaml(SafeConstructor(LoaderOptions().apply {
+            maxAliasesForCollections = 50
+            codePointLimit = 64 * 1024 * 1024
+            setAllowDuplicateKeys(false)
+        })).load<Any?>(String(candidateBytes, Charsets.UTF_8)) as? Map<*, *>
+            ?: error("候选 YAML 根节点不是映射")
+        val rawProxyMaps = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
+        val proxyMapsByName = rawProxyMaps.associate { item ->
+            val proxy = item as? Map<*, *> ?: error("候选代理配置不是映射")
+            proxy["name"]?.toString()?.trim().orEmpty() to proxy
+        }
+        require(names.all { proxyMapsByName.containsKey(it) }) { "候选 YAML 节点无法映射到 sing-box 转换输入" }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        // A fresh engine run always starts at manifest index 0; expose this before workers begin.
-        val dir = File(filesDir, "mihomo").apply { mkdirs() }
+        val dir = File(filesDir, "singbox").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
         val secret = UUID.randomUUID().toString().replace("-", "")
-        val config = File(dir, "probe-$task.yaml")
-        val log = File(dir, "probe-$task.log")
-        config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), mihomoNames, workers, apiPort, basePort, secret))
+        val api = "http://127.0.0.1:$apiPort"
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
-        var process: Process? = null
+        var singBoxCore: SingBoxCoreManager? = null
+        var builtConfig: SingBoxBatchConfigBuilder.Built? = null
         try {
-            core.startVersionCheck()
-            val binary = core.executable
-            val validateLog = File(dir, "probe-$task-validate.log")
-            val validationProcess = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-t", "-f", config.absolutePath)
-                .directory(dir).redirectErrorStream(true).redirectOutput(validateLog).start()
-            if (!validationProcess.waitFor(45, TimeUnit.SECONDS)) {
-                stopProcess(validationProcess)
-                throw IllegalStateException("Mihomo 配置校验超时；校验进程已停止")
-            }
-            val validationOutput = validateLog.readText()
-            if (validationProcess.exitValue() != 0) {
-                val lineNumber = Regex("""yaml: line (\d+):""").find(validationOutput)
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val configLines = config.readLines()
-                val context = if (lineNumber != null && lineNumber in 1..configLines.size) {
-                    val from = maxOf(1, lineNumber - 3)
-                    val to = minOf(configLines.size, lineNumber + 3)
-                    (from..to).joinToString("\n") { n ->
-                        val marker = if (n == lineNumber) ">>" else "  "
-                        val value = configLines[n - 1]
-                        "$marker %d: %s".format(n, value.take(240))
-                    }
-                } else "无法从 Mihomo 输出中提取 YAML 行号"
-                val codepoints = if (lineNumber != null && lineNumber in 1..configLines.size) {
-                    configLines[lineNumber - 1].take(240).map { "U+%04X".format(it.code) }.joinToString(" ")
-                } else ""
-                throw IllegalStateException(
-                    "Mihomo 配置校验失败：$validationOutput\n配置行上下文：\n$context\n目标行字符编码：$codepoints"
-                )
-            }
-            process = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-f", config.absolutePath)
-                .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
-            val api = "http://127.0.0.1:$apiPort"
-            waitApi(api, secret, process)
             // Batch-stage pipeline: every node completes a whole stage before the next stage starts.
             val rowsById = linkedMapOf<String, JSONObject>()
             names.forEach { name ->
