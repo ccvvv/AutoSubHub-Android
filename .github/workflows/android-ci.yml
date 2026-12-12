@@ -68,6 +68,7 @@ jobs:
           set -euo pipefail
           test -s app/src/main/assets/mihomo-android-arm64-v8-v1.19.34.bin
           test -s app/src/main/assets/Mihomo-GPL-3.0.txt
+          test -s app/src/main/assets/SingBox-GPL-3.0.txt
 
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
