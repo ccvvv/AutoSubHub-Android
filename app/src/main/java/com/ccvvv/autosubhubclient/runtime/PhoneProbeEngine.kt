@@ -214,11 +214,36 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+
+                // The receipt contract declares two rounds: retry the complete five-address
+                // check once only when the first round has zero successful addresses.
                 stageStart = System.nanoTime()
-                val delayResult = testDelay(api, secret, name)
+                val firstDelayResult = testDelay(api, secret, name)
                 stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                row.put("delay_test", delayResult)
-                if (delayResult.optString("status") == "passed") {
+                row.put("delay_test", firstDelayResult)
+
+                var effectiveDelayResult = firstDelayResult
+                var retryDelayResult: JSONObject? = null
+                if (PhoneProbeStagePolicy.shouldRetryDelay(firstDelayResult.optInt("passed_count", 0))) {
+                    Thread.sleep(350)
+                    stageStart = System.nanoTime()
+                    val retrySelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                    row.put("runtime_selection_retry", retrySelection)
+                    retryDelayResult = testDelay(api, secret, name)
+                    stageTimes.put("mihomo_delay_retry_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                    row.put("delay_test_retry", retryDelayResult)
+                    effectiveDelayResult = retryDelayResult
+                } else {
+                    row.put("delay_test_retry", JSONObject()
+                        .put("status", "skipped")
+                        .put("reason", "first delay round passed"))
+                }
+
+                val failureCounts = JSONArray().put(delayTransportFailureCount(firstDelayResult))
+                if (retryDelayResult != null) failureCounts.put(delayTransportFailureCount(retryDelayResult))
+                row.put("delay_transport_failure_counts", failureCounts)
+                row.put("delay_test_attempt_count", if (retryDelayResult == null) 1 else 2)
+                if (effectiveDelayResult.optString("status") == "passed") {
                     row.put("status", "delay_passed")
                 } else {
                     row.put("status", "failed").put("failure_stage", "mihomo_delay")
@@ -535,6 +560,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val checks = JSONObject()
         var bestDelay: Int? = null
         testUrls.forEach { (key, testUrl) ->
+            val checkStarted = System.nanoTime()
             val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
             val encodedUrl = java.net.URLEncoder.encode(testUrl, "UTF-8")
             val connection = try {
@@ -563,16 +589,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     checks.put(key, JSONObject().put("status", "failed")
                         .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
                         .put("http_status", code).put("timeout_ms", timeoutMs)
-                        .put("test_url", testUrl).put("detail", detail))
+                        .put("test_url", testUrl).put("detail", detail)
+                        .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - checkStarted)))
                 } else {
                     val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
                     catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
                     if (delay <= 0) {
                         checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
-                            .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl))
+                            .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl)
+                            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - checkStarted)))
                     } else {
                         checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
-                            .put("timeout_ms", timeoutMs).put("test_url", testUrl))
+                            .put("timeout_ms", timeoutMs).put("test_url", testUrl)
+                            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - checkStarted)))
                         if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
                     }
                 }
