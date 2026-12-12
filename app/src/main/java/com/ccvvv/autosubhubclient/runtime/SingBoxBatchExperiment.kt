@@ -9,7 +9,7 @@ import org.json.JSONObject
  * It never changes Mihomo state or the production receipt.
  */
 class SingBoxBatchExperiment(
-    private val probe: SingBoxSingleNodeProbe,
+    private val probe: SingBoxNodeProbe,
     private val maxNodes: Int = DEFAULT_MAX_NODES
 ) {
     data class NodeInput(val nodeId: String, val proxy: Map<*, *>)
