@@ -3,35 +3,31 @@ package com.ccvvv.autosubhubclient.runtime
 /**
  * Converts independent phone-side evidence into a lifecycle status.
  *
- * A node is never declared dead from one failed URL or one failed run. The
- * caller must provide two complete delay rounds, nine application outcomes,
- * a failed real transfer, and a successful same-batch control node before
- * this classifier can return confirmed_dead.
+ * Delay-test evidence is deliberately not part of this classifier. A node is
+ * confirmed dead only when all nine application probes and the real transfer
+ * fail at the transport layer, and a same-batch control node is available.
  */
 object PhoneNodeStatusClassifier {
-    const val MIN_DOWNLOAD_SPEED_BPS = 200000L
+    // download_speed_bps is retained as the receipt field name; its measured
+    // unit is bytes/second. 500 KB/s is therefore 500,000 bytes/second.
+    const val MIN_DOWNLOAD_SPEED_BPS = 500000L
     private val transportFailures = setOf(
         "timeout", "connection_failed", "dns_failed", "tls_failed"
     )
 
     fun classify(
-        delayTransportFailureCounts: List<Int>,
         applicationStatuses: List<String>,
         downloadStatus: String,
         controlNodeAvailable: Boolean,
         downloadSpeedBps: Long? = null,
-        requiredApplicationPasses: Int = 5,
+        requiredApplicationPasses: Int = 3,
         exitIpStatus: String = "unknown"
     ): String {
         val passedApps = applicationStatuses.count { it == "passed" }
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
-            // A successful status without a measured speed is incomplete evidence.
             if (downloadSpeedBps == null) return "insufficient_data"
-            // A completed transfer below the declared 200 KB/s minimum is not a usable pass.
-            if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) {
-                return "temporarily_failed"
-            }
+            if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) return "temporarily_failed"
             if (exitIpStatus != "passed") {
                 return if (exitIpStatus == "failed") "temporarily_failed" else "insufficient_data"
             }
@@ -51,15 +47,11 @@ object PhoneNodeStatusClassifier {
             return "test_error"
         }
 
-        // Each round must independently fail all five connectivity URLs with
-        // transport timeouts; HTTP rejections do not count as node death.
-        val repeatedDelayFailure = delayTransportFailureCounts.size >= 2 &&
-            delayTransportFailureCounts.all { it == 5 }
         val allApplicationsTransportFailed = applicationStatuses.size == 9 &&
             applicationStatuses.all { it in transportFailures }
         val transferTransportFailed = downloadStatus in transportFailures
 
-        if (repeatedDelayFailure && allApplicationsTransportFailed && transferTransportFailed) {
+        if (allApplicationsTransportFailed && transferTransportFailed) {
             return if (controlNodeAvailable) "confirmed_dead" else "insufficient_data"
         }
 
