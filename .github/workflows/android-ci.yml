@@ -67,6 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s app/src/main/assets/sing-box-android-arm64
+          test -s app/src/main/assets/SING-BOX-LICENSE.txt
           file app/src/main/assets/sing-box-android-arm64
           sha256sum app/src/main/assets/sing-box-android-arm64
 
@@ -85,7 +86,9 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           CORE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'sing-box-android-arm64' | head -n 1)"
+          LICENSE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'SING-BOX-LICENSE.txt' | head -n 1)"
           test -n "$CORE_ENTRY"
+          test -n "$LICENSE_ENTRY"
           ACTUAL="$(unzip -p "$APK" "$CORE_ENTRY" | sha256sum | awk '{print $1}')"
           echo "Bundled sing-box Android ARM64 SHA-256: $ACTUAL"
           test -s app/src/main/assets/sing-box-android-arm64
