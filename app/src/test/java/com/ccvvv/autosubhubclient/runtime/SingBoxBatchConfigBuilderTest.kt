@@ -16,13 +16,14 @@ class SingBoxBatchConfigBuilderTest {
         )
         assertEquals(2, built.inboundPorts.size)
         assertEquals(2, built.selectorTags.size)
-        assertEquals(4, built.config!!.getJSONArray("outbounds").length())
-        assertEquals(2, built.config.getJSONArray("inbounds").length())
-        assertEquals(2, built.config!!.getJSONObject("route").getJSONArray("rules").length())
-        val firstSelector = built.config.getJSONArray("outbounds").getJSONObject(2)
+        val config = built.config!!
+        assertEquals(4, config.getJSONArray("outbounds").length())
+        assertEquals(2, config.getJSONArray("inbounds").length())
+        assertEquals(2, config.getJSONObject("route").getJSONArray("rules").length())
+        val firstSelector = config.getJSONArray("outbounds").getJSONObject(2)
         assertEquals("selector", firstSelector.getString("type"))
         assertEquals(2, firstSelector.getJSONArray("outbounds").length())
-        assertEquals("api-secret", built.config.getJSONObject("experimental")
+        assertEquals("api-secret", config.getJSONObject("experimental")
             .getJSONObject("clash_api").getString("secret"))
     }
 
