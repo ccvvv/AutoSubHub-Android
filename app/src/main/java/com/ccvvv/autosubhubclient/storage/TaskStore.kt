@@ -476,8 +476,8 @@ class TaskStore(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val DATABASE_NAME = "autosubhub_tasks.db"
         private const val DATABASE_VERSION = 3
-        private const val DEFAULT_PROBE_CONCURRENCY = 50
+        private const val DEFAULT_PROBE_CONCURRENCY = 20
         private const val MIN_PROBE_CONCURRENCY = 1
-        private const val MAX_PROBE_CONCURRENCY = 300
+        private const val MAX_PROBE_CONCURRENCY = 20
     }
 }
