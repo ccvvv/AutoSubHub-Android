@@ -15,7 +15,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.text.InputType
 import java.io.File
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
@@ -26,9 +25,6 @@ import com.ccvvv.autosubhubclient.backend.BackendConfig
 import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
-import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
-import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
-import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
 import com.ccvvv.autosubhubclient.runtime.SingBoxBatchExperiment
 import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
 import com.ccvvv.autosubhubclient.runtime.SingBoxSingleNodeProbe
@@ -39,7 +35,6 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
     @Volatile private var probeRunning: Boolean = false
-    @Volatile private var initializationRunning: Boolean = false
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(2)
     private val taskStore by lazy { TaskStore(applicationContext) }
     private val preferences by lazy {
@@ -444,171 +439,17 @@ class MainActivity : Activity() {
         addSection(root, "GitHub 添加位置",
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
         addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
-        val concurrencyLabel = TextView(this).apply {
-            text = "TCP 预检测并发（1～300）"
-            textSize = 16f
-            setPadding(0, padding, 0, padding / 3)
-        }
-        root.addView(concurrencyLabel)
-        val concurrencyInput = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true)
-            hint = "默认 300，仅影响 TCP 预检测"
-            setText(preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY).coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY).toString())
-        }
-        root.addView(concurrencyInput)
-        val concurrencyStatus = TextView(this).apply {
-            textSize = 12f
-            text = "当前设置：" + preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY).coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
-        }
-        root.addView(concurrencyStatus)
-        root.addView(Button(this).apply {
-            text = "保存并发设置"
-            setOnClickListener {
-                val value = concurrencyInput.text.toString().toIntOrNull()
-                if (value == null || value !in MIN_TCP_PROBE_CONCURRENCY..MAX_TCP_PROBE_CONCURRENCY) {
-                    concurrencyStatus.text = "请输入 1～300 之间的整数"
-                    return@setOnClickListener
-                }
-                preferences.edit().putInt(KEY_TCP_PROBE_CONCURRENCY, value).apply()
-                concurrencyStatus.text = "已保存：TCP 并发 " + value + "（仅用于 TCP 预检测）"
-                Toast.makeText(this@MainActivity, "并发设置已保存", Toast.LENGTH_SHORT).show()
-            }
-        })
-
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "正式测速：尚未开始。将执行 9 个应用站点（至少 3 个通过）、六项流媒体（至少 1 项通过）和 5 MiB 下载测速（至少 500 KB/s）。"
+            text = "sing-box 独立实验：最多测试前 100 个节点；不运行 Mihomo 核心。"
         }
         root.addView(probeStatus)
-        val resetProbeButton = Button(this).apply {
-            text = "初始化测速环境"
-            setOnClickListener {
-                if (probeRunning || initializationRunning) {
-                    Toast.makeText(this@MainActivity, "测速或初始化正在运行，暂时不能重复操作", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                android.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("初始化测速环境？")
-                    .setMessage(
-                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志、未完成的分批测速断点，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
-                            "不会删除 Mihomo 核心、待测池快照、任何完整回执（包括待上传回执）、SSH 凭据或 GitHub 记录。"
-                    )
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("确认重置") { _, _ ->
-                        isEnabled = false
-                        initializationRunning = true
-                        probeStatus.text = "正在初始化测速环境：检查残留 Mihomo 进程…"
-                        appendMihomoLog("手动初始化开始：先核验并清理异常残留 Mihomo 进程，再清理临时文件")
-                        ioExecutor.execute {
-                            try {
-                                val result = ProbeRuntimeInitializer(filesDir).initialize()
-                                runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) {
-                                        probeStatus.text =
-                                            "测速环境初始化完成：已终止 ${result.terminatedProcesses} 个残留 Mihomo 进程；删除 ${result.deletedFiles} 个临时文件，释放 ${formatBytes(result.deletedBytes)}。\n" +
-                                                "进程已确认退出，临时端口已释放；回执和候选快照均已保留。下一次正式测速将创建新任务，从第 1 个节点开始。"
-                                        appendMihomoLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
-                                        initializationRunning = false
-                                        isEnabled = true
-                                    }
-                                }
-                            } catch (error: Exception) {
-                                runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) {
-                                        probeStatus.text = "测速环境初始化失败：${error.message ?: error.javaClass.simpleName}。未确认清理完成，不应开始测速。"
-                                        appendMihomoLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
-                                        initializationRunning = false
-                                        isEnabled = true
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .show()
-            }
-        }
-        val formalProbeButton = Button(this).apply {
-            text = "使用本地快照正式测速（生成本地回执）"
-            setOnClickListener {
-                if (initializationRunning || probeRunning) {
-                    probeStatus.text = "测速或初始化正在运行，请等待完成。"
-                    return@setOnClickListener
-                }
-                val config = try {
-                    BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
-                } catch (error: Exception) {
-                    probeStatus.text = "后端配置错误：${error.message}"
-                    return@setOnClickListener
-                }
-                val workers = DEFAULT_PROBE_CONCURRENCY
-                val tcpWorkers = preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY)
-                    .coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
-                isEnabled = false
-                probeRunning = true
-                resetProbeButton.isEnabled = false
-                probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
-                ioExecutor.execute {
-                    try {
-                        val transport = GitHubReadOnlyTransport(config)
-                        val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
-                        appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
-                        appendMihomoLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
-                        val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers, tcpWorkers) { progress ->
-                            // Persist the two start-of-run markers in the same runtime log window.
-                            // Per-node progress remains throttled to avoid flooding the UI.
-                            if (progress.startsWith("新测速任务已创建：") ||
-                                progress.startsWith("首个实际领取节点已确认：")) {
-                                appendMihomoLog(progress)
-                            }
-                            // Keep the on-screen status synchronized with each completed node.
-                            // The progress line is the live status for the probe screen.
-                            // Refresh it for every completed node so concurrent completion
-                            // order is visible immediately instead of appearing to jump by 10.
-                            val shouldDisplay = true
-                            if (shouldDisplay) {
-                                runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) probeStatus.text = progress
-                                }
-                            }
-                        }
-                        val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
-                            "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
-                            "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
-                            "回执已保存；尚未上传。"
-                        appendMihomoLog(message)
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                probeStatus.text = message
-                                probeRunning = false
-                                resetProbeButton.isEnabled = true
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("正式测速失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
-                                probeRunning = false
-                                resetProbeButton.isEnabled = true
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        root.addView(formalProbeButton)
-
         val singBoxExperimentButton = Button(this).apply {
             text = "sing-box 独立 A/B 实验（最多 100 个节点）"
             setOnClickListener {
-                if (probeRunning || initializationRunning) {
-                    probeStatus.text = "正式测速或初始化正在运行，不能启动 sing-box 实验。"
+                if (probeRunning) {
+                    probeStatus.text = "sing-box 实验正在运行，请等待完成。"
                     return@setOnClickListener
                 }
                 isEnabled = false
@@ -666,7 +507,7 @@ class MainActivity : Activity() {
                             "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
                             "范围：最多前 100 个节点；未运行的其余节点不计入结果\n" +
                             "独立回执：${receiptFile.absolutePath}\n" +
-                            "正式 Mihomo 回执未修改。"
+                            "实验仅生成独立 sing-box 回执。"
                         appendMihomoLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
@@ -857,10 +698,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val KEY_BACKEND_URL = "backend_url"
-        private const val KEY_TCP_PROBE_CONCURRENCY = "tcp_probe_concurrency"
-        private const val DEFAULT_TCP_PROBE_CONCURRENCY = 300
-        private const val MIN_TCP_PROBE_CONCURRENCY = 1
-        private const val MAX_TCP_PROBE_CONCURRENCY = 300
         private const val DEFAULT_PROBE_CONCURRENCY = 20
     }
 }
