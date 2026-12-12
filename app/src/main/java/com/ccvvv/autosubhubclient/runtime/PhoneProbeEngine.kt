@@ -20,6 +20,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import java.net.URL
 import android.util.Log
+import android.content.Context
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -27,8 +28,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
-class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
+/** Native phone probe with sing-box selection, exit-IP, app, transfer and streaming gates. */
+class PhoneProbeEngine(private val appContext: Context, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
 
@@ -395,14 +396,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             nodeId to security
         }
         val names = ArrayList<String>()
-        val mihomoNamesByCanonical = LinkedHashMap<String, String>()
         for (i in 0 until nodeArray.length()) {
-            val rawName = nodeArray.getJSONObject(i).getString("name")
-            val canonicalName = rawName.trim()
+            val canonicalName = nodeArray.getJSONObject(i).getString("name").trim()
             require(canonicalName.isNotEmpty()) { "manifest 节点名称为空" }
-            require(mihomoNamesByCanonical.put(canonicalName, rawName) == null) {
-                "manifest 节点名称规范化后重复：$canonicalName"
-            }
+            require(canonicalName !in names) { "manifest 节点名称规范化后重复：$canonicalName" }
             names.add(canonicalName)
         }
         require(names.isNotEmpty()) { "manifest 节点列表为空" }
