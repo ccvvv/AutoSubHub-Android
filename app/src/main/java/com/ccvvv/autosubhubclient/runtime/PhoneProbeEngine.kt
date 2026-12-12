@@ -421,7 +421,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                val speedLabel = if (row.has("download_speed_bps")) {
+                                    String.format(java.util.Locale.US, "%.0f KB/s", row.optLong("download_speed_bps") / 1000.0)
+                                } else "未测速"
+                                val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
+                                val nodeDetail = if (stageLabel == "应用+下载") "；下载 $speedLabel；$resultLabel" else ""
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒$nodeDetail）\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
@@ -598,7 +603,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:$name（流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                val finalRow = synchronized(results) { results.first { it.optString("node_id") == ids[name] } }
+                                val speedLabel = if (finalRow.has("download_speed_bps")) {
+                                    String.format(java.util.Locale.US, "%.0f KB/s", finalRow.optLong("download_speed_bps") / 1000.0)
+                                } else "未测速"
+                                val finalStatus = if (finalRow.optString("status") == "passed") "通过" else "失败"
+                                onProgress("正在测速:$name（下载 $speedLabel；最终 $finalStatus；流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
