@@ -107,6 +107,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 allNodes.getJSONObject(it).getString("name").trim() to it
             }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
+            val uniqueNodeIds = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+            require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
             val dependencyByName = proxyByName.mapValues { (_, value) ->
                 (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
             }
