@@ -79,7 +79,13 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val batchManifestFile = File(batchRoot, "manifest-$batchNumber.json")
                     val batchBytes = batchYaml.toByteArray(Charsets.UTF_8)
                     batchCandidate.writeBytes(batchBytes)
-                    val batchManifest = JSONObject(manifest.toString())
+                    // Copy only manifest metadata; never clone the complete 24k-node array per batch.
+                    val batchManifest = JSONObject()
+                    val manifestKeys = manifest.keys()
+                    while (manifestKeys.hasNext()) {
+                        val key = manifestKeys.next()
+                        if (key != "nodes") batchManifest.put(key, manifest.get(key))
+                    }
                     val subsetNodes = JSONArray()
                     indexes.forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
                     batchManifest.put("nodes", subsetNodes)
