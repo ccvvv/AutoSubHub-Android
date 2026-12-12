@@ -337,13 +337,16 @@ class MainActivity : Activity() {
                 probeRunning = true
                 probeStatus.text = "正在准备 sing-box 独立实验…"
                 appendRuntimeLog("开始 sing-box 独立实验：最多前 100 个节点；不影响正式版本和正式回执")
+                appendRuntimeLog("SINGBOX_BUILD version=${BuildConfig.VERSION_NAME} code=${BuildConfig.VERSION_CODE} source=experiment/sing-box-core")
                 ioExecutor.execute {
                     try {
                         val config = BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         val manifest = JSONObject(candidate.manifestFile.readText())
-                        com.ccvvv.autosubhubclient.backend.NodeIdentity.validateManifest(manifest) // Validate every original node_id before building experiment inputs.
+                        // This is an isolated experiment, not a production receipt. Do not block
+                        // sing-box conversion when a legacy manifest omits node_id; use a clearly
+                        // marked deterministic experiment-only fingerprint in that case.
                         val options = LoaderOptions().apply {
                             maxAliasesForCollections = 50
                             codePointLimit = 64 * 1024 * 1024
@@ -365,13 +368,20 @@ class MainActivity : Activity() {
                         val inputs = (0 until nodesArray.length()).map { index ->
                             val node = nodesArray.getJSONObject(index)
                             val name = node.getString("name").trim()
-                            val nodeId = node.optString("node_id", "").trim().also { id ->
-                                require(id.matches(Regex("^[a-f0-9]{64}$"))) {
-                                    "manifest 节点缺少有效原始 node_id：index=$index name=$name"
-                                }
-                            }
                             val proxy = proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
-                            SingBoxBatchExperiment.NodeInput(nodeId, proxy)
+                            val declaredId = node.optString("node_id", "").trim()
+                            val hasOriginalId = declaredId.matches(Regex("^[a-f0-9]{64}$"))
+                            val nodeId = if (hasOriginalId) declaredId else {
+                                val canonicalProxy = org.json.JSONObject(proxy).toString()
+                                java.security.MessageDigest.getInstance("SHA-256")
+                                    .digest(canonicalProxy.toByteArray(Charsets.UTF_8))
+                                    .joinToString("") { "%02x".format(it) }
+                            }
+                            SingBoxBatchExperiment.NodeInput(
+                                nodeId = nodeId,
+                                proxy = proxy,
+                                nodeIdSource = if (hasOriginalId) "manifest" else "experiment_fallback"
+                            )
                         }
                         val core = SingBoxCoreManager(applicationContext)
                         val outcome = SingBoxBatchExperiment(SingBoxSingleNodeProbe(core)).run(inputs) { progress ->
