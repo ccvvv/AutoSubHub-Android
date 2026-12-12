@@ -613,7 +613,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
                 if (code !in 200..299) {
                     checks.put(key, JSONObject().put("status", "failed")
-                        .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
+                        .put("error", when (code) {
+                            408, 504 -> "node_timeout_or_unreachable"
+                            503 -> "delay_test_failed"
+                            else -> "url_test_failed"
+                        })
                         .put("http_status", code).put("timeout_ms", timeoutMs)
                         .put("test_url", testUrl).put("detail", detail)
                         .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - checkStarted)))
