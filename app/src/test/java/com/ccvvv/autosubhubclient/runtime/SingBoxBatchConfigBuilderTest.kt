@@ -30,7 +30,7 @@ class SingBoxBatchConfigBuilderTest {
             listOf(node("smoke-node", 443)), 1, 19090, 20000, "smoke-secret"
         ).config!!
         val output = File("build/singbox-batch-smoke.json")
-        check(output.parentFile?.mkdirs() != false)
+        check(output.parentFile?.let { it.mkdirs() || it.isDirectory } == true)
         output.writeText(smokeConfig.toString(2))
     }
 
