@@ -171,14 +171,14 @@ class MainActivity : Activity() {
                 (180 * resources.displayMetrics.density).toInt()
             )
         }
-        root.addView(mihomoLogScroll)
+        root.addView(runtimeLogScroll)
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = mihomoLog.text.toString()
-                    mihomoLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
+                    val existing = runtimeLog.text.toString()
+                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
                         "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    mihomoLogScroll.post { mihomoLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                 }
             }
         }
@@ -371,7 +371,7 @@ class MainActivity : Activity() {
                         }
                         val core = SingBoxCoreManager(applicationContext)
                         val outcome = SingBoxBatchExperiment(SingBoxSingleNodeProbe(core)).run(inputs) { progress ->
-                            appendMihomoLog(progress)
+                            appendRuntimeLog(progress)
                             runOnUiThread {
                                 if (!isFinishing && !isDestroyed) probeStatus.text = progress
                             }
@@ -389,7 +389,7 @@ class MainActivity : Activity() {
                             "范围：最多前 100 个节点；未运行的其余节点不计入结果\n" +
                             "独立回执：${receiptFile.absolutePath}\n" +
                             "实验仅生成独立 sing-box 回执。"
-                        appendMihomoLog(message)
+                        appendRuntimeLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
@@ -399,7 +399,7 @@ class MainActivity : Activity() {
                         }
                     } catch (error: Exception) {
                         val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("sing-box 独立实验失败：$detail")
+                        appendRuntimeLog("sing-box 独立实验失败：$detail")
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "sing-box 实验失败：${error.message ?: error.javaClass.simpleName}"
@@ -461,7 +461,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
-                                appendMihomoLog("GitHub 回执状态刷新：\n$message")
+                                appendRuntimeLog("GitHub 回执状态刷新：\n$message")
                                 isEnabled = true
                             }
                         }
