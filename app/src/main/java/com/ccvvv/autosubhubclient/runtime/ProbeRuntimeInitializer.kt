@@ -195,7 +195,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         return entries.mapNotNull { entry ->
             val pid = entry.name.toIntOrNull() ?: return@mapNotNull null
             val commandLine = readCommandLine(pid) ?: return@mapNotNull null
-            val args = commandLine.split('\\u0000').filter { it.isNotEmpty() }
+            val args = commandLine.split('\u0000').filter { it.isNotEmpty() }
             val hasBinary = args.any { it == binaryPath }
             val config = args.firstOrNull { it.startsWith(probePrefix) && it.endsWith(".yaml") }
             if (!hasBinary || config == null || "-f" !in args) return@mapNotNull null
@@ -207,7 +207,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
 
     private fun isSameLegacyProcess(pid: Int, binaryPath: String, probePrefix: String): Boolean {
         val commandLine = readCommandLine(pid) ?: return false
-        val args = commandLine.split('\\u0000').filter { it.isNotEmpty() }
+        val args = commandLine.split('\u0000').filter { it.isNotEmpty() }
         return args.any { it == binaryPath } &&
             args.any { it.startsWith(probePrefix) && it.endsWith(".yaml") } && "-f" in args
     }
