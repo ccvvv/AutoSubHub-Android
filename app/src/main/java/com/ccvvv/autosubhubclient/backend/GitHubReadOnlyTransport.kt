@@ -177,7 +177,10 @@ class GitHubReadOnlyTransport(
      * immutable processed/<sha>.json record. Local flags are never treated as proof.
      */
     /** Loads the single complete, hash-verified local candidate snapshot without network access. */
-    fun loadLatestLocalCandidateSnapshot(workspace: File): CandidateSubscriptionBundle {
+    fun loadLatestLocalCandidateSnapshot(
+        workspace: File,
+        allowMissingNodeIdsForExperiment: Boolean = false
+    ): CandidateSubscriptionBundle {
         val directory = File(workspace, "current")
         require(directory.isDirectory) { "未找到本地快照，请先下载待测池快照" }
         val yamlFile = File(directory, "subscription.yaml")
@@ -202,7 +205,10 @@ class GitHubReadOnlyTransport(
         val expectedHash = Regex("""\"candidate_sha256\"\s*:\s*\"([a-fA-F0-9]{64})\"""")
             .find(text)?.groupValues?.getOrNull(1)?.lowercase()
         require(expectedHash == hash) { "本地快照校验失败，请重新下载" }
-        NodeIdentity.validateManifest(parsed)
+        // Production callers keep strict canonical identity validation. The isolated
+        // sing-box experiment may read legacy manifests and derive experiment-only IDs
+        // from the matching proxy configuration; it must never alter production receipts.
+        if (!allowMissingNodeIdsForExperiment) NodeIdentity.validateManifest(parsed)
         val count = parsed.optJSONArray("nodes")?.length() ?: 0
         require(count > 0) { "本地快照没有待测速节点，请重新下载" }
         val candidateCommit = sha1(yaml)
