@@ -1,146 +1,116 @@
 package com.ccvvv.autosubhubclient.runtime
 
 import android.content.Context
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.LinkProperties
-import android.net.ConnectivityManager
-import android.os.Build
-import io.nekohasekai.libbox.*
+import org.json.JSONObject
 import java.io.File
-import java.net.NetworkInterface as JNetworkInterface
-import java.util.Locale
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
- * Minimal in-process libbox runner for isolated per-node probes.
- * It deliberately exposes only a loopback mixed inbound and never creates a VPN/TUN.
+ * Runs the official Android ARM64 sing-box CLI binary as an isolated child process.
+ * Each worker owns one manager/process, avoiding libbox's process-global SetupOptions.
  */
-class SingBoxCoreManager(context: Context, sessionId: String = UUID.randomUUID().toString()) {
+class SingBoxCoreManager(
+    context: Context,
+    sessionId: String = UUID.randomUUID().toString()
+) {
     private val app = context.applicationContext
     private val safeSessionId = sessionId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
         .also { require(it.isNotBlank()) { "sing-box session ID 不能为空" } }
     private val baseDir = File(File(app.filesDir, "singbox-probe"), safeSessionId).apply { mkdirs() }
-    private val workDir = File(baseDir, "work").apply { mkdirs() }
-    private val tempDir = File(baseDir, "tmp").apply { mkdirs() }
-    private var commandServer: CommandServer? = null
+    private val configFile = File(baseDir, "config.json")
+    private val logFile = File(baseDir, "sing-box.log")
+    private var process: Process? = null
+
+    val executable: File
+        get() {
+            val target = File(app.filesDir, "sing-box/sing-box-android-arm64")
+            if (!target.isFile || target.length() == 0L) {
+                target.parentFile?.mkdirs()
+                app.assets.open("sing-box-android-arm64").use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            check(target.setExecutable(true, true) || target.canExecute()) { "无法设置 sing-box 可执行权限" }
+            return target
+        }
 
     @Synchronized
-    fun start(configJson: String) {
-        check(commandServer == null) { "sing-box 核心已经运行" }
-        Libbox.setup(SetupOptions().apply {
-            basePath = baseDir.absolutePath
-            workingPath = workDir.absolutePath
-            tempPath = tempDir.absolutePath
-            logMaxLines = 500
-            debug = false
-            appVersion = "AutoSubHub"
-            appMarketingVersion = "sing-box-probe"
-        })
-        val platform = ProbePlatformInterface(app)
-        val handler = object : CommandServerHandler {
-            override fun serviceStop() {}
-            override fun serviceReload() {}
-            override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus()
-            override fun setSystemProxyEnabled(enabled: Boolean) {}
-            override fun triggerNativeCrash() { throw UnsupportedOperationException("disabled") }
-            override fun writeDebugMessage(message: String?) {}
-            override fun connectSSHAgent(): Int = -1
+    fun start(configJson: String, listenPort: Int) {
+        check(process == null) { "sing-box 核心已经运行" }
+        require(listenPort in 1024..65535) { "sing-box 监听端口无效" }
+        val config = JSONObject(configJson)
+        val inbounds = config.optJSONArray("inbounds") ?: error("sing-box 配置缺少 inbounds")
+        require((0 until inbounds.length()).any {
+            inbounds.getJSONObject(it).optInt("listen_port", -1) == listenPort
+        }) { "sing-box 配置监听端口与测速端口不一致" }
+        configFile.writeText(config.toString(2))
+
+        val binary = executable
+        val checkLog = File(baseDir, "check.log")
+        val checkProcess = ProcessBuilder(
+            "/system/bin/linker64", binary.absolutePath,
+            "-D", baseDir.absolutePath, "check", "-c", configFile.absolutePath
+        ).directory(baseDir).redirectErrorStream(true).redirectOutput(checkLog).start()
+        if (!checkProcess.waitFor(20, TimeUnit.SECONDS)) {
+            stopProcess(checkProcess)
+            throw IllegalStateException("sing-box 配置校验超时")
         }
-        val server = CommandServer(handler, platform)
+        if (checkProcess.exitValue() != 0) {
+            throw IllegalStateException("sing-box 配置校验失败：${checkLog.readText().take(2500)}")
+        }
+
+        val started = ProcessBuilder(
+            "/system/bin/linker64", binary.absolutePath,
+            "-D", baseDir.absolutePath, "run", "-c", configFile.absolutePath
+        ).directory(baseDir).redirectErrorStream(true).redirectOutput(logFile).start()
+        process = started
         try {
-            server.start()
-            server.startOrReloadService(configJson, OverrideOptions())
-            commandServer = server
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            var last: Exception? = null
+            while (System.nanoTime() < deadline) {
+                check(started.isAlive) {
+                    "sing-box 进程提前退出：${logFile.takeIf { it.isFile }?.readText()?.take(2500).orEmpty()}"
+                }
+                try {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress("127.0.0.1", listenPort), 300)
+                    }
+                    return
+                } catch (error: Exception) {
+                    last = error
+                    Thread.sleep(100)
+                }
+            }
+            throw IllegalStateException("sing-box mixed 入站监听启动超时", last)
         } catch (error: Exception) {
-            runCatching { server.closeService() }
-            server.close()
-            throw IllegalStateException("sing-box 启动/加载配置失败：${error.message}", error)
+            stop()
+            throw error
         }
     }
 
     @Synchronized
     fun stop() {
-        val server = commandServer ?: return
-        commandServer = null
-        runCatching { server.closeService() }
-        server.close()
+        val running = process ?: return
+        process = null
+        stopProcess(running)
     }
 
     @Synchronized
-    fun isRunning(): Boolean = commandServer != null
-}
+    fun isRunning(): Boolean = process?.isAlive == true
 
-/** Android platform bridge for a no-TUN, loopback-only outbound probe. */
-private class ProbePlatformInterface(private val context: Context) : PlatformInterface {
-    override fun localDNSTransport(): LocalDNSTransport? = null
-    override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
-    override fun autoDetectInterfaceControl(fd: Int) {}
-    override fun openTun(options: TunOptions): Int = error("sing-box probe does not use TUN")
-    override fun findConnectionOwner(ipProtocol: Int, sourceAddress: String, sourcePort: Int,
-        destinationAddress: String, destinationPort: Int): ConnectionOwner =
-        error("connection owner lookup is not used by probe")
-    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {}
-    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {}
-    override fun getInterfaces(): NetworkInterfaceIterator {
-        val values = mutableListOf<io.nekohasekai.libbox.NetworkInterface>()
-        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        for (network: Network in connectivity.allNetworks) {
-            val lp: LinkProperties = connectivity.getLinkProperties(network) ?: continue
-            val caps: NetworkCapabilities = connectivity.getNetworkCapabilities(network) ?: continue
-            val name = lp.interfaceName ?: continue
-            val systemInterface = runCatching { JNetworkInterface.getByName(name) }.getOrNull() ?: continue
-            val item = io.nekohasekai.libbox.NetworkInterface().apply {
-                this.name = name
-                index = systemInterface.index
-                mtu = runCatching { systemInterface.mtu }.getOrDefault(1500)
-                addresses = ProbeStringIterator(systemInterface.interfaceAddresses.map {
-                    "${it.address.hostAddress}/${it.networkPrefixLength}"
-                })
-                dnsServer = ProbeStringIterator(lp.dnsServers.mapNotNull { it.hostAddress })
-                gateway = ProbeStringIterator(lp.routes.filter { it.destination.prefixLength == 0 }
-                    .mapNotNull { it.gateway?.hostAddress })
-                type = when {
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Libbox.InterfaceTypeEthernet
-                    else -> Libbox.InterfaceTypeOther
+    private fun stopProcess(target: Process) {
+        if (target.isAlive) {
+            target.destroy()
+            if (!target.waitFor(2, TimeUnit.SECONDS)) {
+                target.destroyForcibly()
+                check(target.waitFor(3, TimeUnit.SECONDS) && !target.isAlive) {
+                    "sing-box 进程无法确认退出"
                 }
-                metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                flags = 0
             }
-            values.add(item)
         }
-        return object : NetworkInterfaceIterator {
-            private val iterator = values.iterator()
-            override fun hasNext(): Boolean = iterator.hasNext()
-            override fun next(): io.nekohasekai.libbox.NetworkInterface = iterator.next()
-        }
+        check(!target.isAlive) { "sing-box 进程仍在运行" }
     }
-    override fun underNetworkExtension(): Boolean = false
-    override fun includeAllNetworks(): Boolean = false
-    override fun readWIFIState(): WIFIState? = null
-    override fun clearDNSCache() {}
-    override fun sendNotification(notification: Notification) {}
-    override fun cancelNotification(identifier: String, typeID: Int) {}
-    override fun startNeighborMonitor(listener: NeighborUpdateListener) {}
-    override fun closeNeighborMonitor(listener: NeighborUpdateListener) {}
-    override fun registerMyInterface(name: String) {}
-    override fun usePlatformShell(): Boolean = false
-    override fun checkPlatformShell() {}
-    override fun openShellSession(user: PlatformUser?, command: String?, environ: StringIterator?,
-        term: String?, rows: Int, cols: Int): ShellSession = error("shell unavailable in probe")
-    override fun lookupUser(username: String?): PlatformUser = error("user lookup unavailable in probe")
-    override fun lookupSFTPServer(): String = error("SFTP unavailable in probe")
-    override fun readSystemSSHHostKey(): String = error("SSH unavailable in probe")
-    override fun tailscaleHostname(): String = "AutoSubHub"
-    override fun usePlatformBridge(): Boolean = false
-    override fun createBridge(options: BridgeOptions?): BridgeSession = error("bridge unavailable in probe")
-}
-
-private class ProbeStringIterator(values: List<String>) : StringIterator {
-    private val iterator = values.iterator()
-    override fun len(): Int = 0
-    override fun hasNext(): Boolean = iterator.hasNext()
-    override fun next(): String = iterator.next()
 }
