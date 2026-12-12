@@ -63,7 +63,7 @@ class TaskStore(context: Context) : SQLiteOpenHelper(
                 remote_revision TEXT,
                 verified_at INTEGER,
                 complete_bundle_verified INTEGER NOT NULL DEFAULT 0,
-                requested_concurrency INTEGER NOT NULL DEFAULT 50
+                requested_concurrency INTEGER NOT NULL DEFAULT 20
             )""".trimIndent()
         )
         db.execSQL(
@@ -129,7 +129,7 @@ class TaskStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    /** Backward-compatible task creation; default concurrency is frozen at 50. */
+    /** Backward-compatible task creation; default concurrency is frozen at 20. */
     fun createTask(taskId: String, now: Long = System.currentTimeMillis()) {
         createTaskWithConcurrency(taskId, DEFAULT_PROBE_CONCURRENCY, now)
     }
@@ -139,7 +139,7 @@ class TaskStore(context: Context) : SQLiteOpenHelper(
         require(taskId.matches(Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")))
         require(taskId != "." && taskId != "..")
         require(requestedConcurrency in MIN_PROBE_CONCURRENCY..MAX_PROBE_CONCURRENCY) {
-            "Probe concurrency must be between 1 and 300"
+            "Probe concurrency must be between 1 and 20"
         }
         val values = ContentValues().apply {
             put("task_id", taskId)
