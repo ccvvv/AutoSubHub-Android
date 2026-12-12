@@ -65,6 +65,23 @@ object SingBoxBatchConfigBuilder {
             }
         }
         unsupported.keys.forEach { converted.remove(it) }
+        val detourByName = proxyMapByName.mapValues { (_, proxy) ->
+            proxy["dialer-proxy"]?.toString()?.trim().orEmpty()
+        }
+        converted.keys.toList().forEach { startName ->
+            val visited = mutableSetOf<String>()
+            var current = startName
+            while (current in converted) {
+                if (!visited.add(current)) {
+                    unsupported[startName] = "dialer-proxy 存在循环依赖"
+                    converted.remove(startName)
+                    break
+                }
+                val next = detourByName[current].orEmpty()
+                if (next.isBlank() || next !in converted) break
+                current = next
+            }
+        }
         var removedDependent: Boolean
         do {
             removedDependent = false
