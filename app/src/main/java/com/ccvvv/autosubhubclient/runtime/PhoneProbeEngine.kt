@@ -60,10 +60,20 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             nodeId to security
         }
         val names = ArrayList<String>()
-        for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name").trim())
-        require(names.isNotEmpty() && names.all { it.isNotEmpty() } && names.toSet().size == names.size) {
-            "manifest 节点名称为空或规范化后重复"
+        val mihomoNamesByCanonical = LinkedHashMap<String, String>()
+        for (i in 0 until nodeArray.length()) {
+            val rawName = nodeArray.getJSONObject(i).getString("name")
+            val canonicalName = rawName.trim()
+            require(canonicalName.isNotEmpty()) { "manifest 节点名称为空" }
+            require(mihomoNamesByCanonical.put(canonicalName, rawName) == null) {
+                "manifest 节点名称规范化后重复：$canonicalName"
+            }
+            names.add(canonicalName)
         }
+        require(names.isNotEmpty()) { "manifest 节点列表为空" }
+        // Mihomo must see and be addressed by the exact raw proxy name from YAML.
+        // Canonical names remain the internal keys used by the receipt and identity maps.
+        val mihomoNames = names.map { mihomoNamesByCanonical.getValue(it) }
         // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
         val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
         val namesById = ids.entries.associate { (name, id) -> id to name }
@@ -75,7 +85,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val secret = UUID.randomUUID().toString().replace("-", "")
         val config = File(dir, "probe-$task.yaml")
         val log = File(dir, "probe-$task.log")
-        config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
+        config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), mihomoNames, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         // Mihomo delay checks use the configured node worker concurrency without a separate cap.
@@ -239,11 +249,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             // five-address delay checks; all configured node workers may run concurrently.
             runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                val mihomoName = mihomoNamesByCanonical.getValue(name)
+                val runtimeSelection = select(api, secret, selector, mihomoName, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 stageStart = System.nanoTime()
-                val delayResult = testDelay(api, secret, name)
+                val delayResult = testDelay(api, secret, mihomoName)
                 stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 row.put("delay_test", delayResult)
                 if (delayResult.optString("status") == "passed") {
@@ -271,7 +282,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             )
             runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
+                val runtimeSelection = select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
                 appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
@@ -349,7 +360,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val streamSecret = UUID.randomUUID().toString().replace("-", "")
                 val streamConfig = File(dir, "probe-$task-stream.yaml")
                 val streamLog = File(dir, "probe-$task-stream.log")
-                streamConfig.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), streamNames, streamWorkers, streamApiPort, streamBasePort, streamSecret))
+                streamConfig.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), streamNames.map { mihomoNamesByCanonical.getValue(it) }, streamWorkers, streamApiPort, streamBasePort, streamSecret))
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
                 try {
@@ -364,7 +375,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
-                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), name, proxyRecords.getValue(name).type)
+                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
