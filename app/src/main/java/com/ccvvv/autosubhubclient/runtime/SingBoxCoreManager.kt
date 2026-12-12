@@ -10,14 +10,17 @@ import io.nekohasekai.libbox.*
 import java.io.File
 import java.net.NetworkInterface as JNetworkInterface
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Minimal in-process libbox runner for isolated per-node probes.
  * It deliberately exposes only a loopback mixed inbound and never creates a VPN/TUN.
  */
-class SingBoxCoreManager(context: Context) {
+class SingBoxCoreManager(context: Context, sessionId: String = UUID.randomUUID().toString()) {
     private val app = context.applicationContext
-    private val baseDir = File(app.filesDir, "singbox-probe").apply { mkdirs() }
+    private val safeSessionId = sessionId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+        .also { require(it.isNotBlank()) { "sing-box session ID 不能为空" } }
+    private val baseDir = File(File(app.filesDir, "singbox-probe"), safeSessionId).apply { mkdirs() }
     private val workDir = File(baseDir, "work").apply { mkdirs() }
     private val tempDir = File(baseDir, "tmp").apply { mkdirs() }
     private var commandServer: CommandServer? = null
