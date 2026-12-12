@@ -46,9 +46,20 @@ object SingBoxConfigConverter {
                     }
                     val opts = proxy["plugin-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
                     outbound.put("plugin", if (plugin == "obfs-local") "obfs-local" else "v2ray-plugin")
-                    val pluginOpts = opts.entries
-                        .filter { it.key != null && it.value != null }
-                        .joinToString(";") { (key, value) -> "${key}=${value}" }
+                    val pluginOpts = when (plugin) {
+                        "obfs-local" -> buildList {
+                            add("obfs=${opts["mode"]?.toString()?.takeIf { it.isNotBlank() } ?: "http"}")
+                            (opts["host"] ?: opts["obfs-host"])?.toString()
+                                ?.takeIf { it.isNotBlank() }?.let { add("obfs-host=$it") }
+                        }.joinToString(";")
+                        "v2ray-plugin" -> buildList {
+                            add("mode=${opts["mode"]?.toString()?.takeIf { it.isNotBlank() } ?: "websocket"}")
+                            opts["host"]?.toString()?.takeIf { it.isNotBlank() }?.let { add("host=$it") }
+                            opts["path"]?.toString()?.takeIf { it.isNotBlank() }?.let { add("path=$it") }
+                            if (truth(opts["tls"])) add("tls")
+                        }.joinToString(";")
+                        else -> ""
+                    }
                     if (pluginOpts.isNotBlank()) outbound.put("plugin_opts", pluginOpts)
                 }
             }
