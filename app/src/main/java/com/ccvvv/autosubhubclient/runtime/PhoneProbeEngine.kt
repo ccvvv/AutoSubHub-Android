@@ -686,27 +686,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, streamNames.size)
-                val streamApiPort = ServerSocket(0).use { it.localPort }
-                val streamBasePort = reservePorts(streamWorkers, streamApiPort)
-                val streamSecret = UUID.randomUUID().toString().replace("-", "")
-                val streamConfig = File(dir, "probe-$task-stream.yaml")
-                val streamLog = File(dir, "probe-$task-stream.log")
-                streamConfig.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), streamNames.map { mihomoNamesByCanonical.getValue(it) }, streamWorkers, streamApiPort, streamBasePort, streamSecret))
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
                 try {
-                    process = ProcessBuilder("/system/bin/linker64", core.executable.absolutePath, "-d", dir.absolutePath, "-f", streamConfig.absolutePath)
-                        .directory(dir).redirectErrorStream(true).redirectOutput(streamLog).start()
-                    val streamApi = "http://127.0.0.1:$streamApiPort"
-                    waitApi(streamApi, streamSecret, process!!)
                     streamNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
                             name to streamPool.submit(Callable {
                                 val streamStarted = System.nanoTime()
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
-                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
-                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
+                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
+                                val selector = builtConfig!!.selectorTags[worker]
+                                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
@@ -765,16 +756,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                    try {
-                        stopExecutor(streamPool)
-                    } finally {
-                        try {
-                            stopProcess(process)
-                        } finally {
-                            process = null
-                            streamConfig.delete()
-                        }
-                    }
+                    stopExecutor(streamPool)
                 }
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
@@ -817,11 +799,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             try {
                 stopExecutor(pool)
             } finally {
-                try {
-                    stopProcess(process)
-                } finally {
-                    config.delete()
-                }
+                singBoxCore?.stop()
             }
         }
     }
