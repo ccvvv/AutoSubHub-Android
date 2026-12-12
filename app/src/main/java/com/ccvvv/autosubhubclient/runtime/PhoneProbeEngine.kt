@@ -10,7 +10,6 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
@@ -27,7 +26,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
+/** Native phone probe with config identity, Mihomo selection, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
@@ -334,8 +333,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3)
-                    .put("exit_ip_retry_interval_ms", 1000)
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -619,7 +616,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
 
             // Stage 3: application sites; a node failing the 3-of-9 gate is
-            // removed here and never reaches streaming, exit-IP, or download.
+            // removed here and never reaches streaming or download.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -703,21 +700,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             }
 
-            // Stage 5: check public egress IP only for nodes passing all prior gates.
+            // Stage 5: final 5 MiB transfer gate; only nodes passing streaming reach download.
             val streamingPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
-            runBatchStage(streamingPassedNames, "出口IP", 72, 84, "exit_ip_stage") { name, _, proxy, row, stageTimes ->
-                val exitResult = checkExitIp(proxy)
-                row.put("exit_ip_check", exitResult)
-                if (exitResult.optString("status") == "passed") {
-                    row.put("status", "exit_ip_passed")
-                } else {
-                    row.put("status", "failed").put("failure_stage", "exit_ip")
-                }
-            }
-
-            // Stage 6: final 5 MiB transfer gate; null/missing speed is a failure.
-            val exitIpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "exit_ip_passed" }
-            runBatchStage(exitIpPassedNames, "下载测速", 84, 100, "download_stage") { name, _, proxy, row, stageTimes ->
+            runBatchStage(streamingPassedNames, "下载测速", 72, 100, "download_stage") { name, _, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
                 val transferBytes = 5242880L
                 row.put("download_probe_bytes", transferBytes)
@@ -773,7 +758,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
-                .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                     .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -1058,65 +1042,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("error_message", e.message.orEmpty().take(400))
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         }
-    }
-
-    /** Proves that an HTTP request through this node's listener returns a public egress IP. */
-    private fun checkExitIp(proxy: Proxy): JSONObject {
-        val started = System.nanoTime()
-        var lastError: Exception? = null
-        repeat(3) { attemptIndex ->
-            var active: HttpURLConnection? = null
-            try {
-                // Always use the worker's Mihomo listener; there is deliberately no DIRECT fallback.
-                val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
-                active = c
-                c.connectTimeout = 5000
-                c.readTimeout = 5000
-                c.setRequestProperty("User-Agent", "AutoSubHub-Exit-Check/1.0")
-                val code = c.responseCode
-                check(code == 200) { "出口 IP 检查 HTTP $code" }
-                val body = c.inputStream.use { String(bounded(it, 16 * 1024), Charsets.UTF_8) }
-                val ip = Regex("(?m)^ip=([0-9a-fA-F:.]+)$").find(body)?.groupValues?.getOrNull(1)
-                    ?: error("Cloudflare trace 响应中没有有效 ip 字段")
-                check(isPublicExitIp(ip)) { "Cloudflare trace 返回的不是有效公网 IP：$ip" }
-                return JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
-                    .put("exit_ip", ip).put("http_status", code)
-                    .put("attempt_count", attemptIndex + 1)
-                    .put("listener", "127.0.0.1 Mihomo mixed listener")
-                    .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-            } catch (e: Exception) {
-                lastError = e
-            } finally {
-                active?.disconnect()
-            }
-            if (attemptIndex < 2) Thread.sleep(1000)
-        }
-        return JSONObject().put("status", "failed").put("attempt_count", 3)
-            .put("error_type", lastError?.javaClass?.simpleName ?: "UnknownError")
-            .put("error_message", lastError?.message.orEmpty().take(400))
-            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-    }
-
-    /** Reject private, loopback, link-local, multicast, reserved and documentation IP ranges. */
-    private fun isPublicExitIp(value: String): Boolean {
-        val address = try { InetAddress.getByName(value) } catch (_: Exception) { return false }
-        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-            address.isSiteLocalAddress || address.isMulticastAddress) return false
-        val bytes = address.address.map { it.toInt() and 0xff }
-        if (bytes.size == 4) {
-            val a = bytes[0]; val b = bytes[1]; val c = bytes[2]
-            if (a == 0 || a == 10 || a == 127 || a >= 224 ||
-                (a == 100 && b in 64..127) ||
-                (a == 169 && b == 254) ||
-                (a == 172 && b in 16..31) ||
-                (a == 192 && (b == 168 || b == 0 && c == 2)) ||
-                (a == 198 && (b == 18 || b == 19 || b == 51 && c == 100)) ||
-                (a == 203 && b == 0 && c == 113)) return false
-        } else if (bytes.size == 16) {
-            if ((bytes[0] and 0xfe) == 0xfc ||
-                bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8) return false
-        } else return false
-        return true
     }
 
     private fun checkStreaming(name: String, target: String, proxy: Proxy): JSONObject {
