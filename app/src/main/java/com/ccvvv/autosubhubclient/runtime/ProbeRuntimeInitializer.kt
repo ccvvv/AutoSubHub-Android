@@ -72,10 +72,10 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         val legacyDir = File(filesDir, "mihomo")
         if (legacyDir.exists()) {
             require(legacyDir.isDirectory && !java.nio.file.Files.isSymbolicLink(legacyDir.toPath())) {
-                "旧版 sing-box 迁移目录不是安全的文件夹"
+                "旧版 Mihomo 目录不是安全的文件夹"
             }
             val legacyBinary = File(legacyDir, "mihomo").canonicalPath
-            val legacyPrefix = legacyDir.canonicalPath + File.separator + "probe-"
+            val legacyPrefix = legacyDir.canonicalPath + File.separator
             val legacyTargets = findOrphanLegacyProcesses(legacyBinary, legacyPrefix)
             legacyTargets.forEach { (pid, commandLine) ->
                 val current = readCommandLine(pid)
