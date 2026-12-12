@@ -38,4 +38,4 @@ To run an individual JVM test class, use its fully qualified name:
 - Keep README content focused on subscription users: links, artifact distinctions, public-credential warning, verified environment, and known limitations.
 - Put implementation details, test commands, pipeline boundaries, idempotency, and lifecycle-statistics definitions in this guide or [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Extend [docs/TERMUX_PROBE.md](docs/TERMUX_PROBE.md) for Termux-specific operational instructions; do not move those details into README.
-- If a device, Android, Termux, or Mihomo version is not supported by an actual test record, write “Please author fill in” rather than guessing.
+- If a device, Android, Termux, or sing-box version is not supported by an actual test record, write “Please author fill in” rather than guessing.
