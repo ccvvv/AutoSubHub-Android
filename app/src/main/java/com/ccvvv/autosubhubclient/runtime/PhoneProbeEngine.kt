@@ -182,7 +182,20 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     })
                 }
-                futures.forEach { it.get() }
+                try {
+                    futures.forEach { it.get() }
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    // An infrastructure failure invalidates the whole stage. Stop queued
+                    // work instead of allowing other workers to keep hammering Mihomo.
+                    futures.forEach { it.cancel(true) }
+                    val cause = e.cause ?: e
+                    if (cause is ProbeInfrastructureException) throw cause
+                    throw ProbeInfrastructureException("测速阶段工作线程异常，已取消同阶段剩余任务", cause)
+                } catch (e: InterruptedException) {
+                    futures.forEach { it.cancel(true) }
+                    Thread.currentThread().interrupt()
+                    throw ProbeInfrastructureException("测速阶段等待被中断，已取消同阶段剩余任务", e)
+                }
             }
 
             // Stage 1: finish TCP preflight for the complete manifest before any node
