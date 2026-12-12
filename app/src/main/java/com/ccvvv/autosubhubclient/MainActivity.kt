@@ -439,7 +439,7 @@ class MainActivity : Activity() {
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
         addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
         val concurrencyLabel = TextView(this).apply {
-            text = "测速并发（1～20）"
+            text = "TCP 预检测并发（1～300）"
             textSize = 16f
             setPadding(0, padding, 0, padding / 3)
         }
@@ -447,25 +447,25 @@ class MainActivity : Activity() {
         val concurrencyInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
-            hint = "默认 20"
-            setText(preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY).toString())
+            hint = "默认 300，仅影响 TCP 预检测"
+            setText(preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY).coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY).toString())
         }
         root.addView(concurrencyInput)
         val concurrencyStatus = TextView(this).apply {
             textSize = 12f
-            text = "当前设置：" + preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
+            text = "当前设置：" + preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY).coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
         }
         root.addView(concurrencyStatus)
         root.addView(Button(this).apply {
             text = "保存并发设置"
             setOnClickListener {
                 val value = concurrencyInput.text.toString().toIntOrNull()
-                if (value == null || value !in MIN_PROBE_CONCURRENCY..MAX_PROBE_CONCURRENCY) {
-                    concurrencyStatus.text = "请输入 1～20 之间的整数"
+                if (value == null || value !in MIN_TCP_PROBE_CONCURRENCY..MAX_TCP_PROBE_CONCURRENCY) {
+                    concurrencyStatus.text = "请输入 1～300 之间的整数"
                     return@setOnClickListener
                 }
-                preferences.edit().putInt(KEY_PROBE_CONCURRENCY, value).apply()
-                concurrencyStatus.text = "已保存：" + value + " 个并发任务（新任务读取此设置）"
+                preferences.edit().putInt(KEY_TCP_PROBE_CONCURRENCY, value).apply()
+                concurrencyStatus.text = "已保存：TCP 并发 " + value + "（仅用于 TCP 预检测）"
                 Toast.makeText(this@MainActivity, "并发设置已保存", Toast.LENGTH_SHORT).show()
             }
         })
@@ -536,20 +536,21 @@ class MainActivity : Activity() {
                     probeStatus.text = "后端配置错误：${error.message}"
                     return@setOnClickListener
                 }
-                val workers = preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
-                    .coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
+                val workers = DEFAULT_PROBE_CONCURRENCY
+                val tcpWorkers = preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY)
+                    .coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
                 isEnabled = false
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；9 个应用站点（至少 3 个通过）+ 六项流媒体（至少 1 项通过）+ 5 MiB 下载（至少 500 KB/s）")
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
                         appendMihomoLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
-                        val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers) { progress ->
+                        val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers, tcpWorkers) { progress ->
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
@@ -763,9 +764,10 @@ class MainActivity : Activity() {
 
     companion object {
         private const val KEY_BACKEND_URL = "backend_url"
-        private const val KEY_PROBE_CONCURRENCY = "probe_concurrency"
+        private const val KEY_TCP_PROBE_CONCURRENCY = "tcp_probe_concurrency"
+        private const val DEFAULT_TCP_PROBE_CONCURRENCY = 300
+        private const val MIN_TCP_PROBE_CONCURRENCY = 1
+        private const val MAX_TCP_PROBE_CONCURRENCY = 300
         private const val DEFAULT_PROBE_CONCURRENCY = 20
-        private const val MIN_PROBE_CONCURRENCY = 1
-        private const val MAX_PROBE_CONCURRENCY = 20
     }
 }
