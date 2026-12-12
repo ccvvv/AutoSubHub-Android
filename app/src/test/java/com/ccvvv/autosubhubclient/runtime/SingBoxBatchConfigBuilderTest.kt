@@ -26,8 +26,25 @@ class SingBoxBatchConfigBuilderTest {
         assertEquals(2, firstSelector.getJSONArray("outbounds").length())
         assertEquals("api-secret", config.getJSONObject("experimental")
             .getJSONObject("clash_api").getString("secret"))
+        val smokeNodes = listOf(
+            node("smoke-ss", 443),
+            mapOf(
+                "name" to "smoke-v2ray-plugin", "type" to "ss", "server" to "example.com",
+                "port" to 443, "cipher" to "aes-128-gcm", "password" to "secret",
+                "plugin" to "v2ray-plugin",
+                "plugin-opts" to mapOf("mode" to "websocket", "host" to "cdn.example.com", "path" to "/ws")
+            ),
+            mapOf(
+                "name" to "smoke-obfs-local", "type" to "ss", "server" to "example.com",
+                "port" to 443, "cipher" to "aes-128-gcm", "password" to "secret",
+                "plugin" to "obfs-local",
+                "plugin-opts" to mapOf("mode" to "http", "host" to "cdn.example.com")
+            ),
+            mapOf("name" to "smoke-socks5", "type" to "socks5", "server" to "example.com", "port" to 1080),
+            mapOf("name" to "smoke-http", "type" to "http", "server" to "example.com", "port" to 8080)
+        )
         val smokeConfig = SingBoxBatchConfigBuilder.build(
-            listOf(node("smoke-node", 443)), 1, 19090, 20000, "smoke-secret"
+            smokeNodes, 2, 19090, 20000, "smoke-secret"
         ).config!!
         val output = File("build/singbox-batch-smoke.json")
         check(output.parentFile?.let { it.mkdirs() || it.isDirectory } == true)
