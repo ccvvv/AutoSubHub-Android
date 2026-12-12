@@ -42,7 +42,7 @@ object SingBoxConfigConverter {
                 val plugin = proxy["plugin"]?.toString()?.trim().orEmpty()
                 if (plugin.isNotEmpty()) {
                     require(plugin == "obfs-local" || plugin == "v2ray-plugin") {
-                        "sing-box 实验暂不支持 Shadowsocks 插件：$plugin"
+                        "sing-box 暂不支持 Shadowsocks 插件：$plugin"
                     }
                     val opts = proxy["plugin-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
                     outbound.put("plugin", if (plugin == "obfs-local") "obfs-local" else "v2ray-plugin")
@@ -95,7 +95,7 @@ object SingBoxConfigConverter {
                 proxy["congestion-controller"]?.toString()?.let { outbound.put("congestion_control", it) }
                 proxy["udp-relay-mode"]?.toString()?.let { outbound.put("udp_relay_mode", it) }
             }
-            else -> throw IllegalArgumentException("sing-box 实验不支持该节点协议：$type（$name）")
+            else -> throw IllegalArgumentException("sing-box 暂不支持该节点协议：$type（$name）")
         }
 
         val inbound = JSONObject()
@@ -145,7 +145,7 @@ object SingBoxConfigConverter {
                 outbound.put("transport", JSONObject().put("type", "grpc")
                     .put("service_name", opts["grpc-service-name"]?.toString().orEmpty()))
             }
-            else -> throw IllegalArgumentException("sing-box 实验暂不支持传输类型：$network")
+            else -> throw IllegalArgumentException("sing-box 暂不支持传输类型：$network")
         }
     }
 
