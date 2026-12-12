@@ -77,6 +77,20 @@ class SingBoxConfigConverterTest {
         assertEquals("mode=websocket;host=cdn.example.com;path=/ws", outbound.getString("plugin_opts"))
     }
 
+    @Test fun mapsObfsLocalOptionsToSingBoxSyntax() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "ss-obfs", "type" to "ss", "server" to "example.com",
+                "port" to 443, "cipher" to "aes-128-gcm", "password" to "secret",
+                "plugin" to "obfs-local",
+                "plugin-opts" to mapOf("mode" to "http", "host" to "cdn.example.com")
+            ), 2090
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("obfs-local", outbound.getString("plugin"))
+        assertEquals("obfs=http;obfs-host=cdn.example.com", outbound.getString("plugin_opts"))
+    }
+
     @Test fun doesNotEnableTlsForPlainVless() {
         val converted = SingBoxConfigConverter.convert(
             mapOf(
