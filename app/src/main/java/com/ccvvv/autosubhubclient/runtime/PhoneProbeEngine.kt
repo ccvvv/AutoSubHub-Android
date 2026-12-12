@@ -523,7 +523,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * failures abort the task so they are never recorded as a bad node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        // Test five independent endpoints; one successful endpoint is sufficient.
+        // Keep all five independent probes for diagnostics. One success is sufficient,
+        // so stop issuing further controller requests as soon as the gate is satisfied.
         val testUrls = linkedMapOf(
             "google" to "https://www.gstatic.com/generate_204",
             "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
@@ -534,51 +535,94 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val timeoutMs = 5000
         val checks = JSONObject()
         var bestDelay: Int? = null
-        testUrls.forEach { (key, testUrl) ->
+        for ((key, testUrl) in testUrls) {
             val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
             val encodedUrl = java.net.URLEncoder.encode(testUrl, "UTF-8")
-            val connection = try {
-                (URL("$api/proxies/$encodedName/delay?url=$encodedUrl&timeout=$timeoutMs")
-                    .openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 3000
-                    readTimeout = timeoutMs + 3000
-                    setRequestProperty("Authorization", "Bearer $secret")
-                    setRequestProperty("Connection", "keep-alive")
-                }
-            } catch (e: Exception) {
-                throw ProbeInfrastructureException("无法建立 Mihomo 延迟测试请求", e)
-            }
-            try {
-                val code = try { connection.responseCode }
-                catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试接口连接失败", e) }
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = try { stream?.use { bounded(it, 8192) } ?: ByteArray(0) }
-                catch (e: Exception) { throw ProbeInfrastructureException("读取 Mihomo 延迟测试响应失败", e) }
-                val detail = String(body, Charsets.UTF_8).take(500)
-                if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
-                    throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
-                }
-                if (code !in 200..299) {
-                    checks.put(key, JSONObject().put("status", "failed")
-                        .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
-                        .put("http_status", code).put("timeout_ms", timeoutMs)
-                        .put("test_url", testUrl).put("detail", detail))
-                } else {
-                    val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
-                    catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
-                    if (delay <= 0) {
-                        checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
-                            .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl))
-                    } else {
-                        checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
-                            .put("timeout_ms", timeoutMs).put("test_url", testUrl))
-                        if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
+            var completed = false
+            var lastTimeout: SocketTimeoutException? = null
+            for (attempt in 0..1) {
+                val connection = try {
+                    (URL("$api/proxies/$encodedName/delay?url=$encodedUrl&timeout=$timeoutMs")
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5000
+                        // Mihomo's URLTest timeout is 5s; allow controller scheduling and
+                        // response serialization time without changing the node test limit.
+                        readTimeout = 12000
+                        setRequestProperty("Authorization", "Bearer $secret")
+                        setRequestProperty("Connection", "close")
                     }
+                } catch (e: Exception) {
+                    throw ProbeInfrastructureException("无法建立 Mihomo 延迟测试请求", e)
                 }
-            } finally {
-                connection.disconnect()
+                try {
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream?.use { bounded(it, 8192) } ?: ByteArray(0)
+                    val detail = String(body, Charsets.UTF_8).take(500)
+                    if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
+                        throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
+                    }
+                    if (code !in 200..299) {
+                        checks.put(key, JSONObject().put("status", "failed")
+                            .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
+                            .put("http_status", code).put("timeout_ms", timeoutMs)
+                            .put("test_url", testUrl).put("detail", detail)
+                            .put("attempt_count", attempt + 1))
+                    } else {
+                        val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
+                            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
+                        if (delay <= 0) {
+                            checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
+                                .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl)
+                                .put("attempt_count", attempt + 1))
+                        } else {
+                            checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
+                                .put("timeout_ms", timeoutMs).put("test_url", testUrl)
+                                .put("attempt_count", attempt + 1))
+                            if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
+                        }
+                    }
+                    completed = true
+                    break
+                } catch (e: SocketTimeoutException) {
+                    lastTimeout = e
+                    if (attempt == 0) {
+                        Log.w("AutoSubHubProbe", "Mihomo delay API read timeout; retrying once node=$name url=$key")
+                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
+                        }
+                    }
+                } catch (e: ProbeInfrastructureException) {
+                    throw e
+                } catch (e: Exception) {
+                    var current: Throwable? = e
+                    var socketTimeout = false
+                    while (current != null) {
+                        if (current is SocketTimeoutException) { socketTimeout = true; break }
+                        current = current.cause
+                    }
+                    if (!socketTimeout) {
+                        throw ProbeInfrastructureException("Mihomo 延迟测试接口请求失败", e)
+                    }
+                    lastTimeout = e as? SocketTimeoutException
+                        ?: SocketTimeoutException(e.message ?: "Mihomo API read timeout").also { it.initCause(e) }
+                    if (attempt == 0) {
+                        Log.w("AutoSubHubProbe", "Mihomo delay API timeout; retrying once node=$name url=$key", e)
+                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
             }
+            if (!completed) {
+                throw ProbeInfrastructureException("Mihomo 延迟测试接口连续读取超时（单地址重试后仍失败）", lastTimeout)
+            }
+            if (bestDelay != null) break
         }
         val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
         val passed = passedCount >= 1
@@ -586,6 +630,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             .put("required_passes", 1).put("passed_count", passedCount)
             .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
             .put("checks", checks).put("test_urls", JSONObject(testUrls))
+            .put("tested_url_count", checks.length())
             .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
     }
 
