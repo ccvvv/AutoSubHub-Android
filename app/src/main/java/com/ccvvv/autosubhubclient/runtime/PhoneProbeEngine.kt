@@ -37,7 +37,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val manifest = JSONObject(bundle.manifestFile.readText())
         val nodeArray = manifest.getJSONArray("nodes")
         require(nodeArray.length() == bundle.candidateCount)
-        val ids = NodeIdentity.validateManifest(manifest)
+        // Use one canonical proxy-name key throughout the probe pipeline.
+        // CandidateProxyValidator trims YAML names; manifest names must be normalized
+        // here too, otherwise later getValue(name) lookups can fail on trailing spaces.
+        val rawIds = NodeIdentity.validateManifest(manifest)
+        val ids = LinkedHashMap<String, String>()
+        rawIds.forEach { (rawName, id) ->
+            val canonicalName = rawName.trim()
+            require(canonicalName.isNotEmpty()) { "manifest 节点名称为空" }
+            require(!ids.containsKey(canonicalName)) {
+                "manifest 节点名称规范化后重复：$canonicalName"
+            }
+            ids[canonicalName] = id
+        }
         val securityById = (0 until nodeArray.length()).associate { index ->
             val node = nodeArray.getJSONObject(index)
             val nodeId = node.getString("node_id")
@@ -48,8 +60,10 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             nodeId to security
         }
         val names = ArrayList<String>()
-        for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name"))
-        require(names.isNotEmpty() && names.toSet().size == names.size)
+        for (i in 0 until nodeArray.length()) names.add(nodeArray.getJSONObject(i).getString("name").trim())
+        require(names.isNotEmpty() && names.all { it.isNotEmpty() } && names.toSet().size == names.size) {
+            "manifest 节点名称为空或规范化后重复"
+        }
         // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
         val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
         val namesById = ids.entries.associate { (name, id) -> id to name }
