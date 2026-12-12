@@ -1,5 +1,6 @@
 package com.ccvvv.autosubhubclient.runtime
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +26,12 @@ class SingBoxBatchConfigBuilderTest {
         assertEquals(2, firstSelector.getJSONArray("outbounds").length())
         assertEquals("api-secret", config.getJSONObject("experimental")
             .getJSONObject("clash_api").getString("secret"))
+        val smokeConfig = SingBoxBatchConfigBuilder.build(
+            listOf(node("smoke-node", 443)), 1, 19090, 20000, "smoke-secret"
+        ).config!!
+        val output = File("build/singbox-batch-smoke.json")
+        check(output.parentFile?.mkdirs() != false)
+        output.writeText(smokeConfig.toString(2))
     }
 
     @Test fun unsupportedNodeIsReportedWithoutDiscardingSupportedNodes() {
