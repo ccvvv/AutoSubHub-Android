@@ -201,7 +201,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     tcpRowsById[id]?.optString("status") == "tcp_passed"
                 }
                 val runtimeRanges = runtimeIndexes.chunked(BATCH_SIZE)
-                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 Mihomo 真实代理阶段")
+                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 sing-box 真实代理阶段")
                 runtimeRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
@@ -274,7 +274,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     require(selectedRows.length() == indexes.size) {
                         "第 $batchNumber 批回执覆盖不完整：${selectedRows.length()}/${indexes.size}"
                     }
-                    // Persist each completed batch before releasing its temporary Mihomo files.
+                    // Persist each completed batch before releasing its temporary sing-box files.
                     atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
                     checkpoint.put("completed_runtime_batches", JSONArray((1..runtimeRanges.size).filter {
                         File(checkpointRoot, "runtime-batch-$it.json").isFile
@@ -527,7 +527,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     repeat(activeWorkers) { completion.take().get() }
                 } catch (e: java.util.concurrent.ExecutionException) {
                     // An infrastructure failure invalidates the whole stage. Stop queued
-                    // work instead of allowing other workers to keep hammering Mihomo.
+                    // work instead of allowing other workers to keep hammering sing-box.
                     futures.forEach { it.cancel(true) }
                     val cause = e.cause ?: e
                     if (cause is ProbeInfrastructureException) throw cause
@@ -557,7 +557,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     if (tcpResult.status == "failed") {
                         row.put("status", "failed").put("failure_stage", "tcp_preflight")
                     } else {
-                        // not_applicable (UDP/QUIC/chained) remains eligible for Mihomo proof.
+                        // not_applicable (UDP/QUIC/chained) remains eligible for sing-box proof.
                         row.put("status", "tcp_passed")
                     }
                     }
@@ -1005,7 +1005,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         repeat(3) { attemptIndex ->
             var active: HttpURLConnection? = null
             try {
-                // Always use the worker's Mihomo listener; there is deliberately no DIRECT fallback.
+                // Always use the worker's sing-box listener; there is deliberately no DIRECT fallback.
                 val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
                 active = c
                 c.connectTimeout = 5000
