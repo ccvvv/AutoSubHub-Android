@@ -606,7 +606,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
             // Stage 2: prove the selected Mihomo proxy can carry a real HTTP request.
-            val mihomoPassedNames = mutableListOf<String>()
             runBatchStage(tcpPassedNames, "Mihomo真实代理", 25, 40, "mihomo_proxy_stage") { name, selector, proxy, row, stageTimes ->
                 val selection = select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                 row.put("runtime_selection", selection)
@@ -614,7 +613,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 row.put("mihomo_http_check", probe)
                 if (probe.optString("status") == "passed") {
                     row.put("status", "mihomo_passed")
-                    mihomoPassedNames.add(name)
                 } else {
                     row.put("status", "failed").put("failure_stage", "mihomo_proxy")
                 }
@@ -633,7 +631,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            val applicationPassedNames = mutableListOf<String>()
+            val mihomoPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "mihomo_passed" }
             runBatchStage(mihomoPassedNames, "应用站点", 40, 58, "application_stage") { name, _, proxy, row, stageTimes ->
                 val started = System.nanoTime()
                 val apps = JSONObject()
@@ -657,7 +655,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("status", if (gate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                 if (gate == PhoneProbeStagePolicy.Gate.PASSED) {
                     row.put("status", "applications_passed")
-                    applicationPassedNames.add(name)
                 } else {
                     row.put("status", "failed").put("failure_stage", "application_checks")
                 }
@@ -673,7 +670,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 "spotify" to "https://open.spotify.com/",
                 "tiktok" to "https://www.tiktok.com/"
             )
-            val streamingPassedNames = mutableListOf<String>()
+            val applicationPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "applications_passed" }
             runBatchStage(applicationPassedNames, "流媒体", 58, 72, "streaming_stage") { name, selector, proxy, row, stageTimes ->
                 select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                 val started = System.nanoTime()
@@ -700,7 +697,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("status", if (gate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                 if (gate == PhoneProbeStagePolicy.Gate.PASSED) {
                     row.put("status", "streaming_passed")
-                    streamingPassedNames.add(name)
                 } else {
                     row.put("status", "failed").put("failure_stage", "streaming")
                         .put("streaming_note", "六项流媒体均未确认解锁，节点判定失败")
@@ -708,19 +704,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
 
             // Stage 5: check public egress IP only for nodes passing all prior gates.
-            val exitIpPassedNames = mutableListOf<String>()
+            val streamingPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
             runBatchStage(streamingPassedNames, "出口IP", 72, 84, "exit_ip_stage") { name, _, proxy, row, stageTimes ->
                 val exitResult = checkExitIp(proxy)
                 row.put("exit_ip_check", exitResult)
                 if (exitResult.optString("status") == "passed") {
                     row.put("status", "exit_ip_passed")
-                    exitIpPassedNames.add(name)
                 } else {
                     row.put("status", "failed").put("failure_stage", "exit_ip")
                 }
             }
 
             // Stage 6: final 5 MiB transfer gate; null/missing speed is a failure.
+            val exitIpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "exit_ip_passed" }
             runBatchStage(exitIpPassedNames, "下载测速", 84, 100, "download_stage") { name, _, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
                 val transferBytes = 5242880L
