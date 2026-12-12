@@ -537,6 +537,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
      * failures abort the task so they are never recorded as a bad node.
      */
     private fun testDelay(api: String, secret: String, name: String): JSONObject {
+        val totalStarted = System.nanoTime()
         // Keep all five independent probes for diagnostics. One success is sufficient,
         // so stop issuing further controller requests as soon as the gate is satisfied.
         val testUrls = linkedMapOf(
@@ -569,31 +570,38 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 } catch (e: Exception) {
                     throw ProbeInfrastructureException("无法建立 Mihomo 延迟测试请求", e)
                 }
+                val requestStarted = System.nanoTime()
                 try {
                     val code = connection.responseCode
                     val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                     val body = stream?.use { bounded(it, 8192) } ?: ByteArray(0)
+                    val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
                     val detail = String(body, Charsets.UTF_8).take(500)
                     if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
+                        Log.e("AutoSubHubProbe", "Mihomo delay API rejected node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
                         throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
                     }
+                    Log.i("AutoSubHubProbe", "Mihomo delay API response node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
                     if (code !in 200..299) {
                         checks.put(key, JSONObject().put("status", "failed")
                             .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
                             .put("http_status", code).put("timeout_ms", timeoutMs)
                             .put("test_url", testUrl).put("detail", detail)
-                            .put("attempt_count", attempt + 1))
+                            .put("attempt_count", attempt + 1).put("response_bytes", body.size)
+                            .put("elapsed_ms", requestElapsedMs))
                     } else {
                         val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
                             catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
                         if (delay <= 0) {
                             checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
                                 .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1))
+                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
+                                .put("elapsed_ms", requestElapsedMs))
                         } else {
                             checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
                                 .put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1))
+                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
+                                .put("elapsed_ms", requestElapsedMs))
                             if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
                         }
                     }
@@ -601,8 +609,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     break
                 } catch (e: SocketTimeoutException) {
                     lastTimeout = e
+                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
+                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
                     if (attempt == 0) {
-                        Log.w("AutoSubHubProbe", "Mihomo delay API read timeout; retrying once node=$name url=$key")
                         try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
                             Thread.currentThread().interrupt()
                             throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
@@ -618,8 +627,12 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         current = current.cause
                     }
                     if (!socketTimeout) {
+                        val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
+                        Log.e("AutoSubHubProbe", "Mihomo delay API transport error node=$name url=$key attempt=${attempt + 1} elapsed_ms=$requestElapsedMs", e)
                         throw ProbeInfrastructureException("Mihomo 延迟测试接口请求失败", e)
                     }
+                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
+                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
                     lastTimeout = e as? SocketTimeoutException
                         ?: SocketTimeoutException(e.message ?: "Mihomo API read timeout").also { it.initCause(e) }
                     if (attempt == 0) {
@@ -645,6 +658,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
             .put("checks", checks).put("test_urls", JSONObject(testUrls))
             .put("tested_url_count", checks.length())
+            .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - totalStarted))
             .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
     }
 
