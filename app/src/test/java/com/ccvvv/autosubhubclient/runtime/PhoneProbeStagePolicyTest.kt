@@ -32,6 +32,17 @@ class PhoneProbeStagePolicyTest {
         assertFalse(PhoneProbeStagePolicy.shouldRetryDelay(5))
     }
 
+    @Test fun mihomoDelayHttpErrorsDistinguishTimeoutFromOtherFailures() {
+        assertEquals("node_timeout_or_unreachable",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(504))
+        assertEquals("node_timeout_or_unreachable",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(408))
+        assertEquals("delay_test_failed",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(503))
+        assertEquals("url_test_failed",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(403))
+    }
+
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
