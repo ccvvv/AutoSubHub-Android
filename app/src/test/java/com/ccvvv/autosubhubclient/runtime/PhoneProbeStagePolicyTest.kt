@@ -26,6 +26,23 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.delayGate(0))
     }
 
+    @Test fun delayRetriesOnlyWhenFirstRoundHasNoPassingAddress() {
+        assertTrue(PhoneProbeStagePolicy.shouldRetryDelay(0))
+        assertFalse(PhoneProbeStagePolicy.shouldRetryDelay(1))
+        assertFalse(PhoneProbeStagePolicy.shouldRetryDelay(5))
+    }
+
+    @Test fun mihomoDelayHttpErrorsDistinguishTimeoutFromOtherFailures() {
+        assertEquals("node_timeout_or_unreachable",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(504))
+        assertEquals("node_timeout_or_unreachable",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(408))
+        assertEquals("delay_test_failed",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(503))
+        assertEquals("url_test_failed",
+            PhoneProbeStagePolicy.classifyDelayHttpStatus(403))
+    }
+
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.applicationGate(listOf(
@@ -35,6 +52,15 @@ class PhoneProbeStagePolicyTest {
             PhoneProbeStagePolicy.applicationGate(listOf(
                 "passed", "passed", "timeout", "timeout", "timeout",
                 "timeout", "timeout", "timeout", "timeout")))
+    }
+
+    @Test fun downloadGateRequires500KbPerSecond() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
+            PhoneProbeStagePolicy.downloadGate("passed", 500000L, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("passed", 499999L, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("failed", 900000L, 500000L))
     }
 
     @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {

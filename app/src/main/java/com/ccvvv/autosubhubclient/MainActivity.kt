@@ -542,7 +542,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；五站 + 六项流媒体 + 5 MiB 下载")
+                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；并发 $workers；9个应用站点 + 六项流媒体 + 500KB/s快速下载测速")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
@@ -568,7 +568,7 @@ class MainActivity : Activity() {
                             }
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
-                            "通过：${outcome.passed}（高速 ${outcome.high}，普通 ${outcome.normal}）\n" +
+                            "最终通过：${outcome.passed}\n下载测速：通过 ${outcome.downloadPassed}，失败 ${outcome.downloadFailed}（门槛 500 KB/s）\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
                         appendMihomoLog(message)

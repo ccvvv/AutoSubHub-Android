@@ -44,6 +44,19 @@ object PhoneProbeStagePolicy {
         return if (passedAddresses >= requiredPasses) Gate.PASSED else Gate.FAILED
     }
 
+    /** Retry one complete five-address round only when the first round has no passing address. */
+    fun shouldRetryDelay(passedAddresses: Int, requiredPasses: Int = 1): Boolean {
+        require(passedAddresses >= 0 && requiredPasses >= 1)
+        return passedAddresses < requiredPasses
+    }
+
+    /** Mihomo uses 504 for a URLTest timeout and 503 for a non-timeout URLTest failure. */
+    fun classifyDelayHttpStatus(httpStatus: Int): String = when (httpStatus) {
+        408, 504 -> "node_timeout_or_unreachable"
+        503 -> "delay_test_failed"
+        else -> "url_test_failed"
+    }
+
     fun streamingGate(confirmedUnlocks: Int, requiredYes: Int = 1): Gate {
         require(confirmedUnlocks >= 0 && requiredYes >= 1)
         return if (confirmedUnlocks >= requiredYes) Gate.PASSED else Gate.FAILED

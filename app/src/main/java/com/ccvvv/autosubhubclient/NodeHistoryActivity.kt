@@ -130,7 +130,21 @@ class NodeHistoryActivity : Activity() {
                             ).append('\n')
                         }
                         if (item.has("failure_stage")) append("失败阶段：").append(item.optString("failure_stage")).append('\n')
-                        if (item.has("download_speed_bps")) append("下载速度：").append(item.optLong("download_speed_bps")).append(" B/s\n")
+                        val downloadCheck = item.optJSONObject("download_check")
+                        if (downloadCheck != null) {
+                            val speed = downloadCheck.optLong("download_speed_bps", -1L)
+                            val verdict = if (downloadCheck.optString("status") == "passed") "通过" else "失败"
+                            append("下载测速：").append(verdict).append('\n')
+                            if (speed >= 0L) {
+                                append("下载速度：").append(String.format(java.util.Locale.US, "%.1f KB/s", speed / 1000.0)).append('\n')
+                            } else {
+                                append("下载速度：未获得有效速度\n")
+                            }
+                            append("测速阶段：").append(downloadCheck.optString("download_sample_stage", "未知")).append('\n')
+                            append("测速耗时：").append(String.format(java.util.Locale.US, "%.2f 秒", downloadCheck.optDouble("elapsed_seconds", 0.0))).append('\n')
+                        } else {
+                            append("下载测速：未执行（前置环节未通过）\n")
+                        }
                         append("诊断：").append(item.toString(2))
                     }
                     found += Row(receiptIndex, details, endpoint?.takeIf { !it.server.isNullOrBlank() && !it.port.isNullOrBlank() }?.let { "${it.server}:${it.port}" })

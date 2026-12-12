@@ -21,12 +21,11 @@ class NodeIdentityTest {
     }
 
     @Test
-    fun preservesEmojiAndTrailingSpaceExactlyAsMihomoProxyName() {
-        val exactName = "🐉ConfigV2RayNG "
+    fun preservesLeadingAndTrailingWhitespaceInUnicodeProxyName() {
         val manifest = JSONObject().put("nodes", JSONArray().put(
-            JSONObject().put("name", exactName).put("node_id", fingerprint)
+            JSONObject().put("name", "  🐉ConfigV2RayNG  ").put("node_id", fingerprint)
         ))
-        assertEquals(mapOf(exactName to fingerprint),
+        assertEquals(mapOf("  🐉ConfigV2RayNG  " to fingerprint),
             NodeIdentity.validateManifest(manifest))
     }
 
@@ -46,6 +45,14 @@ class NodeIdentityTest {
                 .put("fingerprint", "a".repeat(64))
         ))
         NodeIdentity.validateManifest(manifest)
+    }
+
+    @Test
+    fun allowsDistinctNamesThatDifferByBoundaryWhitespace() {
+        val nodes = JSONArray()
+            .put(JSONObject().put("name", "node").put("node_id", fingerprint))
+            .put(JSONObject().put("name", " node ").put("node_id", "a".repeat(64)))
+        assertEquals(listOf("node", " node "), NodeIdentity.validateManifest(JSONObject().put("nodes", nodes)).keys.toList())
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -20,7 +20,7 @@ object CandidateProxyValidator {
         val records = LinkedHashMap<String, ProxyRecord>()
         for ((index, item) in proxies.withIndex()) {
             val proxy = item as? Map<*, *> ?: error("proxies[$index] 不是映射")
-            val name = proxy["name"]?.toString()?.trim().orEmpty()
+            val name = proxy["name"]?.toString().orEmpty()
             require(name.isNotEmpty()) { "proxies[$index] 缺少 name" }
             require(!records.containsKey(name)) { "候选 YAML 节点名称重复：$name" }
             val type = proxy["type"]?.toString()?.trim()?.lowercase().orEmpty()
@@ -39,6 +39,8 @@ object CandidateProxyValidator {
             }
             records[name] = ProxyRecord(name, server, port, type, cipher, hasPassword, proxy["network"]?.toString()?.trim()?.lowercase().orEmpty(), proxy["dialer-proxy"]?.toString()?.isNotBlank() == true)
         }
+        require(manifestNames.none { it.isBlank() }) { "manifest 节点名称为空" }
+        require(manifestNames.size == manifestNames.toSet().size) { "manifest 节点名称重复" }
         val expected = manifestNames.toSet()
         val actual = records.keys
         val missing = expected - actual
