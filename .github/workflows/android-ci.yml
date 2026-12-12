@@ -92,6 +92,93 @@ jobs:
           echo "Actual bundled Mihomo SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
+      - name: Verify sing-box libbox native payload inside APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          echo "Native library entries:"
+          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/.*\.so        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" sign \
+            --ks "$HOME/.android/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out app/build/outputs/apk/debug/app-debug-stable.apk \
+            app/build/outputs/apk/debug/app-debug.apk
+          mv app/build/outputs/apk/debug/app-debug-stable.apk app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee apk-signing-certificate.txt
+          APK_CERT="$(awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' apk-signing-certificate.txt | tr -d ':')"
+          APK_CERT="$(printf '%s' "$APK_CERT" | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
+          echo "Expected APK certificate SHA-256: $EXPECTED"
+          echo "Actual APK certificate SHA-256:   $APK_CERT"
+          test -n "$APK_CERT"
+          test "$APK_CERT" = "$EXPECTED"
+
+      - name: Rename debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSubHub-Android-NewApp-debug
+          path: app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+          if-no-files-found: error
+ || true
+          LIBBOX_ENTRY="$(unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/libbox\.so        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" sign \
+            --ks "$HOME/.android/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out app/build/outputs/apk/debug/app-debug-stable.apk \
+            app/build/outputs/apk/debug/app-debug.apk
+          mv app/build/outputs/apk/debug/app-debug-stable.apk app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee apk-signing-certificate.txt
+          APK_CERT="$(awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' apk-signing-certificate.txt | tr -d ':')"
+          APK_CERT="$(printf '%s' "$APK_CERT" | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
+          echo "Expected APK certificate SHA-256: $EXPECTED"
+          echo "Actual APK certificate SHA-256:   $APK_CERT"
+          test -n "$APK_CERT"
+          test "$APK_CERT" = "$EXPECTED"
+
+      - name: Rename debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoSubHub-Android-NewApp-debug
+          path: app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+          if-no-files-found: error
+ | head -n 1)"
+          test -n "$LIBBOX_ENTRY"
+          echo "Verified sing-box native library: $LIBBOX_ENTRY"
+
       - name: Sign debug APK with stable key
         shell: bash
         run: |
