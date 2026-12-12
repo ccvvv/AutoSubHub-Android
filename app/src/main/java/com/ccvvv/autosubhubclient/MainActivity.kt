@@ -439,7 +439,7 @@ class MainActivity : Activity() {
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
         addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
         val concurrencyLabel = TextView(this).apply {
-            text = "测速并发（1～300）"
+            text = "测速并发（1～20）"
             textSize = 16f
             setPadding(0, padding, 0, padding / 3)
         }
@@ -447,13 +447,13 @@ class MainActivity : Activity() {
         val concurrencyInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
-            hint = "默认 200"
-            setText(preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).toString())
+            hint = "默认 20"
+            setText(preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY).toString())
         }
         root.addView(concurrencyInput)
         val concurrencyStatus = TextView(this).apply {
             textSize = 12f
-            text = "当前设置：" + preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY)
+            text = "当前设置：" + preferences.getInt(KEY_PROBE_CONCURRENCY, DEFAULT_PROBE_CONCURRENCY).coerceIn(MIN_PROBE_CONCURRENCY, MAX_PROBE_CONCURRENCY)
         }
         root.addView(concurrencyStatus)
         root.addView(Button(this).apply {
@@ -461,7 +461,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val value = concurrencyInput.text.toString().toIntOrNull()
                 if (value == null || value !in MIN_PROBE_CONCURRENCY..MAX_PROBE_CONCURRENCY) {
-                    concurrencyStatus.text = "请输入 1～300 之间的整数"
+                    concurrencyStatus.text = "请输入 1～20 之间的整数"
                     return@setOnClickListener
                 }
                 preferences.edit().putInt(KEY_PROBE_CONCURRENCY, value).apply()
@@ -764,8 +764,8 @@ class MainActivity : Activity() {
     companion object {
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_PROBE_CONCURRENCY = "probe_concurrency"
-        private const val DEFAULT_PROBE_CONCURRENCY = 200
+        private const val DEFAULT_PROBE_CONCURRENCY = 20
         private const val MIN_PROBE_CONCURRENCY = 1
-        private const val MAX_PROBE_CONCURRENCY = 300
+        private const val MAX_PROBE_CONCURRENCY = 20
     }
 }
