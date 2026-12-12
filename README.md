@@ -1,20 +1,39 @@
 # AutoSubHub Android
 
-Native Android client for testing candidate proxy nodes from AutoSubHub and uploading phone-test receipts. The official APK bundles the Mihomo Meta core, so first-run core installation does not require Termux or a separate core download.
+Native Android client for testing candidate proxy nodes from AutoSubHub and uploading phone-test receipts. The production probe runtime is the official sing-box Android ARM64 core; Mihomo is no longer part of the Android runtime or APK packaging.
 
-## Related project
+## Bundled sing-box core
+
+- Core: official [SagerNet/sing-box](https://github.com/SagerNet/sing-box), v1.14.7, Android ARM64.
+- CI downloads the upstream Android ARM64 archive and verifies its pinned SHA-256 before packaging.
+- The APK contains the core as an asset. On first use, the app copies it into app-private storage and invokes it through Android's `/system/bin/linker64`; no Termux or runtime core download is required.
+- The upstream license is included in APK assets as `SING-BOX-LICENSE.txt`.
+- Only `arm64-v8a` is packaged.
+
+## Production probe pipeline
+
+The production pipeline preserves the existing candidate identity, global stage order, checkpoint and receipt behavior:
+
+1. Download and verify the immutable candidate YAML and manifest snapshot.
+2. Run the TCP preflight across the complete candidate list before starting the proxy core.
+3. Process runtime candidates in batches of 1,000. There is no 100-node experiment limit.
+4. Start one sing-box process per runtime batch. Each worker receives its own mixed inbound and selector, and selectors can choose any supported node in that batch. The core is not restarted for every node.
+5. Application checks test up to 9 URLs and stop after at least 3 successes. Exit-IP verification is a separate required gate.
+6. Download 5 MiB and require at least 500 KB/s; missing speed data is not a pass.
+7. Streaming checks test up to 6 services and stop after the first confirmed success.
+8. Write the normal receipt JSON plus candidate and manifest sidecars. Existing batch checkpoints and receipt-upload flow remain in place.
+
+Runtime worker concurrency is 1–20; TCP preflight concurrency is 1–300. These are configuration limits, not guarantees that every phone can sustain the maximum values.
+
+## Protocol conversion coverage
+
+The current converter supports Shadowsocks (including the listed 2022 ciphers), Trojan, VLESS, VMess, Hysteria2 and TUIC. TCP, WebSocket and gRPC transports are handled where applicable; VLESS Reality and supported Shadowsocks plugins are also mapped.
+
+Unsupported protocols, transport options, or unavailable chained-proxy dependencies fail closed with a per-node `singbox_config` reason. They are not silently changed into another protocol and do not invalidate otherwise convertible nodes in the same batch. This coverage is not a claim that every Clash/Mihomo extension is supported.
+
+## Related project and subscription links
 
 This app is the phone-side testing and receipt-upload companion to [AutoSubHub](https://github.com/ccvvv/AutoSubHub). See the [AutoSubHub README](https://github.com/ccvvv/AutoSubHub#readme) for subscription formats, candidate-versus-final guidance, and public-credential risks. Check [Releases](https://github.com/ccvvv/AutoSubHub-Android/releases) for published APKs; the current release line is `v0.1.4`.
-
-## Bundled Mihomo core
-
-- Core: official [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) Android ARM64 build, v1.19.34.
-- The release workflow downloads the upstream archive and verifies its pinned SHA-256 before packaging it in the APK.
-- On first use, the app copies the compressed core from APK assets into app-private storage, verifies it again, extracts it, and sets its executable permission. No Termux dependency and no runtime core download.
-- Only `arm64-v8a` is included, matching this app's existing ABI target.
-- The upstream GPL-3.0 license text is included in APK assets as `Mihomo-GPL-3.0.txt`. The corresponding upstream source for this exact core version is available at [mihomo v1.19.34](https://github.com/MetaCubeX/mihomo/tree/v1.19.34).
-
-## Subscription links
 
 These links are different artifacts and are **not interchangeable**:
 
@@ -28,35 +47,27 @@ Do not use a candidate link as a final subscription, or treat a receipt as a sub
 
 The repository and subscription data branch are public. Anyone who obtains these links can read the proxy server addresses and credentials embedded in the published data, use the proxies, or redistribute the links. Treat these credentials as publicly exposed and potentially temporary/one-time-use. Do not put personal, paid, or otherwise sensitive credentials into public sources unless you explicitly accept that exposure. Public links can be copied and cached; removing a file later cannot guarantee that existing copies disappear.
 
-## Verified
+## Verification status
 
-The Android app has been used successfully for phone-side probing and receipt upload. The following environment details must be completed from the author's actual test record; they are intentionally not inferred:
+CI runs Kotlin unit tests, validates a generated batch configuration with the official sing-box CLI, builds the APK, verifies the bundled core asset and checks the APK signing certificate.
 
-| Item | Verified value |
-| --- | --- |
-| Device model | Please author fill in |
-| Android version / vendor OS | Please author fill in |
-| Termux version and source | Please author fill in |
-| Mihomo version / build | Please author fill in |
-| Verification date | Please author fill in |
-| Scenarios covered (probe, upload, remote confirmation, recovery) | Please author fill in |
-
-A successful run on one device does not establish compatibility with every Android device or OS build.
+A successful CI build does not prove that the target phone can start sing-box or that real proxy requests, exit-IP checks and streaming checks work on-device. Record the actual device model, Android version, installation result and live probe result after testing; do not infer them from CI.
 
 ## Known limitations
 
+- Only ARM64 Android devices are included in the current packaging target.
+- Unsupported node protocols and transport options are reported as per-node conversion failures.
 - Android may stop background work because of process management, memory pressure, or vendor-specific battery optimization. Keep the app unrestricted from battery optimization where appropriate, and check task status after returning to it.
 - Long-running work may be interrupted if the app process is killed or the device restarts. Recovery behavior depends on the task state and whether local artifacts were durably recorded.
 - If receipt upload or remote verification fails, the app is expected to retain the unconfirmed batch locally for retry. Do not delete app data or uninstall the app while a batch is pending if you need to preserve it.
-- Device, Android version, vendor power management, ABI, and runtime packaging can affect compatibility. The currently configured ABI target is arm64-v8a; other ABIs are not claimed to be supported.
-- Probe throughput and high concurrency depend on device thermal, memory, network, and runtime conditions. A configured concurrency value is not a guarantee of sustained performance.
+- Probe throughput depends on device thermal, memory, network, and runtime conditions. A configured concurrency value is not a guarantee of sustained performance.
 
 ## Help and maintenance
 
-- [Termux probe guide](docs/TERMUX_PROBE.md) — legacy/manual workflow documentation; the NewApp APK itself does not depend on Termux.
 - [Contributor guide](CONTRIBUTING.md)
-- [Architecture and data-flow notes](docs/ARCHITECTURE.md)
+- [Architecture and data-flow notes](docs/architecture.md)
+- [Runtime execution validation](docs/runtime-execution.md)
 
 ## Third-party licensing
 
-Mihomo is distributed under GPL-3.0. The APK includes the upstream license text and the exact corresponding source is linked above. Review the upstream license and source when redistributing this APK.
+sing-box v1.14.7 is distributed under the upstream license included in the APK as `SING-BOX-LICENSE.txt`. Review the upstream source and license before redistributing this application.
