@@ -343,7 +343,7 @@ class MainActivity : Activity() {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
                         val manifest = JSONObject(candidate.manifestFile.readText())
-                        val idsByName = com.ccvvv.autosubhubclient.backend.NodeIdentity.validateManifest(manifest)
+                        com.ccvvv.autosubhubclient.backend.NodeIdentity.validateManifest(manifest) // Validate every original node_id before building experiment inputs.
                         val options = LoaderOptions().apply {
                             maxAliasesForCollections = 50
                             codePointLimit = 64 * 1024 * 1024
@@ -365,7 +365,11 @@ class MainActivity : Activity() {
                         val inputs = (0 until nodesArray.length()).map { index ->
                             val node = nodesArray.getJSONObject(index)
                             val name = node.getString("name").trim()
-                            val nodeId = idsByName[name] ?: error("manifest 缺少原始 node_id：$name")
+                            val nodeId = node.optString("node_id", "").trim().also { id ->
+                                require(id.matches(Regex("^[a-f0-9]{64}$"))) {
+                                    "manifest 节点缺少有效原始 node_id：index=$index name=$name"
+                                }
+                            }
                             val proxy = proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
                             SingBoxBatchExperiment.NodeInput(nodeId, proxy)
                         }
