@@ -40,6 +40,16 @@ object PhoneProbeStagePolicy {
         return if (confirmedUnlocks >= requiredYes) Gate.PASSED else Gate.FAILED
     }
 
+    fun shouldContinueApplicationChecks(passedCount: Int, requiredPasses: Int = 3): Boolean {
+        require(passedCount >= 0 && requiredPasses >= 1)
+        return passedCount < requiredPasses
+    }
+
+    fun shouldContinueStreamingChecks(confirmedUnlocks: Int, requiredYes: Int = 1): Boolean {
+        require(confirmedUnlocks >= 0 && requiredYes >= 1)
+        return confirmedUnlocks < requiredYes
+    }
+
     fun downloadGate(status: String, speedBps: Long?, minimumBps: Long): Gate =
         if (status == "passed" && speedBps != null && speedBps >= minimumBps) Gate.PASSED
         else Gate.FAILED

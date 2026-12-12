@@ -28,6 +28,16 @@ class PhoneProbeStagePolicyTest {
                 "timeout", "timeout", "timeout", "timeout")))
     }
 
+    @Test fun applicationChecksStopImmediatelyAfterThirdSuccess() {
+        assertEquals(false, PhoneProbeStagePolicy.shouldContinueApplicationChecks(3))
+        assertEquals(true, PhoneProbeStagePolicy.shouldContinueApplicationChecks(2))
+    }
+
+    @Test fun streamingChecksStopImmediatelyAfterFirstConfirmedUnlock() {
+        assertEquals(false, PhoneProbeStagePolicy.shouldContinueStreamingChecks(1))
+        assertEquals(true, PhoneProbeStagePolicy.shouldContinueStreamingChecks(0))
+    }
+
     @Test fun streamingRequiresAtLeastOneConfirmedUnlock() {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.streamingGate(1))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
