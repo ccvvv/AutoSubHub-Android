@@ -3,7 +3,7 @@ name: Android CI
 # Trigger a fresh build for the latest SSH upload diagnostics.
 on:
   push:
-    branches: [main]
+    branches: [main, production/sing-box-core]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -69,6 +69,9 @@ jobs:
           test -s app/src/main/assets/sing-box-android-arm64
           file app/src/main/assets/sing-box-android-arm64
           sha256sum app/src/main/assets/sing-box-android-arm64
+
+      - name: Keep legacy Mihomo payload during staged migration
+        run: bash scripts/fetch-mihomo.sh
 
       - name: Verify Mihomo asset is present before packaging
         shell: bash
