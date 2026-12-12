@@ -7,11 +7,10 @@ class PhoneNodeStatusClassifierTest {
     private val allTransportFailures = List(9) { "connection_failed" }
 
     @Test
-    fun confirmedDeadRequiresTwoDelayRoundsNineAppFailuresTransferFailureAndControl() {
+    fun confirmedDeadUsesApplicationAndTransferFailuresWithoutDelayEvidence() {
         assertEquals(
             "confirmed_dead",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
@@ -24,23 +23,9 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = allTransportFailures,
                 downloadStatus = "timeout",
                 controlNodeAvailable = false
-            )
-        )
-    }
-
-    @Test
-    fun oneDelayRoundCannotConfirmDeath() {
-        assertEquals(
-            "temporarily_failed",
-            PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5),
-                applicationStatuses = allTransportFailures,
-                downloadStatus = "timeout",
-                controlNodeAvailable = true
             )
         )
     }
@@ -51,7 +36,6 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "service_restricted",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
                 applicationStatuses = statuses,
                 downloadStatus = "timeout",
                 controlNodeAvailable = true
@@ -65,54 +49,53 @@ class PhoneNodeStatusClassifierTest {
         assertEquals(
             "service_restricted",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
-                controlNodeAvailable = false
+                controlNodeAvailable = false,
+                downloadSpeedBps = 700000
             )
         )
     }
 
     @Test
-    fun fiveApplicationsButFailedFullTransferIsRetryable() {
-        val statuses = List(5) { "passed" } + List(4) { "connection_failed" }
-        assertEquals(
-            "temporarily_failed",
-            PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
-                downloadStatus = "timeout",
-                controlNodeAvailable = true
-            )
-        )
-    }
-
-    @Test
-    fun completedTransferBelowMinimumSpeedIsRejected() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
-        assertEquals(
-            "temporarily_failed",
-            PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
-                applicationStatuses = statuses,
-                downloadStatus = "passed",
-                controlNodeAvailable = true,
-                downloadSpeedBps = 199999
-            )
-        )
-    }
-
-    @Test
-    fun completedTransferAtMinimumSpeedCanPass() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+    fun threeApplicationsAndFastTransferCanPassWithoutDelayEvidence() {
+        val statuses = List(3) { "passed" } + List(6) { "timeout" }
         assertEquals(
             "passed",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 200000,
+                downloadSpeedBps = 500000,
+                exitIpStatus = "passed"
+            )
+        )
+    }
+
+    @Test
+    fun completedTransferBelowFiveHundredKilobytesPerSecondIsRejected() {
+        val statuses = List(3) { "passed" } + List(6) { "timeout" }
+        assertEquals(
+            "temporarily_failed",
+            PhoneNodeStatusClassifier.classify(
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
+                downloadSpeedBps = 499999,
+                exitIpStatus = "passed"
+            )
+        )
+    }
+
+    @Test
+    fun successfulTransferWithoutMeasuredSpeedIsInsufficientData() {
+        val statuses = List(3) { "passed" } + List(6) { "timeout" }
+        assertEquals(
+            "insufficient_data",
+            PhoneNodeStatusClassifier.classify(
+                applicationStatuses = statuses,
+                downloadStatus = "passed",
+                controlNodeAvailable = true,
                 exitIpStatus = "passed"
             )
         )
@@ -120,29 +103,14 @@ class PhoneNodeStatusClassifierTest {
 
     @Test
     fun applicationAndDownloadSuccessWithoutExitIpCannotPass() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
+        val statuses = List(3) { "passed" } + List(6) { "timeout" }
         assertEquals(
             "insufficient_data",
             PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(0),
                 applicationStatuses = statuses,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 300000
-            )
-        )
-    }
-
-    @Test
-    fun fiveApplicationsAndTransferWithoutMeasuredSpeedAreInsufficientData() {
-        val statuses = List(5) { "passed" } + List(4) { "timeout" }
-        assertEquals(
-            "insufficient_data",
-            PhoneNodeStatusClassifier.classify(
-                delayTransportFailureCounts = listOf(5, 5),
-                applicationStatuses = statuses,
-                downloadStatus = "passed",
-                controlNodeAvailable = false
+                downloadSpeedBps = 700000
             )
         )
     }

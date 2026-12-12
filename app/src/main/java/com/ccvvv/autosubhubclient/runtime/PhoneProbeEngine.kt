@@ -64,7 +64,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), names, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
-        // Mihomo delay checks use the configured node worker concurrency without a separate cap.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -221,29 +220,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
 
-            // Stage 2: a hard barrier after TCP. Only TCP survivors enter Mihomo's
-            // five-address delay checks; all configured node workers may run concurrently.
-            runBatchStage(tcpPassedNames, "Mihomo延迟", 25, 50, "mihomo_stage") { name, selector, _, row, stageTimes ->
-                var stageStart = System.nanoTime()
+            // Stage 2: select each TCP survivor in Mihomo. No URLTest/delay API is called.
+            // Actual connectivity is proven by application requests through the local listener.
+            runBatchStage(tcpPassedNames, "Mihomo选择", 25, 50, "mihomo_selection_stage") { name, selector, _, row, stageTimes ->
+                val stageStart = System.nanoTime()
                 val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 stageTimes.put("mihomo_select_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                stageStart = System.nanoTime()
-                val delayResult = testDelay(api, secret, name)
-                stageTimes.put("mihomo_delay_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                row.put("delay_test", delayResult)
-                if (delayResult.optString("status") == "passed") {
-                    row.put("status", "delay_passed")
-                } else {
-                    row.put("status", "failed").put("failure_stage", "mihomo_delay")
-                }
+                row.put("status", "mihomo_selected")
             }
-            val delayPassedNames = tcpPassedNames.filter {
-                rowsById.getValue(ids.getValue(it)).optString("status") == "delay_passed"
+            val mihomoSelectedNames = tcpPassedNames.filter {
+                rowsById.getValue(ids.getValue(it)).optString("status") == "mihomo_selected"
             }
 
-            // Stage 3: a hard barrier after all delay checks. App reachability and
-            // the existing 5 MiB download gate run only for delay-stage survivors.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -255,7 +244,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            runBatchStage(delayPassedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
+            runBatchStage(mihomoSelectedNames, "应用+下载", 50, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
                 val runtimeSelection = select(api, secret, selector, name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
@@ -422,16 +411,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                .put("workers", workers).put("min_speed_bps", 500000).put("high_speed_bps", 500000)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
-                .put("delay_test_timeout_ms", 5000).put("delay_test_required_passes", 1).put("delay_test_retry_rounds", 2)
+                .put("mihomo_delay_test_enabled", false)
                 .put("confirmed_dead_requires_control_node", true)
-                .put("delay_test_urls", JSONObject().put("google", "https://www.gstatic.com/generate_204")
-                    .put("cloudflare", "https://www.cloudflare.com/cdn-cgi/trace")
-                    .put("microsoft", "https://www.msftconnecttest.com/connecttest.txt")
-                    .put("apple", "http://captive.apple.com/hotspot-detect.html")
-                    .put("github", "https://github.com/"))
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                     .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
                     .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
@@ -530,144 +514,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     }
 
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
-
-    /**
-     * Uses Mihomo's native URLTest endpoint. A returned 4xx (except controller/auth
-     * errors) means this selected proxy failed the URL probe; transport/controller
-     * failures abort the task so they are never recorded as a bad node.
-     */
-    private fun testDelay(api: String, secret: String, name: String): JSONObject {
-        val totalStarted = System.nanoTime()
-        // Keep all five independent probes for diagnostics. One success is sufficient,
-        // so stop issuing further controller requests as soon as the gate is satisfied.
-        val testUrls = linkedMapOf(
-            "google" to "https://www.gstatic.com/generate_204",
-            "cloudflare" to "https://www.cloudflare.com/cdn-cgi/trace",
-            "microsoft" to "https://www.msftconnecttest.com/connecttest.txt",
-            "apple" to "http://captive.apple.com/hotspot-detect.html",
-            "github" to "https://github.com/"
-        )
-        val timeoutMs = 5000
-        val checks = JSONObject()
-        var bestDelay: Int? = null
-        for ((key, testUrl) in testUrls) {
-            val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-            val encodedUrl = java.net.URLEncoder.encode(testUrl, "UTF-8")
-            var completed = false
-            var lastTimeout: SocketTimeoutException? = null
-            for (attempt in 0..1) {
-                val connection = try {
-                    (URL("$api/proxies/$encodedName/delay?url=$encodedUrl&timeout=$timeoutMs")
-                        .openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 5000
-                        // Mihomo's URLTest timeout is 5s; allow controller scheduling and
-                        // response serialization time without changing the node test limit.
-                        readTimeout = 12000
-                        setRequestProperty("Authorization", "Bearer $secret")
-                        setRequestProperty("Connection", "close")
-                    }
-                } catch (e: Exception) {
-                    throw ProbeInfrastructureException("无法建立 Mihomo 延迟测试请求", e)
-                }
-                val requestStarted = System.nanoTime()
-                try {
-                    val code = connection.responseCode
-                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                    val body = stream?.use { bounded(it, 8192) } ?: ByteArray(0)
-                    val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    val detail = String(body, Charsets.UTF_8).take(500)
-                    if (code in setOf(401, 403, 404, 429, 500, 501, 502) || code >= 505) {
-                        Log.e("AutoSubHubProbe", "Mihomo delay API rejected node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
-                        throw ProbeInfrastructureException("Mihomo 延迟测试接口异常 HTTP $code: $detail")
-                    }
-                    Log.i("AutoSubHubProbe", "Mihomo delay API response node=$name url=$key attempt=${attempt + 1} http_code=$code response_bytes=${body.size} elapsed_ms=$requestElapsedMs")
-                    if (code !in 200..299) {
-                        checks.put(key, JSONObject().put("status", "failed")
-                            .put("error", if (code == 408 || code == 503 || code == 504) "node_timeout_or_unreachable" else "url_test_failed")
-                            .put("http_status", code).put("timeout_ms", timeoutMs)
-                            .put("test_url", testUrl).put("detail", detail)
-                            .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                            .put("elapsed_ms", requestElapsedMs))
-                    } else {
-                        val delay = try { JSONObject(String(body, Charsets.UTF_8)).optInt("delay", 0) }
-                            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 延迟测试响应不是有效 JSON", e) }
-                        if (delay <= 0) {
-                            checks.put(key, JSONObject().put("status", "failed").put("error", "invalid_delay")
-                                .put("delay_ms", delay).put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                                .put("elapsed_ms", requestElapsedMs))
-                        } else {
-                            checks.put(key, JSONObject().put("status", "passed").put("delay_ms", delay)
-                                .put("timeout_ms", timeoutMs).put("test_url", testUrl)
-                                .put("attempt_count", attempt + 1).put("response_bytes", body.size)
-                                .put("elapsed_ms", requestElapsedMs))
-                            if (bestDelay == null || delay < bestDelay!!) bestDelay = delay
-                        }
-                    }
-                    completed = true
-                    break
-                } catch (e: SocketTimeoutException) {
-                    lastTimeout = e
-                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
-                    if (attempt == 0) {
-                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
-                        }
-                    }
-                } catch (e: ProbeInfrastructureException) {
-                    throw e
-                } catch (e: Exception) {
-                    var current: Throwable? = e
-                    var socketTimeout = false
-                    while (current != null) {
-                        if (current is SocketTimeoutException) { socketTimeout = true; break }
-                        current = current.cause
-                    }
-                    if (!socketTimeout) {
-                        val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                        Log.e("AutoSubHubProbe", "Mihomo delay API transport error node=$name url=$key attempt=${attempt + 1} elapsed_ms=$requestElapsedMs", e)
-                        throw ProbeInfrastructureException("Mihomo 延迟测试接口请求失败", e)
-                    }
-                    val timeoutElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStarted)
-                    Log.w("AutoSubHubProbe", "Mihomo delay API timeout node=$name url=$key attempt=${attempt + 1} elapsed_ms=$timeoutElapsedMs", e)
-                    lastTimeout = e as? SocketTimeoutException
-                        ?: SocketTimeoutException(e.message ?: "Mihomo API read timeout").also { it.initCause(e) }
-                    if (attempt == 0) {
-                        Log.w("AutoSubHubProbe", "Mihomo delay API timeout; retrying once node=$name url=$key", e)
-                        try { Thread.sleep(250) } catch (interrupted: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw ProbeInfrastructureException("Mihomo 延迟测试被中断", interrupted)
-                        }
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-            }
-            if (!completed) {
-                throw ProbeInfrastructureException("Mihomo 延迟测试接口连续读取超时（单地址重试后仍失败）", lastTimeout)
-            }
-            if (bestDelay != null) break
-        }
-        val passedCount = checks.keys().asSequence().count { checks.optJSONObject(it)?.optString("status") == "passed" }
-        val passed = passedCount >= 1
-        return JSONObject().put("status", if (passed) "passed" else "failed")
-            .put("required_passes", 1).put("passed_count", passedCount)
-            .put("delay_ms", bestDelay ?: 0).put("timeout_ms", timeoutMs)
-            .put("checks", checks).put("test_urls", JSONObject(testUrls))
-            .put("tested_url_count", checks.length())
-            .put("total_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - totalStarted))
-            .put("error", if (passed) JSONObject.NULL else "all_test_urls_failed")
-    }
-
-    private fun delayTransportFailureCount(result: JSONObject): Int {
-        val checks = result.optJSONObject("checks") ?: return 0
-        return checks.keys().asSequence().count {
-            checks.optJSONObject(it)?.optString("error") == "node_timeout_or_unreachable"
-        }
-    }
 
     private fun classifyProbeException(error: Throwable): String {
         val message = error.message.orEmpty()
