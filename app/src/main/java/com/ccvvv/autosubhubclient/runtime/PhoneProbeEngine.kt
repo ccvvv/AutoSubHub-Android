@@ -125,7 +125,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
             }
             try {
-                // GLOBAL STAGE A: all TCP batches must finish before any Mihomo runtime starts.
+                // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
@@ -419,7 +419,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         require(names.all { proxyMapsByName.containsKey(it) }) { "候选 YAML 节点无法映射到 sing-box 转换输入" }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        val dir = File(filesDir, "singbox").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
         val secret = UUID.randomUUID().toString().replace("-", "")
@@ -801,67 +800,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    /** Stop probe workers before tearing down the Mihomo instance they use. */
+    /** Stop probe workers before tearing down the sing-box batch core. */
     private fun stopExecutor(executor: ExecutorService) {
         executor.shutdownNow()
         check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
-            "测速工作线程未能在 10 秒内退出；拒绝释放 Mihomo 运行环境"
+            "测速工作线程未能在 10 秒内退出；拒绝释放 sing-box 运行环境"
         }
-    }
-
-    /**
-     * Stop a Mihomo child process and wait for confirmed termination before another
-     * core instance is launched or the task releases its resources.
-     */
-    private fun stopProcess(process: Process?) {
-        if (process == null) return
-        if (process.isAlive) {
-            process.destroy()
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                check(process.waitFor(3, TimeUnit.SECONDS) && !process.isAlive) {
-                    "Mihomo 进程无法确认退出；拒绝继续启动下一阶段"
-                }
-            }
-        }
-        check(!process.isAlive) { "Mihomo 进程仍在运行" }
-    }
-
-    private fun JSONArray.toIntList(): List<Int> =
-        (0 until length()).map { optInt(it, 0) }
-
-    private fun makeConfig(candidate: String, names: List<String>, workers: Int, apiPort: Int, base: Int, secret: String): String {
-        require(workers > 0 && names.isNotEmpty())
-        // Work is claimed from one global AtomicInteger queue. Therefore every
-        // worker selector must be able to switch to every manifest node;
-        // modulo-partitioned selectors can reject nodes claimed by other workers.
-        // Keep one independent selector per worker to avoid concurrent selector
-        // changes racing through a shared group.
-        val allProxyEntries = names.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
-        val groups = (0 until workers).joinToString("\n") { i ->
-            "  - name: PHONE-%02d\n    type: select\n    proxies:\n%s".format(i, allProxyEntries)
-        }
-        val listeners = (0 until workers).joinToString("\n") { i ->
-            "  - name: phone-%02d\n    type: mixed\n    listen: 127.0.0.1\n    port: %d\n    proxy: PHONE-%02d".format(i, base + i, i)
-        }
-        return candidate.trimEnd() + "\n" + "allow-lan: false\nmode: rule\nlog-level: error\nipv6: false\n" +
-            "external-controller: 127.0.0.1:$apiPort\nsecret: \"$secret\"\nproxy-groups:\n$groups\nlisteners:\n$listeners\nrules:\n  - MATCH,DIRECT\n"
-    }
-
-    /** YAML single-quoted scalars do not interpret backslashes as escape sequences. */
-    private fun yamlSingleQuoted(value: String): String {
-        require(value.none { it.code < 0x20 || it.code == 0x7f }) { "节点名称包含 YAML 不允许的控制字符" }
-        return "'" + value.replace("'", "''") + "'"
-    }
-
-    private fun waitApi(api: String, secret: String, process: Process) {
-        var last: Exception? = null
-        repeat(60) {
-            check(process.isAlive) { "Mihomo 正式测速进程提前退出" }
-            try { apiCall("$api/version", secret, "GET"); return }
-            catch (e: Exception) { last = e; Thread.sleep(500) }
-        }
-        throw IllegalStateException("Mihomo 控制器启动超时", last)
     }
 
     private fun waitSingBoxApi(api: String, secret: String, core: SingBoxCoreManager) {
@@ -925,7 +869,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
     /**
-     * Uses Mihomo's native URLTest endpoint. A returned 4xx (except controller/auth
+     * Classifies HTTP and transport failures from the sing-box-routed request. A returned 4xx (except controller/auth
      * errors) means this selected proxy failed the URL probe; transport/controller
      * failures abort the task so they are never recorded as a bad node.
      */
@@ -953,36 +897,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         return "test_error"
     }
 
-    private fun select(api: String, secret: String, group: String, name: String, expectedType: String): JSONObject {
-        val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
-        val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
-        val selected = try {
-            JSONObject(String(selectedBytes, Charsets.UTF_8))
-        } catch (e: Exception) {
-            throw ProbeInfrastructureException("Mihomo 选择器响应 JSON 无法完整解析", e)
-        }
-        check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
-        val available = selected.optJSONArray("all")
-            ?: throw ProbeInfrastructureException("Mihomo 选择器没有返回运行时代理列表：$group")
-        val availableNames = (0 until available.length()).map { available.optString(it) }
-        check(name in availableNames) { "Mihomo 运行时选择器未包含目标节点：$name" }
-        check(availableNames.none { it.equals("DIRECT", true) || it.equals("REJECT", true) }) {
-            "Mihomo 测速选择器意外包含 DIRECT/REJECT 回退项：$group"
-        }
-        val nodeBytes = apiCall("$api/proxies/$encodedName", secret, "GET")
-        val node = try { JSONObject(String(nodeBytes, Charsets.UTF_8)) }
-            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 目标节点运行时对象无法解析：$name", e) }
-        val runtimeType = node.optString("type").trim().lowercase()
-        val expected = expectedType.trim().lowercase()
-        val typeMatches = runtimeType == expected || (expected == "ss" && runtimeType == "shadowsocks")
-        check(node.optString("name") == name && runtimeType.isNotBlank() && typeMatches) {
-            "Mihomo 目标代理对象与候选配置类型不一致：$name expected=$expected actual=$runtimeType"
-        }
-        return JSONObject().put("status", "passed").put("selector", group)
-            .put("selected_name", name).put("runtime_type", node.optString("type"))
-    }
-
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -998,9 +912,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             // Read the complete response up to a defensive 4 MiB ceiling.
             val bytes = stream?.use { bounded(it, MAX_API_RESPONSE_BYTES + 1) } ?: ByteArray(0)
             if (bytes.size > MAX_API_RESPONSE_BYTES) {
-                throw ProbeInfrastructureException("Mihomo API 响应超过 4 MiB 上限，拒绝解析不完整数据")
+                throw ProbeInfrastructureException("sing-box API 响应超过 4 MiB 上限，拒绝解析不完整数据")
             }
-            check(code in 200..299) { "Mihomo API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
+            check(code in 200..299) { "sing-box API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
             return bytes
         } finally {
             // Response body is consumed; allow HttpURLConnection keep-alive pooling.
@@ -1106,7 +1020,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 return JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
                     .put("exit_ip", ip).put("http_status", code)
                     .put("attempt_count", attemptIndex + 1)
-                    .put("listener", "127.0.0.1 Mihomo mixed listener")
+                    .put("listener", "127.0.0.1 sing-box mixed listener")
                     .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
             } catch (e: Exception) {
                 lastError = e
