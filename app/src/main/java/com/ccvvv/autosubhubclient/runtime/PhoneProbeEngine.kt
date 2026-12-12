@@ -97,6 +97,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     return Outcome(task, completedReceiptFile,
                         summary.optInt("tested"), summary.optInt("total"),
                         summary.optInt("passed"), summary.optInt("high"), summary.optInt("normal"), "completed")
+                    checkpointRoot.deleteRecursively()
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
@@ -112,7 +113,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     val batchNumber = batchIndex + 1
                     val savedBatchFile = File(checkpointRoot, "batch-$batchNumber.json")
                     if (batchNumber in completedBatches && savedBatchFile.isFile) {
-                        onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复")
+                        val resumedPercent = (batchNumber * 100 / batchRanges.size).coerceIn(0, 100)
+                        onProgress("第 $batchNumber/${batchRanges.size} 批已从本地断点恢复：$resumedPercent%")
                         return@forEachIndexed
                     }
                     completedBatches.remove(batchNumber)
@@ -640,6 +642,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("task_id", task).put("created_at", now).put("completed_at", now)
                 .put("candidate_sha256", hash).put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
+                .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
