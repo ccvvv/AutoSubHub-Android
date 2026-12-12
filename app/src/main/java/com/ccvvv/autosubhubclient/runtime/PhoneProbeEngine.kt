@@ -142,8 +142,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
                 val activeWorkers = minOf(workers, stageNames.size)
+                val completion = java.util.concurrent.ExecutorCompletionService<Unit>(pool)
                 val futures = (0 until activeWorkers).map { worker ->
-                    pool.submit(Callable {
+                    completion.submit(Callable {
                         val selector = "PHONE-%02d".format(worker)
                         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                         while (true) {
@@ -183,7 +184,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     })
                 }
                 try {
-                    futures.forEach { it.get() }
+                    repeat(activeWorkers) { completion.take().get() }
                 } catch (e: java.util.concurrent.ExecutionException) {
                     // An infrastructure failure invalidates the whole stage. Stop queued
                     // work instead of allowing other workers to keep hammering Mihomo.
