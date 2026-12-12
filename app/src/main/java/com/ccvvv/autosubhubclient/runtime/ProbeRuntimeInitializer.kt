@@ -17,53 +17,77 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
 
     fun initialize(): Result {
         val probeDir = File(filesDir, "mihomo")
-        if (!probeDir.exists()) return Result(0, 0, 0L)
-        require(probeDir.isDirectory) { "Mihomo 运行目录不是文件夹" }
-
-        val binaryPath = File(probeDir, "mihomo").canonicalPath
-        val probePrefix = probeDir.canonicalPath + File.separator + "probe-"
-        val targets = findOrphanProbeProcesses(binaryPath, probePrefix)
         var terminated = 0
-
-        targets.forEach { (pid, commandLine) ->
-            // Re-check identity immediately before signaling to reduce PID-reuse risk.
-            val current = readCommandLine(pid)
-            if (current == null || current != commandLine) return@forEach
-            val uid = readUid(pid)
-                ?: error("发现疑似 Mihomo 残留进程 PID=$pid，但无法核验进程 UID；为安全起见停止初始化")
-            if (uid != AndroidProcess.myUid()) return@forEach
-
-            AndroidProcess.killProcess(pid)
-            val deadline = System.nanoTime() + 3_000_000_000L
-            while (System.nanoTime() < deadline && isSameProbeProcess(pid, binaryPath, probePrefix)) {
-                Thread.sleep(50)
+        var probeFiles = emptyList<File>()
+        if (probeDir.exists()) {
+            require(probeDir.isDirectory && !java.nio.file.Files.isSymbolicLink(probeDir.toPath())) {
+                "Mihomo 运行目录不是安全的文件夹"
             }
-            check(!isSameProbeProcess(pid, binaryPath, probePrefix)) {
-                "无法确认 Mihomo 残留进程已退出（PID=$pid）；临时文件未清理"
+            val binaryPath = File(probeDir, "mihomo").canonicalPath
+            val probePrefix = probeDir.canonicalPath + File.separator + "probe-"
+            val targets = findOrphanProbeProcesses(binaryPath, probePrefix)
+
+            targets.forEach { (pid, commandLine) ->
+                // Re-check identity immediately before signaling to reduce PID-reuse risk.
+                val current = readCommandLine(pid)
+                if (current == null || current != commandLine) return@forEach
+                val uid = readUid(pid)
+                    ?: error("发现疑似 Mihomo 残留进程 PID=$pid，但无法核验进程 UID；为安全起见停止初始化")
+                if (uid != AndroidProcess.myUid()) return@forEach
+
+                AndroidProcess.killProcess(pid)
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (System.nanoTime() < deadline && isSameProbeProcess(pid, binaryPath, probePrefix)) {
+                    Thread.sleep(50)
+                }
+                check(!isSameProbeProcess(pid, binaryPath, probePrefix)) {
+                    "无法确认 Mihomo 残留进程已退出（PID=$pid）；临时文件未清理"
+                }
+                terminated++
             }
-            terminated++
+
+            val remaining = findOrphanProbeProcesses(binaryPath, probePrefix)
+            check(remaining.isEmpty()) {
+                "仍检测到 ${remaining.size} 个 Mihomo 测速进程；为避免端口冲突，未删除临时文件"
+            }
+
+            // Only delete probe runtime files after all matching processes have exited.
+            probeFiles = probeDir.listFiles()
+                ?.filter {
+                    it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
+                        it.name.startsWith("probe-")
+                }
+                ?: error("无法读取 Mihomo 临时文件目录")
         }
 
-        val remaining = findOrphanProbeProcesses(binaryPath, probePrefix)
-        check(remaining.isEmpty()) {
-            "仍检测到 ${remaining.size} 个 Mihomo 测速进程；为避免端口冲突，未删除临时文件"
+        // An explicit environment reset intentionally discards unfinished batch checkpoints,
+        // while completed receipts and the candidate snapshot remain untouched.
+        var batchFilesDeleted = 0
+        var batchBytesDeleted = 0L
+        listOf(File(filesDir, "probe-batch-work"), File(filesDir, "probe-batch-checkpoints")).forEach { root ->
+            if (!root.exists()) return@forEach
+            require(root.isDirectory && !java.nio.file.Files.isSymbolicLink(root.toPath())) {
+                "分批测速临时目录不是安全的文件夹：${root.name}"
+            }
+            val files = root.walkTopDown().filter {
+                it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath())
+            }.toList()
+            val size = files.sumOf { it.length() }
+            check(root.deleteRecursively() && !root.exists()) {
+                "无法清理分批测速临时目录：${root.name}"
+            }
+            batchFilesDeleted += files.size
+            batchBytesDeleted += size
         }
 
-        // Only delete probe runtime files after all matching processes have exited.
-        val files = probeDir.listFiles()
-            ?.filter {
-                it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
-                    it.name.startsWith("probe-")
-            }
-            ?: error("无法读取 Mihomo 临时文件目录")
-
-        // atomicWrite() may leave only these staging fragments after force-stop.
         // Preserve every completed receipt and every non-temporary receipt artifact.
         val receiptRoot = File(filesDir, "receipts")
         val receiptTemps = if (!receiptRoot.exists()) {
             emptyList()
         } else {
-            require(receiptRoot.isDirectory) { "本地回执路径不是文件夹" }
+            require(receiptRoot.isDirectory && !java.nio.file.Files.isSymbolicLink(receiptRoot.toPath())) {
+                "本地回执路径不是安全的文件夹"
+            }
             val taskDirs = receiptRoot.listFiles()
                 ?: error("无法读取本地回执目录")
             taskDirs.filter { it.isDirectory && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
@@ -77,10 +101,10 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
                 }
         }
 
-        var deleted = 0
-        var bytes = 0L
+        var deleted = batchFilesDeleted
+        var bytes = batchBytesDeleted
         val failures = mutableListOf<String>()
-        (files + receiptTemps).forEach { file ->
+        (probeFiles + receiptTemps).forEach { file ->
             val size = file.length()
             if (file.delete() && !file.exists()) {
                 deleted++
