@@ -59,8 +59,16 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Download and verify bundled Mihomo core
-        run: bash scripts/fetch-mihomo.sh
+      - name: Download and verify bundled sing-box core
+        run: bash scripts/fetch-sing-box.sh
+
+      - name: Verify sing-box asset is present before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s app/src/main/assets/sing-box-android-arm64
+          file app/src/main/assets/sing-box-android-arm64
+          sha256sum app/src/main/assets/sing-box-android-arm64
 
       - name: Verify Mihomo asset is present before packaging
         shell: bash
