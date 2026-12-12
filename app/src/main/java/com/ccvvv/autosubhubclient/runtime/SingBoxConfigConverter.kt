@@ -144,6 +144,10 @@ object SingBoxConfigConverter {
             val publicKey = opts["public-key"]?.toString().orEmpty()
             val shortId = opts["short-id"]?.toString().orEmpty()
             require(publicKey.isNotBlank()) { "Reality 节点缺少 public-key" }
+            // sing-box requires uTLS to be explicitly enabled for REALITY clients.
+            // The Android ARM64 binary is built with the with_utls tag; that build
+            // capability does not enable uTLS in an individual outbound config.
+            tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", "chrome"))
             tls.put("reality", JSONObject().put("enabled", true)
                 .put("public_key", publicKey).put("short_id", shortId))
         }
