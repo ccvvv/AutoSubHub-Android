@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 /** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
 class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
-        val total: Int, val passed: Int, val high: Int, val normal: Int, val status: String)
+        val total: Int, val passed: Int, val status: String)
 
     fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
         require(workers in 1..300)
@@ -97,7 +97,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     checkpointRoot.deleteRecursively()
                     return Outcome(task, completedReceiptFile,
                         summary.optInt("tested"), summary.optInt("total"),
-                        summary.optInt("passed"), summary.optInt("high"), summary.optInt("normal"), "completed")
+                        summary.optInt("passed"), "completed")
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
@@ -201,8 +201,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     "分批测速结果不完整：${ordered.size}/${bundle.candidateCount}"
                 }
                 val passed = ordered.count { it.optString("status") == "passed" }
-                val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
-                val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
                 val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                     .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
                 val receipt = JSONObject()
@@ -216,7 +214,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("receipt_candidate_count", ordered.size)
                     .put("candidate_source", "published-subscriptions candidate snapshot")
                     .put("device", "android").put("workers", workers)
-                    .put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                    .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
                     .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3)
@@ -237,7 +235,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
                     .put("summary", JSONObject().put("tested", ordered.size)
                         .put("total", bundle.candidateCount).put("passed", passed)
-                        .put("failed", ordered.size - passed).put("high", high).put("normal", normal))
+                        .put("failed", ordered.size - passed))
                     .put("results", JSONArray(ordered))
                 val taskDir = File(filesDir, "receipts/$task")
                 check(taskDir.mkdirs()) { "无法创建最终回执目录" }
@@ -247,7 +245,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
                 onProgress("全部批次完成：${ordered.size}/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
-                return Outcome(task, receiptFile, ordered.size, bundle.candidateCount, passed, high, normal, "completed")
+                return Outcome(task, receiptFile, ordered.size, bundle.candidateCount, passed, "completed")
             } finally {
                 batchRoot.deleteRecursively()
             }
@@ -519,13 +517,11 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                         val (bytes, seconds) = transfer
                         val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                        val category = if (speed >= 500000) "high" else if (speed >= 200000) "normal" else "rejected"
                         row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                             .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                            .put("speed_category", category)
                         val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
                             .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
-                            .put("download_speed_bps", speed).put("speed_category", category)
+                            .put("download_speed_bps", speed)
                             .put("attempt_count", attempts)
                         firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
                         result
@@ -635,8 +631,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
-            val high = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "high" }
-            val normal = ordered.count { it.optString("status") == "passed" && it.optString("speed_category") == "normal" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
             val receipt = JSONObject().put("schema_version", 2).put("status", if (ordered.size == names.size) "completed" else "partial")
@@ -646,7 +640,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 200000).put("high_speed_bps", 500000)
+                .put("workers", workers).put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
                 .put("confirmed_dead_requires_control_node", true)
@@ -660,7 +654,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
                  .put("summary", JSONObject().put("tested", ordered.size).put("total", names.size)
-                    .put("passed", passedCount).put("failed", ordered.size - passedCount).put("high", high).put("normal", normal))
+                    .put("passed", passedCount).put("failed", ordered.size - passedCount))
                 .put("results", JSONArray(ordered))
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
@@ -669,7 +663,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
             atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
-            return Outcome(task, receiptFile, ordered.size, names.size, passedCount, high, normal,
+            return Outcome(task, receiptFile, ordered.size, names.size, passedCount,
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             try {
