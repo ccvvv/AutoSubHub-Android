@@ -32,8 +32,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
 
-    fun run(bundle: CandidateSubscriptionBundle, workers: Int, onProgress: (String) -> Unit = {}): Outcome {
+    fun run(bundle: CandidateSubscriptionBundle, workers: Int, tcpWorkers: Int = DEFAULT_TCP_WORKERS, onProgress: (String) -> Unit = {}): Outcome {
         require(workers in 1..20)
+        require(tcpWorkers in 1..MAX_TCP_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
@@ -166,7 +167,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         sha256(batchBytes), batchBytes.size, includedIndexes.size
                     )
                     onProgress("准备测速：第 $batchNumber/${batchRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
-                    val outcome = run(batchBundle, workers) { message ->
+                    val outcome = run(batchBundle, workers, tcpWorkers) { message ->
                         val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
                             val local = match.groupValues[1].toInt().coerceIn(0, 100)
                             val global = (((batchIndex * 100) + local) / batchRanges.size).coerceIn(0, 100)
@@ -311,8 +312,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         val log = File(dir, "probe-$task.log")
         config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), mihomoNames, workers, apiPort, basePort, secret))
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
-        val pool = Executors.newFixedThreadPool(workers)
-        // Mihomo delay checks use the configured node worker concurrency without a separate cap.
+        val pool = Executors.newFixedThreadPool(maxOf(workers, tcpWorkers))
+        // Executor capacity supports the TCP-only concurrency burst; later stages use workers.
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var process: Process? = null
         try {
@@ -381,6 +382,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 progressStart: Int,
                 progressEnd: Int,
                 stageTimingKey: String,
+                stageWorkers: Int = workers,
                 action: (String, String, Proxy, JSONObject, JSONObject) -> Unit
             ) {
                 if (stageNames.isEmpty()) {
@@ -389,7 +391,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
                 val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
-                val activeWorkers = minOf(workers, stageNames.size)
+                val activeWorkers = minOf(stageWorkers, stageNames.size)
                 val completion = java.util.concurrent.ExecutorCompletionService<Unit>(pool)
                 val futures = (0 until activeWorkers).map { worker ->
                     completion.submit(Callable {
@@ -454,7 +456,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
 
             // Stage 1: finish TCP preflight for the complete manifest before any node
             // is selected in Mihomo or receives an HTTP/application/download probe.
-            runBatchStage(names, "TCP", 0, 25, "tcp_stage") { name, _, _, row, stageTimes ->
+            runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers) { name, _, _, row, stageTimes ->
                 val endpoint = tcpEndpoints[name]
                     ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
                 val tcpResult = TcpPreflight.test(endpoint)
@@ -491,13 +493,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val runtimeSelection = select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
-                appTargets.forEach { (key, url) -> apps.put(key, checkApp(key, url, proxy)) }
+                for ((key, url) in appTargets) {
+                    apps.put(key, checkApp(key, url, proxy))
+                    val successes = appTargets.keys.count { apps.optJSONObject(it)?.optString("status") == "passed" }
+                    if (!PhoneProbeStagePolicy.shouldContinueApplicationChecks(successes)) break
+                }
                 stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
                 val appGate = PhoneProbeStagePolicy.applicationGate(
                     appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
                 row.put("application_checks", apps).put("application_gate",
                     JSONObject().put("required_passes", 3).put("total_sites", appTargets.size)
+                        .put("tested_count", apps.length()).put("stopped_early", apps.length() < appTargets.size && appGate == PhoneProbeStagePolicy.Gate.PASSED)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                 // This request traverses the same local Mihomo listener and selector as the app probes.
@@ -589,15 +596,21 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                                     "tiktok" to "https://www.tiktok.com/"
                                 )
                                 val streams = JSONObject()
-                                targets.forEach { (key, url) -> streams.put(key, checkStreaming(key, url, proxy)) }
-                                val yes = targets.keys.count { streams.optJSONObject(it)?.optString("status") == "yes" }
+                                for ((key, url) in targets) {
+                                    streams.put(key, checkStreaming(key, url, proxy))
+                                    val confirmed = streams.keys().asSequence().count { streams.optJSONObject(it)?.optString("status") == "yes" }
+                                    if (!PhoneProbeStagePolicy.shouldContinueStreamingChecks(confirmed)) break
+                                }
+                                val yes = streams.keys().asSequence().count { streams.optJSONObject(it)?.optString("status") == "yes" }
                                 val streamingGate = PhoneProbeStagePolicy.streamingGate(yes)
                                 val streamingElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - streamStarted)
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
                                     row.put("streaming_checks", streams).put("streaming_elapsed_ms", streamingElapsedMs)
                                         .put("streaming_verdict", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
-                                        .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                                        .put("streaming_gate", JSONObject().put("required_yes", 1).put("total_services", 6).put("tested_count", streams.length())
+                                            .put("stopped_early", streams.length() < 6 && streamingGate == PhoneProbeStagePolicy.Gate.PASSED)
+                                            .put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                                          
                                     if (streamingGate != PhoneProbeStagePolicy.Gate.PASSED) {
                                         row.put("status", "failed")
@@ -1095,6 +1108,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
     companion object {
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
+        private const val DEFAULT_TCP_WORKERS = 300
+        private const val MAX_TCP_WORKERS = 300
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
