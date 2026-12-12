@@ -191,16 +191,19 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     batchManifestFile.delete()
                     onProgress("第 $batchNumber/${batchRanges.size} 批已保存：${indexes.size}/${indexes.size}")
                 }
-                val batchResults = ArrayList<JSONObject>(bundle.candidateCount)
-                batchRanges.indices.forEach { batchIndex ->
-                    val saved = JSONArray(File(checkpointRoot, "batch-" + (batchIndex + 1) + ".json").readText())
-                    for (rowIndex in 0 until saved.length()) batchResults.add(saved.getJSONObject(rowIndex))
+                val batchFiles = batchRanges.indices.map { File(checkpointRoot, "batch-" + (it + 1) + ".json") }
+                var tested = 0
+                var passed = 0
+                batchFiles.forEach { batchFile ->
+                    val saved = JSONArray(batchFile.readText())
+                    tested += saved.length()
+                    for (rowIndex in 0 until saved.length()) {
+                        if (saved.getJSONObject(rowIndex).optString("status") == "passed") passed++
+                    }
                 }
-                val ordered = batchResults.sortedBy { nodeOrder[it.optString("node_id")] ?: Int.MAX_VALUE }
-                require(ordered.size == bundle.candidateCount) {
-                    "分批测速结果不完整：${ordered.size}/${bundle.candidateCount}"
+                require(tested == bundle.candidateCount) {
+                    "分批测速结果不完整：$tested/${bundle.candidateCount}"
                 }
-                val passed = ordered.count { it.optString("status") == "passed" }
                 val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                     .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
                 val receipt = JSONObject()
@@ -211,7 +214,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     .put("candidate_batch_count", batchRanges.size)
                     .put("candidate_batch_size", BATCH_SIZE)
                     .put("queue_candidate_count", bundle.candidateCount)
-                    .put("receipt_candidate_count", ordered.size)
+                    .put("receipt_candidate_count", tested)
                     .put("candidate_source", "published-subscriptions candidate snapshot")
                     .put("device", "android").put("workers", workers)
                     .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
@@ -233,19 +236,18 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("disney_plus", "https://www.disneyplus.com/")
                         .put("bilibili", "https://api.bilibili.com/x/web-interface/nav")
                         .put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
-                    .put("summary", JSONObject().put("tested", ordered.size)
+                    .put("summary", JSONObject().put("tested", tested)
                         .put("total", bundle.candidateCount).put("passed", passed)
-                        .put("failed", ordered.size - passed))
-                    .put("results", JSONArray(ordered))
+                        .put("failed", tested - passed))
                 val taskDir = File(filesDir, "receipts/$task")
                 check(taskDir.mkdirs()) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
-                atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+                atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
                 atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
                 atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
-                onProgress("全部批次完成：${ordered.size}/${bundle.candidateCount}；回执已生成")
+                onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
-                return Outcome(task, receiptFile, ordered.size, bundle.candidateCount, passed, "completed")
+                return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
             } finally {
                 batchRoot.deleteRecursively()
             }
@@ -1046,6 +1048,33 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             if (out.size() >= max) break
         }
         return out.toByteArray()
+    }
+
+    private fun atomicWriteReceiptFromBatches(file: File, metadata: JSONObject, batchFiles: List<File>) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        try {
+            java.io.BufferedWriter(java.io.OutputStreamWriter(tmp.outputStream(), Charsets.UTF_8)).use { writer ->
+                val prefix = metadata.toString()
+                check(prefix.endsWith("}")) { "回执元数据 JSON 格式错误" }
+                writer.write(prefix.substring(0, prefix.length - 1))
+                writer.write(",\"results\":[")
+                var first = true
+                batchFiles.forEach { batchFile ->
+                    val rows = JSONArray(batchFile.readText())
+                    for (index in 0 until rows.length()) {
+                        if (!first) writer.write(",")
+                        writer.write(rows.getJSONObject(index).toString())
+                        first = false
+                    }
+                }
+                writer.write("]}")
+                writer.flush()
+            }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun atomicWrite(file: File, bytes: ByteArray) {
