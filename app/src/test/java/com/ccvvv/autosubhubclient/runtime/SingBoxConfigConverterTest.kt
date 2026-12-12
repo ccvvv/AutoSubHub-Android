@@ -41,6 +41,31 @@ class SingBoxConfigConverterTest {
         assertEquals("/edge", outbound.getJSONObject("transport").getString("path"))
     }
 
+    @Test fun mapsShadowsocksPluginOptionsToSingBoxString() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "ss-plugin", "type" to "ss", "server" to "example.com",
+                "port" to 443, "cipher" to "aes-128-gcm", "password" to "secret",
+                "plugin" to "v2ray-plugin",
+                "plugin-opts" to mapOf("mode" to "websocket", "host" to "cdn.example.com", "path" to "/ws")
+            ), 2086
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("v2ray-plugin", outbound.getString("plugin"))
+        assertEquals("mode=websocket;host=cdn.example.com;path=/ws", outbound.getString("plugin_opts"))
+    }
+
+    @Test fun doesNotEnableTlsForPlainVless() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "vless-plain", "type" to "vless", "server" to "example.com",
+                "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001"
+            ), 2087
+        )
+        val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
+        assertFalse(outbound.has("tls"))
+    }
+
     @Test fun convertsTrojanGrpcAndTls() {
         val converted = SingBoxConfigConverter.convert(
             mapOf(
