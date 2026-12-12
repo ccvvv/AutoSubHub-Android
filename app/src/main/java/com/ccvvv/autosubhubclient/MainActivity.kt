@@ -276,13 +276,16 @@ class MainActivity : Activity() {
                 appendRuntimeLog("开始候选订阅 sing-box 转换校验")
                 ioExecutor.execute {
                     try {
+                        val config = BackendConfig(
+                            repositoryUrl = backendInput.text.toString().trim()
+                        ).also { it.validate() }
                         val workspace = File(filesDir, "candidate-subscriptions")
-                        val candidateFile = workspace.listFiles()
-                            ?.filter { it.isDirectory && it.name.startsWith("candidate-") }
-                            ?.sortedByDescending { it.lastModified() }
-                            ?.firstOrNull()
-                            ?.let { File(it, "subscription.yaml") }
-                            ?: throw IllegalStateException("请先点击“下载待测池快照”")
+                        // Fetch and verify the current candidate directly. Conversion validation
+                        // must not depend on a separate button having populated a local cache.
+                        val candidate = GitHubReadOnlyTransport(config)
+                            .fetchCandidateSubscription(workspace)
+                        val candidateFile = candidate.candidateFile
+                        appendRuntimeLog("转换校验输入已锁定：${candidate.candidateCount} 个节点；候选提交 ${candidate.candidateCommit}")
                         val options = LoaderOptions().apply {
                             maxAliasesForCollections = 50
                             codePointLimit = 64 * 1024 * 1024
