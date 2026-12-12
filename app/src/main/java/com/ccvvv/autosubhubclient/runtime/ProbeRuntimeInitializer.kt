@@ -52,9 +52,11 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
             }
 
             // Only delete probe runtime files after all matching processes have exited.
-            probeFiles = probeDir.listFiles()
-                ?.filter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }
-                ?: error("无法读取 sing-box 临时目录")
+            val entries = probeDir.listFiles() ?: error("无法读取 sing-box 临时目录")
+            require(entries.none { java.nio.file.Files.isSymbolicLink(it.toPath()) }) {
+                "sing-box 临时目录包含符号链接，拒绝清理"
+            }
+            probeFiles = entries.toList()
             probeFiles.forEach { entry ->
                 if (entry.isDirectory) {
                     require(entry.walkTopDown().none { java.nio.file.Files.isSymbolicLink(it.toPath()) }) {
@@ -109,9 +111,15 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         var bytes = batchBytesDeleted
         val failures = mutableListOf<String>()
         (probeFiles + receiptTemps).forEach { file ->
-            val size = file.length()
+            val containedFiles = if (file.isDirectory) {
+                file.walkTopDown().filter { it.isFile }.toList()
+            } else {
+                listOf(file)
+            }
+            val fileCount = containedFiles.size
+            val size = containedFiles.sumOf { it.length() }
             if (file.deleteRecursively() && !file.exists()) {
-                deleted++
+                deleted += fileCount
                 bytes += size
             } else {
                 failures += file.name
