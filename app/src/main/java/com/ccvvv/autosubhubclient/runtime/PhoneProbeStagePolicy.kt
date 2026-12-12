@@ -44,6 +44,12 @@ object PhoneProbeStagePolicy {
         return if (passedAddresses >= requiredPasses) Gate.PASSED else Gate.FAILED
     }
 
+    /** Retry one complete five-address round only when the first round has no passing address. */
+    fun shouldRetryDelay(passedAddresses: Int, requiredPasses: Int = 1): Boolean {
+        require(passedAddresses >= 0 && requiredPasses >= 1)
+        return passedAddresses < requiredPasses
+    }
+
     fun streamingGate(confirmedUnlocks: Int, requiredYes: Int = 1): Gate {
         require(confirmedUnlocks >= 0 && requiredYes >= 1)
         return if (confirmedUnlocks >= requiredYes) Gate.PASSED else Gate.FAILED
