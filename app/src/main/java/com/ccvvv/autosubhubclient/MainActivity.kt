@@ -271,18 +271,29 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "校验候选订阅的 sing-box 转换"
             setOnClickListener {
+                val config = try {
+                    BackendConfig(
+                        repositoryUrl = backendInput.text.toString().trim(),
+                    ).also { it.validate() }
+                } catch (error: Exception) {
+                    singBoxStatus.text = "后端配置错误：${error.message}"
+                    return@setOnClickListener
+                }
+                preferences.edit()
+                    .putString(KEY_BACKEND_URL, config.repositoryUrl.trimEnd('/'))
+                    .apply()
                 isEnabled = false
-                singBoxStatus.text = "正在逐节点检查 sing-box 协议转换…"
+                singBoxStatus.text = "正在下载候选快照并逐节点检查 sing-box 协议转换…"
                 appendRuntimeLog("开始候选订阅 sing-box 转换校验")
                 ioExecutor.execute {
                     try {
                         val workspace = File(filesDir, "candidate-subscriptions")
-                        val candidateFile = workspace.listFiles()
-                            ?.filter { it.isDirectory && it.name.startsWith("candidate-") }
-                            ?.sortedByDescending { it.lastModified() }
-                            ?.firstOrNull()
-                            ?.let { File(it, "subscription.yaml") }
-                            ?: throw IllegalStateException("请先点击“下载待测池快照”")
+                        // Fetch and verify the current candidate directly. Conversion validation
+                        // must not depend on a separate button having populated a local cache.
+                        val candidate = GitHubReadOnlyTransport(config)
+                            .fetchCandidateSubscription(workspace)
+                        val candidateFile = candidate.candidateFile
+                        appendRuntimeLog("转换校验输入已锁定：${candidate.candidateCount} 个节点；候选提交 ${candidate.candidateCommit}")
                         val options = LoaderOptions().apply {
                             maxAliasesForCollections = 50
                             codePointLimit = 64 * 1024 * 1024
