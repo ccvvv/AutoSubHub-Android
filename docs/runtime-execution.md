@@ -12,7 +12,7 @@
 
 ## Not yet proven
 
-The presence of a writable app directory, a readable native-library directory, or a correctly packaged ELF does not prove that Android will allow a child ELF process to execute. The on-device self-test has not yet been run on the target phone. No Bash, Python, Git, OpenSSH or Mihomo binary is bundled yet. The runtime report deliberately keeps `elfExecutionVerified=false` until the self-test actually succeeds on-device.
+The presence of a writable app directory, a readable native-library directory, or a correctly packaged ELF does not prove that Android will allow a child ELF process to execute. The on-device self-test has not yet been run on the target phone. No Bash, Python, Git or OpenSSH binary is bundled. The production proxy runtime is now the official sing-box ARM64 executable, but the generic ELF self-test described here remains a separate diagnostic and has not yet been run on the target phone. The runtime report deliberately keeps `elfExecutionVerified=false` until that self-test actually succeeds on-device.
 
 ## Required next gate
 
@@ -24,7 +24,7 @@ Install the debug APK on a real Android device and tap **Execute ELF self-test**
 - whether execution works after app update and process restart
 - behavior when the executable is absent or denied
 
-Only after this proof should the packaging strategy for Bash/Python/Git/OpenSSH/Mihomo be selected. Do not treat successful file extraction as successful execution.
+Only after this proof should the packaging strategy for Bash/Python/Git/OpenSSH be selected. sing-box packaging is already implemented separately and is documented in [the architecture notes](architecture.md). Do not treat successful file extraction as successful execution.
 
 ## Process lifecycle caveat
 
