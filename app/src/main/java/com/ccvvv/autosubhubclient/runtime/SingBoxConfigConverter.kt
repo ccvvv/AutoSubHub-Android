@@ -12,6 +12,15 @@ import org.json.JSONObject
 object SingBoxConfigConverter {
     data class Converted(val config: JSONObject, val outboundTag: String, val protocol: String)
 
+    private val shadowsocksCiphers = setOf(
+        "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+        "none", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm",
+        "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+        "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
+        "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "rc4-md5",
+        "chacha20-ietf", "xchacha20"
+    )
+
     fun convert(proxy: Map<*, *>, listenPort: Int): Converted {
         require(listenPort in 1024..65535) { "sing-box 本地监听端口无效" }
         val name = required(proxy, "name")
@@ -36,8 +45,10 @@ object SingBoxConfigConverter {
                 if (truth(proxy["tls"])) outbound.put("tls", tls(proxy, defaultServerName = server))
             }
             "ss", "shadowsocks" -> {
+                val cipher = required(proxy, "cipher")
+                require(cipher in shadowsocksCiphers) { "sing-box 暂不支持 Shadowsocks cipher：$cipher" }
                 outbound.put("type", "shadowsocks")
-                    .put("method", required(proxy, "cipher"))
+                    .put("method", cipher)
                     .put("password", required(proxy, "password"))
                 val plugin = proxy["plugin"]?.toString()?.trim().orEmpty()
                 if (plugin.isNotEmpty()) {
