@@ -44,8 +44,8 @@ class PhoneProbeStagePolicyTest {
             "UnknownHostException", "no such host"))
     }
 
-    @Test fun streamingWorkersNeverExceedTwentyFour() {
-        assertEquals(24, PhoneProbeStagePolicy.streamingWorkers(200, 80))
+    @Test fun streamingWorkersNeverExceedTwenty() {
+        assertEquals(20, PhoneProbeStagePolicy.streamingWorkers(200, 80))
         assertEquals(7, PhoneProbeStagePolicy.streamingWorkers(7, 80))
         assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(30, 3))
         assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(30, 0))
