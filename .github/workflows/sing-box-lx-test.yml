@@ -1,0 +1,62 @@
+name: Sing-box LX XHTTP isolated test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/sing-box-lx-test.yml"
+      - "docs/sing-box-lx-test.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-third-party-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout AutoSubHub-Android
+        uses: actions/checkout@v4
+
+      - name: Download pinned sing-box-lx Linux CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="1.14.7-lx.50"
+          ARCHIVE="sing-box-${VERSION}-linux-amd64.tar.gz"
+          URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v${VERSION}/${ARCHIVE}"
+          EXPECTED="bc6a6eb694d9235eca85ac54078e345b04cbd2a9515a9e8357fcdf5a5f88b167"
+          curl --fail --location --retry 3 "$URL" -o "$ARCHIVE"
+          echo "$EXPECTED  $ARCHIVE" | sha256sum --check
+          mkdir -p lx-cli
+          tar -xzf "$ARCHIVE" -C lx-cli
+          BIN="$(find lx-cli -type f -name sing-box | head -n 1)"
+          test -n "$BIN"
+          chmod +x "$BIN"
+          "$BIN" version
+          curl --fail --location \
+            "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/v${VERSION}/lx-test/config/xhttp_reality.json" \
+            -o lx-xhttp-reality.json
+          "$BIN" check -c lx-xhttp-reality.json
+
+      - name: Download and verify Android libbox AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="1.14.7-lx.50"
+          AAR="libbox-${VERSION}.aar"
+          URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v${VERSION}/${AAR}"
+          EXPECTED="28a20408dcc314d9b6d907f3f0c7e3eef7ecee23328f0a315779e40dc28aafee"
+          curl --fail --location --retry 3 "$URL" -o "$AAR"
+          echo "$EXPECTED  $AAR" | sha256sum --check
+          unzip -t "$AAR"
+          mkdir -p dist
+          cp "$AAR" dist/
+
+      - name: Upload verified Android AAR for isolated integration work
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-lx-${{ github.sha }}
+          path: dist/libbox-1.14.7-lx.50.aar
+          if-no-files-found: error
+          retention-days: 14
