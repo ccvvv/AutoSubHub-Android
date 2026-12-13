@@ -53,7 +53,6 @@ jobs:
           # AWG and other optional feature bundles to reduce binary size.
           TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0"
 
-          go install -v ./cmd/internal/build
           mkdir -p dist
           GOOS=android GOARCH=arm64 build go build -v -trimpath -tags "$TAGS" \
             -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.7-lx.50 -checklinkname=0 -s -w -buildid=" \
