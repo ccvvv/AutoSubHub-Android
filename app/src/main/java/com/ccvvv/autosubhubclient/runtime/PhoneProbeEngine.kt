@@ -307,8 +307,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
                 val runtimeRowsById = LinkedHashMap<String, JSONObject>()
                 runtimeRanges.forEachIndexed { index, indexes ->
-                    val saved = JSONArray(File(checkpointRoot, "runtime-batch-" + (index + 1) + ".json").readText())
-                    require(saved.length() == indexes.size) { "真实代理阶段断点回执数量不匹配" }
+                    val savedFile = File(checkpointRoot,
+                        "stage-download-batch-" + (index + 1) + ".json")
+                    require(savedFile.isFile) { "最终下载阶段断点缺失：" + (index + 1) }
+                    val saved = JSONArray(savedFile.readText())
+                    val expectedIncludedIds = includedIndexesFor(indexes).map {
+                        allNodes.getJSONObject(it).getString("node_id")
+                    }.toSet()
+                    val savedIds = (0 until saved.length()).map {
+                        saved.getJSONObject(it).getString("node_id")
+                    }.toSet()
+                    require(saved.length() == expectedIncludedIds.size && savedIds == expectedIncludedIds) {
+                        "最终下载阶段断点回执数量或节点集合不匹配"
+                    }
                     for (i in 0 until saved.length()) {
                         val row = saved.getJSONObject(i)
                         runtimeRowsById[row.getString("node_id")] = row
@@ -592,9 +603,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     
             } else {
                 names.forEach { name ->
-                    val row = rowsById.getValue(ids.getValue(name))
-                    row.put("status", "tcp_passed")
-                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                    val id = ids.getValue(name)
+                    if (id !in priorRows) {
+                        val row = rowsById.getValue(id)
+                        row.put("status", "tcp_passed")
+                        tcpResults[name]?.let { row.put("tcp_check", it) }
+                    }
                 }
             }
             val coreNames = if (stageOnly == null || stageOnly == PhoneProbeStagePolicy.Stage.SINGBOX_PROXY) {
