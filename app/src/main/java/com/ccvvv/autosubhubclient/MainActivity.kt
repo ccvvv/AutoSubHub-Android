@@ -524,7 +524,7 @@ class MainActivity : Activity() {
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "正式测速：尚未开始。将执行 9 个应用站点（至少 3 个通过）、六项流媒体（至少 1 项通过）和 5 MiB 下载测速（至少 500 KB/s）。"
+            text = "正式测速：尚未开始。严格分阶段执行：① TCP 预检测；② Sing-box 实际代理验证；③ 应用站点（9 个，至少 3 个通过）；④ 流媒体（6 项，至少 1 项通过）；⑤ 5 MiB 下载测速（最后执行，至少 500 KB/s）。每阶段只测试上一阶段通过的节点。应用站点、流媒体、下载测速为三个独立阶段。"
         }
         root.addView(probeStatus)
         val resetProbeButton = Button(this).apply {
@@ -594,7 +594,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
-                appendRuntimeLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
+                appendRuntimeLog("开始全新测速任务：严格顺序 TCP → Sing-box 实际代理 → 应用站点（9选3）→ 流媒体（6选1）→ 5 MiB 下载（最后阶段，至少 500 KB/s）；各阶段独立执行，上一阶段通过后才进入下一阶段；从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
