@@ -653,7 +653,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             name to streamPool.submit(Callable {
                                 val streamStarted = System.nanoTime()
                                 val streamPercent = (55 + streamProgress.get() * 20 / applicationPassedNames.size).coerceIn(55, 74)
-                                onProgress("正在测速:流媒体 / $name\\n＊－－－－－－－－－－ $streamPercent%")
+                                onProgress("正在测速:流媒体 / $name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                                 val selector = builtConfig!!.selectorTags[worker]
                                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
@@ -687,7 +687,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
@@ -703,7 +703,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         }
                     }
                 } finally { stopExecutor(streamPool) }
-            } else onProgress("正在测速:无节点进入流媒体阶段\\n＊－－－－－－－－－－ 75%")
+            } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 75%")
 
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
 
