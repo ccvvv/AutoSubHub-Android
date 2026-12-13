@@ -91,7 +91,7 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
-          cache: true
+          cache: false
 
       - name: Set up Android NDK for sing-box-lx
         id: singbox-ndk
