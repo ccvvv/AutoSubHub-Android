@@ -8,13 +8,25 @@ class PhoneProbeStagePolicyTest {
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.TCP, PhoneProbeStagePolicy.Gate.FAILED))
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
-            PhoneProbeStagePolicy.Stage.APPLICATIONS_AND_DOWNLOAD, PhoneProbeStagePolicy.Gate.FAILED))
+            PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
     @Test fun tcpNotApplicableSkipsTcpGateAndProceedsToApplicationChecks() {
-        assertEquals(PhoneProbeStagePolicy.Stage.APPLICATIONS_AND_DOWNLOAD,
+        assertEquals(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
             PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.TCP,
                 PhoneProbeStagePolicy.Gate.NOT_APPLICABLE))
+    }
+
+    @Test fun successfulGatesAdvanceInRequiredOrderAndDownloadIsLast() {
+        val policy = PhoneProbeStagePolicy
+        assertEquals(policy.Stage.SINGBOX_PROXY, policy.nextStage(policy.Stage.TCP, policy.Gate.PASSED))
+        assertEquals(policy.Stage.APPLICATIONS, policy.nextStage(policy.Stage.SINGBOX_PROXY, policy.Gate.PASSED))
+        assertEquals(policy.Stage.STREAMING, policy.nextStage(policy.Stage.APPLICATIONS, policy.Gate.PASSED))
+        assertEquals(policy.Stage.DOWNLOAD, policy.nextStage(policy.Stage.STREAMING, policy.Gate.PASSED))
+        assertEquals(policy.Stage.COMPLETE, policy.nextStage(policy.Stage.DOWNLOAD, policy.Gate.PASSED))
+        assertEquals(null, policy.nextStage(policy.Stage.COMPLETE, policy.Gate.PASSED))
     }
 
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
