@@ -59,22 +59,8 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Set up pinned Go toolchain for sing-box-lx
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.11'
-          cache: false
-
-      - name: Set up Android NDK for sing-box-lx
-        id: singbox-ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r28c
-
-      - name: Build and verify bundled sing-box-lx Android ARM64 core
-        env:
-          ANDROID_NDK_HOME: ${{ steps.singbox-ndk.outputs.ndk-path }}
-        run: bash scripts/fetch-sing-box-lx.sh
+      - name: Download and verify bundled sing-box core
+        run: bash scripts/fetch-sing-box.sh
 
       - name: Verify sing-box asset is present before packaging
         shell: bash
@@ -94,7 +80,7 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Verify sing-box-lx payload inside APK
+      - name: Verify sing-box payload inside APK
         shell: bash
         run: |
           set -euo pipefail
@@ -104,7 +90,7 @@ jobs:
           test -n "$CORE_ENTRY"
           test -n "$LICENSE_ENTRY"
           ACTUAL="$(unzip -p "$APK" "$CORE_ENTRY" | sha256sum | awk '{print $1}')"
-          echo "Bundled sing-box-lx Android ARM64 SHA-256: $ACTUAL"
+          echo "Bundled sing-box Android ARM64 SHA-256: $ACTUAL"
           test -s app/src/main/assets/sing-box-android-arm64
 
       - name: Sign debug APK with stable key
