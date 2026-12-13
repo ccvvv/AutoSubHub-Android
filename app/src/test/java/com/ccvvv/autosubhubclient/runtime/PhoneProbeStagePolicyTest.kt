@@ -8,13 +8,39 @@ class PhoneProbeStagePolicyTest {
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.TCP, PhoneProbeStagePolicy.Gate.FAILED))
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
-            PhoneProbeStagePolicy.Stage.APPLICATIONS_AND_DOWNLOAD, PhoneProbeStagePolicy.Gate.FAILED))
+            PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
     @Test fun tcpNotApplicableSkipsTcpGateAndProceedsToApplicationChecks() {
-        assertEquals(PhoneProbeStagePolicy.Stage.APPLICATIONS_AND_DOWNLOAD,
+        assertEquals(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
             PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.TCP,
                 PhoneProbeStagePolicy.Gate.NOT_APPLICABLE))
+    }
+
+    @Test fun eachStageRequiresThePreviousStageToPass() {
+        val stages = PhoneProbeStagePolicy.Stage.values().toList()
+        assertEquals(
+            listOf(
+                PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
+                PhoneProbeStagePolicy.Stage.APPLICATIONS,
+                PhoneProbeStagePolicy.Stage.STREAMING,
+                PhoneProbeStagePolicy.Stage.DOWNLOAD,
+                PhoneProbeStagePolicy.Stage.COMPLETE
+            ),
+            listOf(
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.TCP, PhoneProbeStagePolicy.Gate.PASSED),
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.PASSED),
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.PASSED),
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.PASSED),
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.DOWNLOAD, PhoneProbeStagePolicy.Gate.PASSED)
+            )
+        )
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
