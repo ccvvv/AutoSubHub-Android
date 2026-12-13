@@ -994,9 +994,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             connection.setRequestProperty("User-Agent", "AutoSubHub-SingBox-Probe/1.0")
             val code = connection.responseCode
             check(code == 204) { "Sing-box 实际代理请求 HTTP $code" }
-            val sampleBytes = connection.inputStream.use { it.read(ByteArray(256)).coerceAtLeast(0) }
-            check(sampleBytes > 0) { "Sing-box 实际代理请求返回空响应" }
-            JSONObject().put("status", "passed").put("http_status", code).put("sample_bytes", sampleBytes)
+            JSONObject().put("status", "passed").put("http_status", code)
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         } catch (error: Exception) {
             JSONObject().put("status", "failed").put("error_type", error.javaClass.simpleName)
