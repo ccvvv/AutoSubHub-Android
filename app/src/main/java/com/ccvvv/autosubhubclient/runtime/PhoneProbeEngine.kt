@@ -10,7 +10,6 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
@@ -28,7 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with sing-box selection, exit-IP, app, transfer and streaming gates. */
+/** Native phone probe with sequential sing-box, application, streaming and transfer gates. */
 class PhoneProbeEngine(private val appContext: Context, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
@@ -335,8 +334,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3)
-                    .put("exit_ip_retry_interval_ms", 1000)
+                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_5mib"))
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -513,12 +511,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                val speedLabel = if (row.has("download_speed_bps")) {
-                                    String.format(java.util.Locale.US, "%.0f KB/s", row.optLong("download_speed_bps") / 1000.0)
-                                } else "未测速"
                                 val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
-                                val nodeDetail = if (stageLabel == "应用+下载") "；下载 $speedLabel；$resultLabel" else ""
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒$nodeDetail）\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
@@ -543,7 +537,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (!skipTcpPreflight) {
                 val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
                 try {
-                    runBatchStage(names, "TCP", 0, 25, "tcp_stage", stageWorkers = tcpWorkers, stageExecutor = tcpPool) { name, _, _, row, stageTimes ->
+                    runBatchStage(names, "TCP", 0, 20, "tcp_stage", stageWorkers = tcpWorkers, stageExecutor = tcpPool) { name, _, _, row, stageTimes ->
                     val endpoint = tcpEndpoints[name]
                         ?: throw IllegalStateException("候选配置中找不到节点 TCP 端点：$name")
                     val tcpResult = TcpPreflight.test(endpoint)
@@ -594,7 +588,21 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             }
             val runtimeNames = tcpPassedNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
 
-            // Stage 2: TCP survivors with supported sing-box configs proceed to application checks.
+            // Stage 2: prove a real request through the selected sing-box outbound.
+            runBatchStage(runtimeNames, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
+                val stageStart = System.nanoTime()
+                val runtimeSelection = selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                row.put("runtime_selection", runtimeSelection)
+                val proxyCheck = checkProxyConnectivity(proxy)
+                row.put("singbox_proxy_check", proxyCheck)
+                stageTimes.put("singbox_proxy_check_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                if (proxyCheck.optString("status") == "passed") row.put("status", "singbox_passed")
+                else row.put("status", "failed").put("failure_stage", "singbox_proxy")
+            }
+
+            val singBoxPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "singbox_passed" }
+
+            // Stage 3: application checks; only sing-box request survivors enter this stage.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -606,10 +614,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            runBatchStage(runtimeNames, "应用+下载", 25, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
-                var stageStart = System.nanoTime()
-                val runtimeSelection = selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
-                row.put("runtime_selection", runtimeSelection)
+            runBatchStage(singBoxPassedNames, "应用站点", 35, 55, "application_stage") { name, selector, proxy, row, stageTimes ->
+                val stageStart = System.nanoTime()
+                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val apps = JSONObject()
                 for ((key, url) in appTargets) {
                     apps.put(key, checkApp(key, url, proxy))
@@ -618,79 +625,30 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
                 stageTimes.put("application_checks_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 val appPassed = appTargets.keys.filter { apps.optJSONObject(it)?.optString("status") == "passed" }
-                val appGate = PhoneProbeStagePolicy.applicationGate(
-                    appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
+                val appGate = PhoneProbeStagePolicy.applicationGate(appTargets.keys.map { apps.optJSONObject(it)?.optString("status") ?: "unknown" })
                 row.put("application_checks", apps).put("application_gate",
-                    JSONObject().put("required_passes", 3).put("total_sites", appTargets.size)
-                        .put("tested_count", apps.length()).put("stopped_early", apps.length() < appTargets.size && appGate == PhoneProbeStagePolicy.Gate.PASSED)
+                    JSONObject().put("required_passes", 3).put("total_sites", appTargets.size).put("tested_count", apps.length())
+                        .put("stopped_early", apps.length() < appTargets.size && appGate == PhoneProbeStagePolicy.Gate.PASSED)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                // This request traverses the selected sing-box worker inbound and outbound.
-                val exitResult = checkExitIp(proxy)
-                row.put("exit_ip_check", exitResult)
-                if (appGate != PhoneProbeStagePolicy.Gate.PASSED) {
-                    row.put("status", "failed").put("failure_stage", "application_checks")
-                } else if (exitResult.optString("status") != "passed") {
-                    row.put("status", "failed").put("failure_stage", "exit_ip")
-                } else {
-                    stageStart = System.nanoTime()
-                    val transferBytes = 5242880L
-                    row.put("download_probe_bytes", transferBytes)
-                    val downloadResult = try {
-                        var attempts = 1
-                        var firstFailure: Exception? = null
-                        val transfer = try {
-                            download(proxy, transferBytes)
-                        } catch (first: Exception) {
-                            val firstStatus = classifyProbeException(first)
-                            if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
-                            firstFailure = first
-                            attempts = 2
-                            Thread.sleep(350)
-                            try { download(proxy, transferBytes) }
-                            catch (second: Exception) { second.addSuppressed(first); throw second }
-                        }
-                        val (bytes, seconds) = transfer
-                        val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                        row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                            .put("elapsed_seconds", seconds).put("download_speed_bps", speed)
-                        val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes)
-                            .put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds)
-                            .put("download_speed_bps", speed)
-                            .put("attempt_count", attempts)
-                        firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
-                        result
-                    } catch (e: Exception) {
-                        JSONObject().put("status", classifyProbeException(e))
-                            .put("error_type", e.javaClass.simpleName)
-                            .put("error_message", e.message.orEmpty().take(500))
-                    }
-                    stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                    row.put("download_check", downloadResult)
-                    val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
-                    val downloadGate = PhoneProbeStagePolicy.downloadGate(
-                        downloadResult.optString("status"), speed,
-                        PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                    row.put("speed_gate", JSONObject()
-                        .put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                        .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                    row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
-                    if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
-                }
+                if (appGate == PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "application_passed")
+                else row.put("status", "failed").put("failure_stage", "application_checks")
             }
-            val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
-            val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
-            if (streamNames.isNotEmpty()) {
-                val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, streamNames.size)
+
+            val applicationPassedNames = singBoxPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "application_passed" }
+
+            // Stage 4: streaming checks; only application survivors enter this stage.
+            val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, applicationPassedNames.size)
+            if (applicationPassedNames.isNotEmpty()) {
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
                 try {
-                    streamNames.chunked(streamWorkers).forEach { batch ->
+                    applicationPassedNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
                             name to streamPool.submit(Callable {
                                 val streamStarted = System.nanoTime()
-                                val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
-                                onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
+                                val streamPercent = (55 + streamProgress.get() * 20 / applicationPassedNames.size).coerceIn(55, 74)
+                                onProgress("正在测速:流媒体 / $name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                                 val selector = builtConfig!!.selectorTags[worker]
                                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
@@ -718,43 +676,69 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("total_services", 6).put("tested_count", streams.length())
                                             .put("stopped_early", streams.length() < 6 && streamingGate == PhoneProbeStagePolicy.Gate.PASSED)
                                             .put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                                         
-                                    if (streamingGate != PhoneProbeStagePolicy.Gate.PASSED) {
-                                        row.put("status", "failed")
-                                            .put("failure_stage", "streaming")
-                                            .put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
-                                    }
+                                    if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "streaming_passed")
+                                    else row.put("status", "failed").put("failure_stage", "streaming").put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
                                 }
                                 val done = streamProgress.incrementAndGet()
-                                val percent = (75 + done * 25 / streamNames.size).coerceIn(75, 100)
+                                val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                val finalRow = synchronized(results) { results.first { it.optString("node_id") == ids[name] } }
-                                val speedLabel = if (finalRow.has("download_speed_bps")) {
-                                    String.format(java.util.Locale.US, "%.0f KB/s", finalRow.optLong("download_speed_bps") / 1000.0)
-                                } else "未测速"
-                                val finalStatus = if (finalRow.optString("status") == "passed") "通过" else "失败"
-                                onProgress("正在测速:$name（下载 $speedLabel；最终 $finalStatus；流媒体用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
                             try { future.get() } catch (e: Exception) {
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
-                                    row.put("streaming_checks", JSONObject().put("error", JSONObject()
-                                        .put("status", "error").put("confidence", "low")
-                                        .put("detail", e.javaClass.simpleName)))
+                                    row.put("streaming_checks", JSONObject().put("error", JSONObject().put("status", "error").put("confidence", "low").put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
                                         .put("status", "failed").put("failure_stage", "streaming")
-                                         
                                 }
                             }
                         }
                     }
-                } finally {
-                    stopExecutor(streamPool)
+                } finally { stopExecutor(streamPool) }
+            } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 75%")
+
+            val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
+
+            // Stage 5: 5 MiB download is the final gate; only streaming survivors enter it.
+            runBatchStage(streamingPassedNames, "5 MiB下载测速", 75, 100, "download_stage") { name, selector, proxy, row, stageTimes ->
+                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                val stageStart = System.nanoTime()
+                val transferBytes = 5242880L
+                row.put("download_probe_bytes", transferBytes)
+                val downloadResult = try {
+                    var attempts = 1
+                    var firstFailure: Exception? = null
+                    val transfer = try { download(proxy, transferBytes) }
+                    catch (first: Exception) {
+                        val firstStatus = classifyProbeException(first)
+                        if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
+                        firstFailure = first
+                        attempts = 2
+                        Thread.sleep(350)
+                        try { download(proxy, transferBytes) } catch (second: Exception) { second.addSuppressed(first); throw second }
+                    }
+                    val (bytes, seconds) = transfer
+                    val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
+                    row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds).put("download_speed_bps", speed)
+                    val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
+                        .put("elapsed_seconds", seconds).put("download_speed_bps", speed).put("attempt_count", attempts)
+                    firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
+                    result
+                } catch (e: Exception) {
+                    JSONObject().put("status", classifyProbeException(e)).put("error_type", e.javaClass.simpleName).put("error_message", e.message.orEmpty().take(500))
                 }
-            } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
+                stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                row.put("download_check", downloadResult)
+                val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
+                val downloadGate = PhoneProbeStagePolicy.downloadGate(downloadResult.optString("status"), speed, PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                row.put("speed_gate", JSONObject().put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                    .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
+                if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
+            }
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
@@ -767,8 +751,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
                 .put("workers", workers).put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_5mib"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
-                .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3).put("exit_ip_retry_interval_ms", 1000)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                     .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -998,63 +982,25 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    /** Proves that an HTTP request through this node's listener returns a public egress IP. */
-    private fun checkExitIp(proxy: Proxy): JSONObject {
+    /** Verify an actual HTTP transaction through the selected sing-box listener; no IP discovery or DIRECT fallback. */
+    private fun checkProxyConnectivity(proxy: Proxy): JSONObject {
         val started = System.nanoTime()
-        var lastError: Exception? = null
-        repeat(3) { attemptIndex ->
-            var active: HttpURLConnection? = null
-            try {
-                // Always use the worker's sing-box listener; there is deliberately no DIRECT fallback.
-                val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
-                active = c
-                c.connectTimeout = 5000
-                c.readTimeout = 5000
-                c.setRequestProperty("User-Agent", "AutoSubHub-Exit-Check/1.0")
-                val code = c.responseCode
-                check(code == 200) { "出口 IP 检查 HTTP $code" }
-                val body = c.inputStream.use { String(bounded(it, 16 * 1024), Charsets.UTF_8) }
-                val ip = Regex("(?m)^ip=([0-9a-fA-F:.]+)$").find(body)?.groupValues?.getOrNull(1)
-                    ?: error("Cloudflare trace 响应中没有有效 ip 字段")
-                check(isPublicExitIp(ip)) { "Cloudflare trace 返回的不是有效公网 IP：$ip" }
-                return JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
-                    .put("exit_ip", ip).put("http_status", code)
-                    .put("attempt_count", attemptIndex + 1)
-                    .put("listener", "127.0.0.1 sing-box mixed listener")
-                    .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-            } catch (e: Exception) {
-                lastError = e
-            } finally {
-                active?.disconnect()
-            }
-            if (attemptIndex < 2) Thread.sleep(1000)
-        }
-        return JSONObject().put("status", "failed").put("attempt_count", 3)
-            .put("error_type", lastError?.javaClass?.simpleName ?: "UnknownError")
-            .put("error_message", lastError?.message.orEmpty().take(400))
-            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-    }
-
-    /** Reject private, loopback, link-local, multicast, reserved and documentation IP ranges. */
-    private fun isPublicExitIp(value: String): Boolean {
-        val address = try { InetAddress.getByName(value) } catch (_: Exception) { return false }
-        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-            address.isSiteLocalAddress || address.isMulticastAddress) return false
-        val bytes = address.address.map { it.toInt() and 0xff }
-        if (bytes.size == 4) {
-            val a = bytes[0]; val b = bytes[1]; val c = bytes[2]
-            if (a == 0 || a == 10 || a == 127 || a >= 224 ||
-                (a == 100 && b in 64..127) ||
-                (a == 169 && b == 254) ||
-                (a == 172 && b in 16..31) ||
-                (a == 192 && (b == 168 || b == 0 && c == 2)) ||
-                (a == 198 && (b == 18 || b == 19 || b == 51 && c == 100)) ||
-                (a == 203 && b == 0 && c == 113)) return false
-        } else if (bytes.size == 16) {
-            if ((bytes[0] and 0xfe) == 0xfc ||
-                bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8) return false
-        } else return false
-        return true
+        var active: HttpURLConnection? = null
+        return try {
+            val connection = URL("https://www.google.com/generate_204").openConnection(proxy) as HttpURLConnection
+            active = connection
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.setRequestProperty("User-Agent", "AutoSubHub-SingBox-Probe/1.0")
+            val code = connection.responseCode
+            check(code == 204) { "Sing-box 实际代理请求 HTTP $code" }
+            JSONObject().put("status", "passed").put("http_status", code)
+                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+        } catch (error: Exception) {
+            JSONObject().put("status", "failed").put("error_type", error.javaClass.simpleName)
+                .put("error_message", error.message.orEmpty().take(400))
+                .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+        } finally { active?.disconnect() }
     }
 
     private fun checkStreaming(name: String, target: String, proxy: Proxy): JSONObject {

@@ -2,20 +2,22 @@ package com.ccvvv.autosubhubclient.runtime
 
 /**
  * Explicit acceptance pipeline for phone-side node probing.
- * TCP is a coarse precheck; survivors proceed directly to application/download
- * verification, then streaming verification. sing-box delay API is not used.
+ * TCP is a coarse precheck; each successful gate admits survivors to the next
+ * stage, with the 5 MiB transfer check always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
-    enum class Stage { TCP, APPLICATIONS_AND_DOWNLOAD, STREAMING, COMPLETE }
+    enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
     fun nextStage(stage: Stage, gate: Gate): Stage? {
         if (gate != Gate.PASSED && !(stage == Stage.TCP && gate == Gate.NOT_APPLICABLE)) return null
         return when (stage) {
-            Stage.TCP -> Stage.APPLICATIONS_AND_DOWNLOAD
-            Stage.APPLICATIONS_AND_DOWNLOAD -> Stage.STREAMING
-            Stage.STREAMING -> Stage.COMPLETE
+            Stage.TCP -> Stage.SINGBOX_PROXY
+            Stage.SINGBOX_PROXY -> Stage.APPLICATIONS
+            Stage.APPLICATIONS -> Stage.STREAMING
+            Stage.STREAMING -> Stage.DOWNLOAD
+            Stage.DOWNLOAD -> Stage.COMPLETE
             Stage.COMPLETE -> null
         }
     }
@@ -25,9 +27,11 @@ object PhoneProbeStagePolicy {
 
     private fun precedingStage(stage: Stage): Stage = when (stage) {
         Stage.TCP -> Stage.TCP
-        Stage.APPLICATIONS_AND_DOWNLOAD -> Stage.TCP
-        Stage.STREAMING -> Stage.APPLICATIONS_AND_DOWNLOAD
-        Stage.COMPLETE -> Stage.STREAMING
+        Stage.SINGBOX_PROXY -> Stage.TCP
+        Stage.APPLICATIONS -> Stage.SINGBOX_PROXY
+        Stage.STREAMING -> Stage.APPLICATIONS
+        Stage.DOWNLOAD -> Stage.STREAMING
+        Stage.COMPLETE -> Stage.DOWNLOAD
     }
 
     fun applicationGate(statuses: List<String>, requiredPasses: Int = 3): Gate {
