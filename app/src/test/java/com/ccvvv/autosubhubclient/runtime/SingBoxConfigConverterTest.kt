@@ -58,6 +58,8 @@ class SingBoxConfigConverterTest {
         val tls = outbound.getJSONObject("tls")
         assertTrue(tls.getBoolean("enabled"))
         assertEquals("cdn.example.com", tls.getString("server_name"))
+        assertTrue(tls.getJSONObject("utls").getBoolean("enabled"))
+        assertEquals("chrome", tls.getJSONObject("utls").getString("fingerprint"))
         assertEquals("abcd", tls.getJSONObject("reality").getString("short_id"))
         assertEquals("ws", outbound.getJSONObject("transport").getString("type"))
         assertEquals("/edge", outbound.getJSONObject("transport").getString("path"))
