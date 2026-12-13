@@ -3,7 +3,7 @@ package com.ccvvv.autosubhubclient.runtime
 /**
  * Explicit acceptance pipeline for phone-side node probing.
  * TCP is a coarse precheck; survivors proceed directly to application/download
- * verification, then streaming verification. Mihomo delay API is not used.
+ * verification, then streaming verification. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
     enum class Stage { TCP, APPLICATIONS_AND_DOWNLOAD, STREAMING, COMPLETE }

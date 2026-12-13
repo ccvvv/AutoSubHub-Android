@@ -41,7 +41,7 @@ class CandidateProxyValidatorTest {
         assertTrue(error is IllegalArgumentException)
     }
 
-    @Test fun rejectsShadowsocks2022WithoutRequiredCredentials() {
+    @Test fun defersMissingShadowsocksCredentialsToPerNodeConversion() {
         val yaml = """
             proxies:
               - name: node
@@ -51,9 +51,18 @@ class CandidateProxyValidatorTest {
                 cipher: 2022-blake3-chacha20-poly1305
         """.trimIndent()
 
+        val record = CandidateProxyValidator.parseAndMatch(yaml, listOf("node")).getValue("node")
+        assertEquals("2022-blake3-chacha20-poly1305", record.cipher)
+        assertTrue(!record.hasPassword)
         val error = runCatching {
-            CandidateProxyValidator.parseAndMatch(yaml, listOf("node"))
+            SingBoxConfigConverter.convert(
+                mapOf(
+                    "name" to "node", "type" to "ss", "server" to "edge.example.net",
+                    "port" to 443, "cipher" to "2022-blake3-chacha20-poly1305"
+                ), 2091
+            )
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("password"))
     }
 }

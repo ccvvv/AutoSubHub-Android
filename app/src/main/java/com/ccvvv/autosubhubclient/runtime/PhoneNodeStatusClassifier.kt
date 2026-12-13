@@ -4,7 +4,7 @@ package com.ccvvv.autosubhubclient.runtime
  * Converts independent phone-side evidence into a lifecycle status.
  *
  * Confirmed-dead requires all nine application probes and the real transfer
- * to fail at the transport layer, plus a successful control node. Mihomo
+ * to fail at the transport layer, plus a successful control node. sing-box
  * delay API results are deliberately not part of this decision.
  */
 object PhoneNodeStatusClassifier {

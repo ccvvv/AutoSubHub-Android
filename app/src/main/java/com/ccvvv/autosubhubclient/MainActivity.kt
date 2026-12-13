@@ -26,9 +26,13 @@ import com.ccvvv.autosubhubclient.backend.BackendConfig
 import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
-import com.ccvvv.autosubhubclient.runtime.MihomoCoreManager
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
+import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
+import com.ccvvv.autosubhubclient.runtime.SingBoxConfigConverter
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 
 class MainActivity : Activity() {
     private var runtimeLogAppender: ((String) -> Unit)? = null
@@ -155,33 +159,33 @@ class MainActivity : Activity() {
             }
         }
         root.addView(connectButton)
-        val mihomoLog = TextView(this).apply {
+        val runtimeLog = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
             text = "运行日志：等待操作"
         }
-        val mihomoLogScroll = ScrollView(this).apply {
+        val runtimeLogScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(mihomoLog)
+            addView(runtimeLog)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (180 * resources.displayMetrics.density).toInt()
             )
         }
-        root.addView(mihomoLogScroll)
+        root.addView(runtimeLogScroll)
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = mihomoLog.text.toString()
-                    mihomoLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
+                    val existing = runtimeLog.text.toString()
+                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
                         "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    mihomoLogScroll.post { mihomoLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                 }
             }
         }
-        fun appendMihomoLog(message: String) = runtimeLogAppender?.invoke(message)
+        fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
 
         val downloadQueueButton = Button(this).apply {
             text = "下载待测池快照"
@@ -257,21 +261,19 @@ class MainActivity : Activity() {
             }
         }
         root.addView(downloadQueueButton)
-        val mihomoStatus = TextView(this).apply {
+        val singBoxStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 3, 0, padding / 3)
-            text = "Mihomo 核心尚未验证"
+            text = "sing-box 核心尚未验证"
         }
-        root.addView(mihomoStatus)
-
-
+        root.addView(singBoxStatus)
 
         root.addView(Button(this).apply {
-            text = "校验候选订阅的 Mihomo 配置"
+            text = "校验候选订阅的 sing-box 转换"
             setOnClickListener {
                 isEnabled = false
-                mihomoStatus.text = "正在校验待测池快照配置…"
-                appendMihomoLog("开始待测池快照配置校验")
+                singBoxStatus.text = "正在逐节点检查 sing-box 协议转换…"
+                appendRuntimeLog("开始候选订阅 sing-box 转换校验")
                 ioExecutor.execute {
                     try {
                         val workspace = File(filesDir, "candidate-subscriptions")
@@ -281,22 +283,133 @@ class MainActivity : Activity() {
                             ?.firstOrNull()
                             ?.let { File(it, "subscription.yaml") }
                             ?: throw IllegalStateException("请先点击“下载待测池快照”")
-                        appendMihomoLog("使用本地候选文件：${candidateFile.name}")
-                        val result = MihomoCoreManager(applicationContext)
-                            .validateCandidateSubscription(candidateFile)
-                        appendMihomoLog("候选配置校验结果：$result")
+                        val options = LoaderOptions().apply {
+                            maxAliasesForCollections = 50
+                            codePointLimit = 64 * 1024 * 1024
+                            setAllowDuplicateKeys(false)
+                        }
+                        val yamlRoot = Yaml(SafeConstructor(options)).load<Any?>(candidateFile.readText()) as? Map<*, *>
+                            ?: error("候选 YAML 根节点不是映射")
+                        val proxies = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
+                        var supported = 0
+                        val failures = mutableListOf<String>()
+                        proxies.forEach { item ->
+                            val proxy = item as? Map<*, *> ?: return@forEach
+                            val name = proxy["name"]?.toString().orEmpty()
+                            try {
+                                SingBoxConfigConverter.convert(proxy, 19090)
+                                supported++
+                            } catch (error: Exception) {
+                                failures += "$name：${error.message.orEmpty().take(180)}"
+                            }
+                        }
+                        val message = "sing-box 可转换：$supported / ${proxies.size}" +
+                            if (failures.isEmpty()) "\n全部节点配置均可转换。"
+                            else "\n不支持或配置异常：${failures.size}\n" + failures.take(12).joinToString("\n")
+                        appendRuntimeLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = result
+                                singBoxStatus.text = message
                                 isEnabled = true
                             }
                         }
                     } catch (error: Exception) {
                         val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("候选配置校验失败：$detail")
+                        appendRuntimeLog("sing-box 配置校验失败：$detail")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) singBoxStatus.text = "转换校验失败：${error.message}"
+                        }
+                    } finally {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) isEnabled = true
+                        }
+                    }
+                }
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "安装并验证 sing-box 核心"
+            setOnClickListener {
+                isEnabled = false
+                singBoxStatus.text = "正在验证 sing-box ARM64 核心…"
+                appendRuntimeLog("开始 sing-box 核心文件/版本验证")
+                ioExecutor.execute {
+                    try {
+                        val result = SingBoxCoreManager(applicationContext, "ui-version").version()
+                        appendRuntimeLog("sing-box 版本检查输出：$result")
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "候选配置校验失败：${error.message ?: error.javaClass.simpleName}"
+                                singBoxStatus.text = "sing-box 核心验证成功：$result"
+                                isEnabled = true
+                            }
+                        }
+                    } catch (error: Exception) {
+                        val detail = android.util.Log.getStackTraceString(error)
+                        appendRuntimeLog("sing-box 核心验证失败：$detail")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                singBoxStatus.text = "核心验证失败：${error.message ?: error.javaClass.simpleName}"
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "测试 sing-box 加载配置并启动/停止"
+            setOnClickListener {
+                isEnabled = false
+                singBoxStatus.text = "正在执行 sing-box 节点启动测试…"
+                ioExecutor.execute {
+                    val manager = SingBoxCoreManager(applicationContext, "ui-smoke-test")
+                    try {
+                        val workspace = File(filesDir, "candidate-subscriptions")
+                        val candidateFile = workspace.listFiles()
+                            ?.filter { it.isDirectory && it.name.startsWith("candidate-") }
+                            ?.sortedByDescending { it.lastModified() }
+                            ?.firstOrNull()
+                            ?.let { File(it, "subscription.yaml") }
+                            ?: throw IllegalStateException("请先下载待测池快照")
+                        val yamlRoot = Yaml(SafeConstructor(LoaderOptions().apply {
+                            maxAliasesForCollections = 50
+                            codePointLimit = 64 * 1024 * 1024
+                            setAllowDuplicateKeys(false)
+                        })).load<Any?>(candidateFile.readText()) as? Map<*, *>
+                            ?: error("候选 YAML 根节点不是映射")
+                        val proxies = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies")
+                        var started = false
+                        var lastError: Exception? = null
+                        for (item in proxies) {
+                            val proxy = item as? Map<*, *> ?: continue
+                            try {
+                                val port = java.net.ServerSocket(0).use { it.localPort }
+                                val converted = SingBoxConfigConverter.convert(proxy, port)
+                                manager.start(converted.config.toString(), port)
+                                started = true
+                                break
+                            } catch (error: Exception) {
+                                lastError = error
+                                runCatching { manager.stop() }
+                            }
+                        }
+                        check(started) { "没有可启动的测试节点：${lastError?.message.orEmpty()}" }
+                        manager.stop()
+                        appendRuntimeLog("sing-box 配置校验、核心启动、mixed 入站监听和停止测试通过")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) singBoxStatus.text = "sing-box 节点启动/停止测试通过"
+                        }
+                    } catch (error: Exception) {
+                        runCatching { manager.stop() }
+                        appendRuntimeLog("sing-box 启动测试失败：${android.util.Log.getStackTraceString(error)}")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) singBoxStatus.text = "启动测试失败：${error.message}"
+                        }
+                    } finally {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
                                 isEnabled = true
                             }
                         }
@@ -309,73 +422,11 @@ class MainActivity : Activity() {
             text = "复制运行日志"
             setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Mihomo 运行日志", mihomoLog.text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("AutoSubHub 运行日志", runtimeLog.text))
                 Toast.makeText(this@MainActivity, "日志已复制", Toast.LENGTH_SHORT).show()
             }
         })
 
-        val mihomoTestButton = Button(this).apply {
-            text = "下载并验证 Mihomo 核心"
-            setOnClickListener {
-                isEnabled = false
-                mihomoStatus.text = "正在验证 Mihomo 核心…"
-                appendMihomoLog("开始核心安装/版本验证")
-                ioExecutor.execute {
-                    try {
-                        appendMihomoLog("检查核心文件；必要时下载官方 ARM64 核心并校验 SHA-256")
-                        val result = MihomoCoreManager(applicationContext).startVersionCheck()
-                        appendMihomoLog("版本检查输出：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心验证成功：$result"
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("核心验证失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心验证失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        root.addView(mihomoTestButton)
-        val mihomoSmokeButton = Button(this).apply {
-            text = "测试核心加载配置并启动/停止"
-            setOnClickListener {
-                isEnabled = false
-                mihomoStatus.text = "正在校验最小配置并测试启动…"
-                appendMihomoLog("开始最小配置校验与核心启动测试")
-                ioExecutor.execute {
-                    try {
-                        appendMihomoLog("生成本地 smoke-test.yaml，校验配置")
-                        val result = MihomoCoreManager(applicationContext).testMinimalConfig()
-                        appendMihomoLog("测试结果：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心启动测试通过：$result"
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("核心启动测试失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                mihomoStatus.text = "核心启动测试失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        root.addView(mihomoSmokeButton)
         val sshHeading = TextView(this).apply {
             text = "GitHub SSH 部署密钥"
             textSize = 16f
@@ -486,24 +537,24 @@ class MainActivity : Activity() {
                 android.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("初始化测速环境？")
                     .setMessage(
-                        "将检查并终止上次异常中断遗留的 Mihomo 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志、未完成的分批测速断点，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
-                            "不会删除 Mihomo 核心、待测池快照、任何完整回执（包括待上传回执）、SSH 凭据或 GitHub 记录。"
+                        "将检查并终止上次异常中断遗留的 sing-box 测速进程，确认进程退出后释放其代理端口，再清理旧的 probe 配置、日志、未完成的分批测速断点，以及回执写入中断留下的 .tmp 暂存碎片。\n\n" +
+                            "不会删除 sing-box 核心、待测池快照、任何完整回执（包括待上传回执）、SSH 凭据或 GitHub 记录。"
                     )
                     .setNegativeButton("取消", null)
                     .setPositiveButton("确认重置") { _, _ ->
                         isEnabled = false
                         initializationRunning = true
-                        probeStatus.text = "正在初始化测速环境：检查残留 Mihomo 进程…"
-                        appendMihomoLog("手动初始化开始：先核验并清理异常残留 Mihomo 进程，再清理临时文件")
+                        probeStatus.text = "正在初始化测速环境：检查残留 sing-box 进程…"
+                        appendRuntimeLog("手动初始化开始：先核验并清理异常残留 sing-box 进程，再清理临时文件")
                         ioExecutor.execute {
                             try {
                                 val result = ProbeRuntimeInitializer(filesDir).initialize()
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) {
                                         probeStatus.text =
-                                            "测速环境初始化完成：已终止 ${result.terminatedProcesses} 个残留 Mihomo 进程；删除 ${result.deletedFiles} 个临时文件，释放 ${formatBytes(result.deletedBytes)}。\n" +
+                                            "测速环境初始化完成：已终止 ${result.terminatedProcesses} 个残留 sing-box 进程；删除 ${result.deletedFiles} 个临时文件，释放 ${formatBytes(result.deletedBytes)}。\n" +
                                                 "进程已确认退出，临时端口已释放；回执和候选快照均已保留。下一次正式测速将创建新任务，从第 1 个节点开始。"
-                                        appendMihomoLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
+                                        appendRuntimeLog("初始化完成：终止残留进程 ${result.terminatedProcesses} 个；删除 probe 临时文件 ${result.deletedFiles} 个，释放 ${formatBytes(result.deletedBytes)}；本地回执、待上传回执和候选快照保留")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
@@ -512,7 +563,7 @@ class MainActivity : Activity() {
                                 runOnUiThread {
                                     if (!isFinishing && !isDestroyed) {
                                         probeStatus.text = "测速环境初始化失败：${error.message ?: error.javaClass.simpleName}。未确认清理完成，不应开始测速。"
-                                        appendMihomoLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
+                                        appendRuntimeLog("初始化失败：${android.util.Log.getStackTraceString(error)}")
                                         initializationRunning = false
                                         isEnabled = true
                                     }
@@ -543,19 +594,19 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
-                appendMihomoLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
+                appendRuntimeLog("开始全新测速任务：明确从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers；应用站点成功 3 个即停止；流媒体成功 1 项即停止；5 MiB 下载（至少 500 KB/s）")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
                         val candidate = transport.loadLatestLocalCandidateSnapshot(File(filesDir, "candidate-subscriptions"))
-                        appendMihomoLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
-                        appendMihomoLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
-                        val outcome = PhoneProbeEngine(MihomoCoreManager(applicationContext), filesDir).run(candidate, workers, tcpWorkers) { progress ->
+                        appendRuntimeLog("待测池快照已核验：${candidate.candidateCount} 个节点，提交 ${candidate.candidateCommit}")
+                        appendRuntimeLog("测速输入已锁定：候选提交 ${candidate.candidateCommit}；节点数 ${candidate.candidateCount}；本地文件 subscription.yaml + manifest.json")
+                        val outcome = PhoneProbeEngine(applicationContext, filesDir).run(candidate, workers, tcpWorkers) { progress ->
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
                                 progress.startsWith("首个实际领取节点已确认：")) {
-                                appendMihomoLog(progress)
+                                appendRuntimeLog(progress)
                             }
                             // Keep the on-screen status synchronized with each completed node.
                             // The progress line is the live status for the probe screen.
@@ -572,7 +623,7 @@ class MainActivity : Activity() {
                             "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
                             "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
                             "回执已保存；尚未上传。"
-                        appendMihomoLog(message)
+                        appendRuntimeLog(message)
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
@@ -583,7 +634,7 @@ class MainActivity : Activity() {
                         }
                     } catch (error: Exception) {
                         val detail = android.util.Log.getStackTraceString(error)
-                        appendMihomoLog("正式测速失败：$detail")
+                        appendRuntimeLog("正式测速失败：$detail")
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = "正式测速失败：${error.message ?: error.javaClass.simpleName}"
@@ -647,7 +698,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeStatus.text = message
-                                appendMihomoLog("GitHub 回执状态刷新：\n$message")
+                                appendRuntimeLog("GitHub 回执状态刷新：\n$message")
                                 isEnabled = true
                             }
                         }

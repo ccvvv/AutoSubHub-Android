@@ -20,6 +20,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import java.net.URL
 import android.util.Log
+import android.content.Context
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -27,8 +28,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with config identity, Mihomo selection, exit-IP, app, transfer and streaming gates. */
-class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir: File) {
+/** Native phone probe with sing-box selection, exit-IP, app, transfer and streaming gates. */
+class PhoneProbeEngine(private val appContext: Context, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
 
@@ -124,7 +125,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
             }
             try {
-                // GLOBAL STAGE A: all TCP batches must finish before any Mihomo runtime starts.
+                // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
@@ -200,7 +201,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     tcpRowsById[id]?.optString("status") == "tcp_passed"
                 }
                 val runtimeRanges = runtimeIndexes.chunked(BATCH_SIZE)
-                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 Mihomo 真实代理阶段")
+                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 sing-box 真实代理阶段")
                 runtimeRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
@@ -273,7 +274,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     require(selectedRows.length() == indexes.size) {
                         "第 $batchNumber 批回执覆盖不完整：${selectedRows.length()}/${indexes.size}"
                     }
-                    // Persist each completed batch before releasing its temporary Mihomo files.
+                    // Persist each completed batch before releasing its temporary sing-box files.
                     atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
                     checkpoint.put("completed_runtime_batches", JSONArray((1..runtimeRanges.size).filter {
                         File(checkpointRoot, "runtime-batch-$it.json").isFile
@@ -395,71 +396,39 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             nodeId to security
         }
         val names = ArrayList<String>()
-        val mihomoNamesByCanonical = LinkedHashMap<String, String>()
         for (i in 0 until nodeArray.length()) {
-            val rawName = nodeArray.getJSONObject(i).getString("name")
-            val canonicalName = rawName.trim()
+            val canonicalName = nodeArray.getJSONObject(i).getString("name").trim()
             require(canonicalName.isNotEmpty()) { "manifest 节点名称为空" }
-            require(mihomoNamesByCanonical.put(canonicalName, rawName) == null) {
-                "manifest 节点名称规范化后重复：$canonicalName"
-            }
+            require(canonicalName !in names) { "manifest 节点名称规范化后重复：$canonicalName" }
             names.add(canonicalName)
         }
         require(names.isNotEmpty()) { "manifest 节点列表为空" }
-        // Mihomo must see and be addressed by the exact raw proxy name from YAML.
-        // Canonical names remain the internal keys used by the receipt and identity maps.
-        val mihomoNames = names.map { mihomoNamesByCanonical.getValue(it) }
-        // Bind the exact YAML proxy objects to the manifest identities before Mihomo starts.
+        // Bind raw Clash proxy maps to canonical manifest names for per-batch conversion.
         val proxyRecords = CandidateProxyValidator.parseAndMatch(String(candidateBytes, Charsets.UTF_8), names)
+        val yamlRoot = Yaml(SafeConstructor(LoaderOptions().apply {
+            maxAliasesForCollections = 50
+            codePointLimit = 64 * 1024 * 1024
+            setAllowDuplicateKeys(false)
+        })).load<Any?>(String(candidateBytes, Charsets.UTF_8)) as? Map<*, *>
+            ?: error("候选 YAML 根节点不是映射")
+        val rawProxyMaps = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies 列表")
+        val proxyMapsByName = rawProxyMaps.associate { item ->
+            val proxy = item as? Map<*, *> ?: error("候选代理配置不是映射")
+            proxy["name"]?.toString()?.trim().orEmpty() to proxy
+        }
+        require(names.all { proxyMapsByName.containsKey(it) }) { "候选 YAML 节点无法映射到 sing-box 转换输入" }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        // A fresh engine run always starts at manifest index 0; expose this before workers begin.
-        val dir = File(filesDir, "mihomo").apply { mkdirs() }
         val apiPort = ServerSocket(0).use { it.localPort }
         val basePort = reservePorts(workers, apiPort)
         val secret = UUID.randomUUID().toString().replace("-", "")
-        val config = File(dir, "probe-$task.yaml")
-        val log = File(dir, "probe-$task.log")
-        config.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), mihomoNames, workers, apiPort, basePort, secret))
+        val api = "http://127.0.0.1:$apiPort"
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
-        var process: Process? = null
+        var singBoxCore: SingBoxCoreManager? = null
+        var builtConfig: SingBoxBatchConfigBuilder.Built? = null
         try {
-            core.startVersionCheck()
-            val binary = core.executable
-            val validateLog = File(dir, "probe-$task-validate.log")
-            val validationProcess = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-t", "-f", config.absolutePath)
-                .directory(dir).redirectErrorStream(true).redirectOutput(validateLog).start()
-            if (!validationProcess.waitFor(45, TimeUnit.SECONDS)) {
-                stopProcess(validationProcess)
-                throw IllegalStateException("Mihomo 配置校验超时；校验进程已停止")
-            }
-            val validationOutput = validateLog.readText()
-            if (validationProcess.exitValue() != 0) {
-                val lineNumber = Regex("""yaml: line (\d+):""").find(validationOutput)
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val configLines = config.readLines()
-                val context = if (lineNumber != null && lineNumber in 1..configLines.size) {
-                    val from = maxOf(1, lineNumber - 3)
-                    val to = minOf(configLines.size, lineNumber + 3)
-                    (from..to).joinToString("\n") { n ->
-                        val marker = if (n == lineNumber) ">>" else "  "
-                        val value = configLines[n - 1]
-                        "$marker %d: %s".format(n, value.take(240))
-                    }
-                } else "无法从 Mihomo 输出中提取 YAML 行号"
-                val codepoints = if (lineNumber != null && lineNumber in 1..configLines.size) {
-                    configLines[lineNumber - 1].take(240).map { "U+%04X".format(it.code) }.joinToString(" ")
-                } else ""
-                throw IllegalStateException(
-                    "Mihomo 配置校验失败：$validationOutput\n配置行上下文：\n$context\n目标行字符编码：$codepoints"
-                )
-            }
-            process = ProcessBuilder("/system/bin/linker64", binary.absolutePath, "-d", dir.absolutePath, "-f", config.absolutePath)
-                .directory(dir).redirectErrorStream(true).redirectOutput(log).start()
-            val api = "http://127.0.0.1:$apiPort"
-            waitApi(api, secret, process)
             // Batch-stage pipeline: every node completes a whole stage before the next stage starts.
             val rowsById = linkedMapOf<String, JSONObject>()
             names.forEach { name ->
@@ -509,7 +478,8 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 val completion = java.util.concurrent.ExecutorCompletionService<Unit>(stageExecutor)
                 val futures = (0 until activeWorkers).map { worker ->
                     completion.submit(Callable {
-                        val selector = "PHONE-%02d".format(worker)
+                        val selector = builtConfig?.selectorTags?.getOrNull(worker)
+                            ?: "probe-selector-%02d".format(worker)
                         val proxy = if (stageLabel == "TCP") Proxy.NO_PROXY else
                             Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
                         while (true) {
@@ -557,7 +527,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     repeat(activeWorkers) { completion.take().get() }
                 } catch (e: java.util.concurrent.ExecutionException) {
                     // An infrastructure failure invalidates the whole stage. Stop queued
-                    // work instead of allowing other workers to keep hammering Mihomo.
+                    // work instead of allowing other workers to keep hammering sing-box.
                     futures.forEach { it.cancel(true) }
                     val cause = e.cause ?: e
                     if (cause is ProbeInfrastructureException) throw cause
@@ -569,8 +539,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             }
 
-            // Stage 1: finish TCP preflight for the complete manifest before any node
-            // is selected in Mihomo or receives an HTTP/application/download probe.
+            // Stage 1: finish TCP preflight for the complete manifest before sing-box starts.
             if (!skipTcpPreflight) {
                 val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
                 try {
@@ -588,7 +557,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     if (tcpResult.status == "failed") {
                         row.put("status", "failed").put("failure_stage", "tcp_preflight")
                     } else {
-                        // not_applicable (UDP/QUIC/chained) remains eligible for Mihomo proof.
+                        // not_applicable (UDP/QUIC/chained) remains eligible for sing-box proof.
                         row.put("status", "tcp_passed")
                     }
                     }
@@ -604,8 +573,28 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 }
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
+            if (tcpPassedNames.isNotEmpty()) {
+                val built = SingBoxBatchConfigBuilder.build(
+                    tcpPassedNames.map { proxyMapsByName.getValue(it) },
+                    workers, apiPort, basePort, secret
+                )
+                builtConfig = built
+                built.unsupported.forEach { (name, reason) ->
+                    rowsById.getValue(ids.getValue(name))
+                        .put("status", "failed")
+                        .put("failure_stage", "singbox_config")
+                        .put("singbox_config_error", reason)
+                }
+                if (built.config != null) {
+                    singBoxCore = SingBoxCoreManager(appContext, "probe-$task")
+                    singBoxCore!!.startBatch(built.config.toString(), built.inboundPorts, apiPort)
+                    waitSingBoxApi(api, secret, singBoxCore!!)
+                    onProgress("sing-box 批次核心已启动：支持节点 ${built.nodeTagsByName.size} 个；worker ${built.selectorTags.size} 个")
+                }
+            }
+            val runtimeNames = tcpPassedNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
 
-            // Stage 2: TCP survivors proceed directly to runtime selection and application checks.
+            // Stage 2: TCP survivors with supported sing-box configs proceed to application checks.
             val appTargets = linkedMapOf(
                 "youtube" to "https://www.youtube.com/",
                 "telegram" to "https://web.telegram.org/",
@@ -617,9 +606,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            runBatchStage(tcpPassedNames, "应用+下载", 25, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
+            runBatchStage(runtimeNames, "应用+下载", 25, 75, "application_download_stage") { name, selector, proxy, row, stageTimes ->
                 var stageStart = System.nanoTime()
-                val runtimeSelection = select(api, secret, selector, mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
+                val runtimeSelection = selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 val apps = JSONObject()
                 for ((key, url) in appTargets) {
@@ -636,7 +625,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         .put("tested_count", apps.length()).put("stopped_early", apps.length() < appTargets.size && appGate == PhoneProbeStagePolicy.Gate.PASSED)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                // This request traverses the same local Mihomo listener and selector as the app probes.
+                // This request traverses the selected sing-box worker inbound and outbound.
                 val exitResult = checkExitIp(proxy)
                 row.put("exit_ip_check", exitResult)
                 if (appGate != PhoneProbeStagePolicy.Gate.PASSED) {
@@ -689,33 +678,22 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                     if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
                 }
             }
-            stopProcess(process)
-            process = null
             val basePassed = synchronized(results) { results.filter { it.optString("status") == "passed" } }
             val streamNames = basePassed.map { row -> namesById[row.optString("node_id")] ?: error("回执结果缺少有效 node_id") }
             if (streamNames.isNotEmpty()) {
                 val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, streamNames.size)
-                val streamApiPort = ServerSocket(0).use { it.localPort }
-                val streamBasePort = reservePorts(streamWorkers, streamApiPort)
-                val streamSecret = UUID.randomUUID().toString().replace("-", "")
-                val streamConfig = File(dir, "probe-$task-stream.yaml")
-                val streamLog = File(dir, "probe-$task-stream.log")
-                streamConfig.writeText(makeConfig(String(candidateBytes, Charsets.UTF_8), streamNames.map { mihomoNamesByCanonical.getValue(it) }, streamWorkers, streamApiPort, streamBasePort, streamSecret))
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
                 try {
-                    process = ProcessBuilder("/system/bin/linker64", core.executable.absolutePath, "-d", dir.absolutePath, "-f", streamConfig.absolutePath)
-                        .directory(dir).redirectErrorStream(true).redirectOutput(streamLog).start()
-                    val streamApi = "http://127.0.0.1:$streamApiPort"
-                    waitApi(streamApi, streamSecret, process!!)
                     streamNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
                             name to streamPool.submit(Callable {
                                 val streamStarted = System.nanoTime()
                                 val streamPercent = (75 + streamProgress.get() * 25 / streamNames.size).coerceIn(75, 99)
                                 onProgress("正在测速:$name\n＊－－－－－－－－－－ $streamPercent%")
-                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", streamBasePort + worker))
-                                select(streamApi, streamSecret, "PHONE-%02d".format(worker), mihomoNamesByCanonical.getValue(name), proxyRecords.getValue(name).type)
+                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
+                                val selector = builtConfig!!.selectorTags[worker]
+                                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
@@ -774,16 +752,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                         }
                     }
                 } finally {
-                    try {
-                        stopExecutor(streamPool)
-                    } finally {
-                        try {
-                            stopProcess(process)
-                        } finally {
-                            process = null
-                            streamConfig.delete()
-                        }
-                    }
+                    stopExecutor(streamPool)
                 }
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
@@ -826,82 +795,81 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             try {
                 stopExecutor(pool)
             } finally {
-                try {
-                    stopProcess(process)
-                } finally {
-                    config.delete()
-                }
+                singBoxCore?.stop()
             }
         }
     }
 
-    /** Stop probe workers before tearing down the Mihomo instance they use. */
+    /** Stop probe workers before tearing down the sing-box batch core. */
     private fun stopExecutor(executor: ExecutorService) {
         executor.shutdownNow()
         check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
-            "测速工作线程未能在 10 秒内退出；拒绝释放 Mihomo 运行环境"
+            "测速工作线程未能在 10 秒内退出；拒绝释放 sing-box 运行环境"
         }
     }
 
-    /**
-     * Stop a Mihomo child process and wait for confirmed termination before another
-     * core instance is launched or the task releases its resources.
-     */
-    private fun stopProcess(process: Process?) {
-        if (process == null) return
-        if (process.isAlive) {
-            process.destroy()
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                check(process.waitFor(3, TimeUnit.SECONDS) && !process.isAlive) {
-                    "Mihomo 进程无法确认退出；拒绝继续启动下一阶段"
-                }
+    private fun waitSingBoxApi(api: String, secret: String, core: SingBoxCoreManager) {
+        var last: Exception? = null
+        repeat(12) {
+            check(core.isRunning()) { "sing-box 批次核心提前退出" }
+            try {
+                apiCall("$api/version", secret, "GET")
+                return
+            } catch (error: Exception) {
+                last = error
+                Thread.sleep(250)
             }
         }
-        check(!process.isAlive) { "Mihomo 进程仍在运行" }
+        throw ProbeInfrastructureException("sing-box Clash API 启动失败", last)
     }
 
-    private fun JSONArray.toIntList(): List<Int> =
-        (0 until length()).map { optInt(it, 0) }
-
-    private fun makeConfig(candidate: String, names: List<String>, workers: Int, apiPort: Int, base: Int, secret: String): String {
-        require(workers > 0 && names.isNotEmpty())
-        // Work is claimed from one global AtomicInteger queue. Therefore every
-        // worker selector must be able to switch to every manifest node;
-        // modulo-partitioned selectors can reject nodes claimed by other workers.
-        // Keep one independent selector per worker to avoid concurrent selector
-        // changes racing through a shared group.
-        val allProxyEntries = names.joinToString("\n") { "      - ${yamlSingleQuoted(it)}" }
-        val groups = (0 until workers).joinToString("\n") { i ->
-            "  - name: PHONE-%02d\n    type: select\n    proxies:\n%s".format(i, allProxyEntries)
+    private fun selectSingBox(
+        api: String,
+        secret: String,
+        selector: String,
+        outboundTag: String,
+        displayName: String,
+        expectedType: String
+    ): JSONObject {
+        val encodedSelector = java.net.URLEncoder.encode(selector, "UTF-8").replace("+", "%20")
+        val encodedTag = java.net.URLEncoder.encode(outboundTag, "UTF-8").replace("+", "%20")
+        apiCall("$api/proxies/$encodedSelector", secret, "PUT",
+            JSONObject().put("name", outboundTag).toString().toByteArray())
+        val selected = try {
+            JSONObject(String(apiCall("$api/proxies/$encodedSelector", secret, "GET"), Charsets.UTF_8))
+        } catch (error: Exception) {
+            throw ProbeInfrastructureException("sing-box selector 响应 JSON 无法解析：$selector", error)
         }
-        val listeners = (0 until workers).joinToString("\n") { i ->
-            "  - name: phone-%02d\n    type: mixed\n    listen: 127.0.0.1\n    port: %d\n    proxy: PHONE-%02d".format(i, base + i, i)
+        check(selected.optString("now") == outboundTag) {
+            "sing-box selector 未切换到目标节点：$displayName"
         }
-        return candidate.trimEnd() + "\n" + "allow-lan: false\nmode: rule\nlog-level: error\nipv6: false\n" +
-            "external-controller: 127.0.0.1:$apiPort\nsecret: \"$secret\"\nproxy-groups:\n$groups\nlisteners:\n$listeners\nrules:\n  - MATCH,DIRECT\n"
-    }
-
-    /** YAML single-quoted scalars do not interpret backslashes as escape sequences. */
-    private fun yamlSingleQuoted(value: String): String {
-        require(value.none { it.code < 0x20 || it.code == 0x7f }) { "节点名称包含 YAML 不允许的控制字符" }
-        return "'" + value.replace("'", "''") + "'"
-    }
-
-    private fun waitApi(api: String, secret: String, process: Process) {
-        var last: Exception? = null
-        repeat(60) {
-            check(process.isAlive) { "Mihomo 正式测速进程提前退出" }
-            try { apiCall("$api/version", secret, "GET"); return }
-            catch (e: Exception) { last = e; Thread.sleep(500) }
+        val all = selected.optJSONArray("all")
+            ?: throw ProbeInfrastructureException("sing-box selector 未返回候选 outbound 列表：$selector")
+        val available = (0 until all.length()).map { all.optString(it) }
+        check(outboundTag in available) { "sing-box selector 不包含目标 outbound：$displayName" }
+        val node = try {
+            JSONObject(String(apiCall("$api/proxies/$encodedTag", secret, "GET"), Charsets.UTF_8))
+        } catch (error: Exception) {
+            throw ProbeInfrastructureException("sing-box 目标 outbound 运行时对象无法解析：$displayName", error)
         }
-        throw IllegalStateException("Mihomo 控制器启动超时", last)
+        val runtimeType = node.optString("type").trim().lowercase()
+        val expected = expectedType.trim().lowercase()
+        val aliases = mapOf("ss" to "shadowsocks", "hy2" to "hysteria2", "socks5" to "socks")
+        val typeMatches = runtimeType == expected ||
+            runtimeType == aliases[expected] || aliases[runtimeType] == expected
+        check(runtimeType.isNotBlank() && typeMatches) {
+            "sing-box 目标 outbound 类型不匹配：$displayName expected=$expected actual=$runtimeType"
+        }
+        return JSONObject().put("status", "passed")
+            .put("core", "sing-box").put("selector", selector)
+            .put("selected_name", displayName).put("selected_outbound", outboundTag)
+            .put("runtime_type", runtimeType)
     }
 
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
     /**
-     * Uses Mihomo's native URLTest endpoint. A returned 4xx (except controller/auth
+     * Classifies HTTP and transport failures from the sing-box-routed request. A returned 4xx (except controller/auth
      * errors) means this selected proxy failed the URL probe; transport/controller
      * failures abort the task so they are never recorded as a bad node.
      */
@@ -929,36 +897,6 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         return "test_error"
     }
 
-    private fun select(api: String, secret: String, group: String, name: String, expectedType: String): JSONObject {
-        val encodedName = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-        apiCall("$api/proxies/$group", secret, "PUT", JSONObject().put("name", name).toString().toByteArray())
-        val selectedBytes = apiCall("$api/proxies/$group", secret, "GET")
-        val selected = try {
-            JSONObject(String(selectedBytes, Charsets.UTF_8))
-        } catch (e: Exception) {
-            throw ProbeInfrastructureException("Mihomo 选择器响应 JSON 无法完整解析", e)
-        }
-        check(selected.optString("now") == name) { "Mihomo 选择器未切换到节点：" + name }
-        val available = selected.optJSONArray("all")
-            ?: throw ProbeInfrastructureException("Mihomo 选择器没有返回运行时代理列表：$group")
-        val availableNames = (0 until available.length()).map { available.optString(it) }
-        check(name in availableNames) { "Mihomo 运行时选择器未包含目标节点：$name" }
-        check(availableNames.none { it.equals("DIRECT", true) || it.equals("REJECT", true) }) {
-            "Mihomo 测速选择器意外包含 DIRECT/REJECT 回退项：$group"
-        }
-        val nodeBytes = apiCall("$api/proxies/$encodedName", secret, "GET")
-        val node = try { JSONObject(String(nodeBytes, Charsets.UTF_8)) }
-            catch (e: Exception) { throw ProbeInfrastructureException("Mihomo 目标节点运行时对象无法解析：$name", e) }
-        val runtimeType = node.optString("type").trim().lowercase()
-        val expected = expectedType.trim().lowercase()
-        val typeMatches = runtimeType == expected || (expected == "ss" && runtimeType == "shadowsocks")
-        check(node.optString("name") == name && runtimeType.isNotBlank() && typeMatches) {
-            "Mihomo 目标代理对象与候选配置类型不一致：$name expected=$expected actual=$runtimeType"
-        }
-        return JSONObject().put("status", "passed").put("selector", group)
-            .put("selected_name", name).put("runtime_type", node.optString("type"))
-    }
-
     private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -974,9 +912,9 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
             // Read the complete response up to a defensive 4 MiB ceiling.
             val bytes = stream?.use { bounded(it, MAX_API_RESPONSE_BYTES + 1) } ?: ByteArray(0)
             if (bytes.size > MAX_API_RESPONSE_BYTES) {
-                throw ProbeInfrastructureException("Mihomo API 响应超过 4 MiB 上限，拒绝解析不完整数据")
+                throw ProbeInfrastructureException("sing-box API 响应超过 4 MiB 上限，拒绝解析不完整数据")
             }
-            check(code in 200..299) { "Mihomo API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
+            check(code in 200..299) { "sing-box API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
             return bytes
         } finally {
             // Response body is consumed; allow HttpURLConnection keep-alive pooling.
@@ -1067,7 +1005,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
         repeat(3) { attemptIndex ->
             var active: HttpURLConnection? = null
             try {
-                // Always use the worker's Mihomo listener; there is deliberately no DIRECT fallback.
+                // Always use the worker's sing-box listener; there is deliberately no DIRECT fallback.
                 val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
                 active = c
                 c.connectTimeout = 5000
@@ -1082,7 +1020,7 @@ class PhoneProbeEngine(private val core: MihomoCoreManager, private val filesDir
                 return JSONObject().put("status", "passed").put("provider", "cloudflare-trace")
                     .put("exit_ip", ip).put("http_status", code)
                     .put("attempt_count", attemptIndex + 1)
-                    .put("listener", "127.0.0.1 Mihomo mixed listener")
+                    .put("listener", "127.0.0.1 sing-box mixed listener")
                     .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
             } catch (e: Exception) {
                 lastError = e
