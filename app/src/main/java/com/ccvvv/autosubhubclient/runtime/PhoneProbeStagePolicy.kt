@@ -2,8 +2,8 @@ package com.ccvvv.autosubhubclient.runtime
 
 /**
  * Explicit acceptance pipeline for phone-side node probing.
- * TCP is a coarse precheck; survivors proceed directly to application/download
- * verification, then streaming verification. sing-box delay API is not used.
+ * TCP is a coarse precheck; each successful gate admits survivors to the next
+ * stage, with the 5 MiB transfer check always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD, COMPLETE }
