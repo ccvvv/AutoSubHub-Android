@@ -703,7 +703,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
 
             // Stage 5: 5 MiB download is the final gate; only streaming survivors enter it.
-            runBatchStage(streamingPassedNames, "5 MiB下载测速", 75, 100, "download_stage") { name, _, proxy, row, stageTimes ->
+            runBatchStage(streamingPassedNames, "5 MiB下载测速", 75, 100, "download_stage") { name, selector, proxy, row, stageTimes ->
+                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val stageStart = System.nanoTime()
                 val transferBytes = 5242880L
                 row.put("download_probe_bytes", transferBytes)
