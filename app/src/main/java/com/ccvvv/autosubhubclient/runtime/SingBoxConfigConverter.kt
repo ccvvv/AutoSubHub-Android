@@ -82,7 +82,7 @@ object SingBoxConfigConverter {
             "vless" -> {
                 outbound.put("uuid", required(proxy, "uuid"))
                 proxy["flow"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("flow", it) }
-                val reality = proxy["reality-opts"] as? Map<*, *>
+                val reality = (proxy["reality-opts"] ?: proxy["reality_opts"]) as? Map<*, *>
                 val hasTls = truth(proxy["tls"]) || reality != null ||
                     proxy["servername"] != null || proxy["sni"] != null ||
                     !(proxy["alpn"] as? List<*>).isNullOrEmpty() || truth(proxy["skip-cert-verify"])
@@ -95,6 +95,33 @@ object SingBoxConfigConverter {
                     .put("alter_id", numberOr(proxy, "alterId", 0))
                 if (truth(proxy["tls"])) outbound.put("tls", tls(proxy, defaultServerName = server))
                 applyTransport(outbound, proxy)
+            }
+            "anytls" -> {
+                outbound.put("type", "anytls")
+                    .put("password", required(proxy, "password"))
+                    .put("tls", tls(proxy, defaultServerName = server))
+            }
+            "hysteria" -> {
+                outbound.put("type", "hysteria")
+                    .put("tls", tls(proxy, defaultServerName = server))
+                val authStr = (proxy["auth-str"] ?: proxy["auth_str"])?.toString()?.takeIf { it.isNotBlank() }
+                val auth = proxy["auth"]?.toString()?.takeIf { it.isNotBlank() }
+                when {
+                    authStr != null -> outbound.put("auth_str", authStr)
+                    auth != null -> outbound.put("auth", auth)
+                    proxy["password"]?.toString()?.isNotBlank() == true ->
+                        outbound.put("auth_str", proxy["password"].toString())
+                    else -> throw IllegalArgumentException("Hysteria 节点缺少 auth-str/auth/password")
+                }
+                proxy["up"]?.toString()?.takeIf { it.isNotBlank() }?.let {
+                    val numeric = it.toIntOrNull()
+                    if (numeric != null) outbound.put("up_mbps", numeric) else outbound.put("up", it)
+                }
+                proxy["down"]?.toString()?.takeIf { it.isNotBlank() }?.let {
+                    val numeric = it.toIntOrNull()
+                    if (numeric != null) outbound.put("down_mbps", numeric) else outbound.put("down", it)
+                }
+                proxy["obfs"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("obfs", it) }
             }
             "hysteria2", "hy2" -> {
                 outbound.put("type", "hysteria2")
@@ -132,7 +159,7 @@ object SingBoxConfigConverter {
     }
 
     private fun tls(proxy: Map<*, *>, defaultServerName: String): JSONObject {
-        val opts = proxy["reality-opts"] as? Map<*, *>
+        val opts = (proxy["reality-opts"] ?: proxy["reality_opts"]) as? Map<*, *>
         val serverName = proxy["servername"]?.toString()
             ?: proxy["sni"]?.toString()
             ?: defaultServerName
@@ -141,8 +168,10 @@ object SingBoxConfigConverter {
         val alpn = proxy["alpn"] as? List<*>
         if (!alpn.isNullOrEmpty()) tls.put("alpn", JSONArray(alpn))
         if (opts != null) {
-            val publicKey = opts["public-key"]?.toString().orEmpty()
-            val shortId = opts["short-id"]?.toString().orEmpty()
+            val publicKey = (opts["public-key"] ?: opts["public_key"] ?:
+                proxy["public-key"] ?: proxy["public_key"])?.toString().orEmpty()
+            val shortId = (opts["short-id"] ?: opts["short_id"] ?:
+                proxy["short-id"] ?: proxy["short_id"])?.toString().orEmpty()
             require(publicKey.isNotBlank()) { "Reality 节点缺少 public-key" }
             tls.put("reality", JSONObject().put("enabled", true)
                 .put("public_key", publicKey).put("short_id", shortId))
@@ -166,6 +195,44 @@ object SingBoxConfigConverter {
                 val opts = proxy["grpc-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
                 outbound.put("transport", JSONObject().put("type", "grpc")
                     .put("service_name", opts["grpc-service-name"]?.toString().orEmpty()))
+            }
+            "http" -> {
+                val opts = proxy["http-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val pathValue = opts["path"]
+                val path = when (pathValue) {
+                    is List<*> -> pathValue.firstOrNull()?.toString()
+                    null -> null
+                    else -> pathValue.toString()
+                }
+                val rawHeaders = opts["headers"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val hostValue = rawHeaders.entries.firstOrNull {
+                    it.key?.toString()?.equals("Host", true) == true
+                }?.value
+                val hosts = when (hostValue) {
+                    is List<*> -> hostValue.mapNotNull { it?.toString()?.takeIf { it.isNotBlank() } }
+                    null -> emptyList()
+                    else -> listOf(hostValue.toString()).filter { it.isNotBlank() }
+                }
+                val headers = JSONObject()
+                rawHeaders.forEach { (key, value) ->
+                    if (key != null && !key.toString().equals("Host", true) && value != null) {
+                        headers.put(key.toString(), value.toString())
+                    }
+                }
+                val http = JSONObject().put("type", "http")
+                if (!path.isNullOrBlank()) http.put("path", path)
+                if (hosts.isNotEmpty()) http.put("host", JSONArray(hosts))
+                if (headers.length() > 0) http.put("headers", headers)
+                outbound.put("transport", http)
+            }
+            "raw" -> {
+                val opts = proxy["raw-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                val headerType = opts["header"]?.toString()?.lowercase()
+                    ?: opts["header-type"]?.toString()?.lowercase()
+                require(headerType.isNullOrBlank() || headerType == "none") {
+                    "sing-box raw transport 暂不支持 header 类型：$headerType"
+                }
+                // Raw without a packet header uses the default TCP stream.
             }
             else -> throw IllegalArgumentException("sing-box 暂不支持传输类型：$network")
         }
