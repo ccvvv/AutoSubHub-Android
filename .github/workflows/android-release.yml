@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag, for example newapp-v0.1.4"
+        description: "Release tag, for example newapp-v0.1.4-singbox"
         required: true
         type: string
       prerelease:
@@ -39,12 +39,13 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "$TAG_NAME" =~ ^newapp-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "Invalid tag. Expected newapp-vX.Y.Z, optionally with a suffix."
+            echo "Invalid tag. Expected newapp-vX.Y.Z with an optional suffix."
             exit 1
           fi
           VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
-          if [[ -z "$VERSION_NAME" || "$TAG_NAME" != "newapp-v$VERSION_NAME" ]]; then
-            echo "Tag $TAG_NAME does not match app version $VERSION_NAME."
+          TAG_VERSION="${TAG_NAME#newapp-v}"
+          if [[ -z "$VERSION_NAME" || ( "$TAG_VERSION" != "$VERSION_NAME" && "$TAG_VERSION" != "$VERSION_NAME-singbox" ) ]]; then
+            echo "Tag $TAG_NAME does not match app version $VERSION_NAME or its sing-box release suffix."
             exit 1
           fi
           echo "Releasing app version $VERSION_NAME from tag $TAG_NAME"
@@ -117,7 +118,6 @@ jobs:
           LICENSE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'SING-BOX-LICENSE.txt' | head -n 1)"
           test -n "$CORE_ENTRY"
           test -n "$LICENSE_ENTRY"
-          echo "Bundled sing-box SHA-256:"
           unzip -p "$APK" "$CORE_ENTRY" | sha256sum
           test -s app/src/main/assets/sing-box-android-arm64
 
@@ -144,8 +144,6 @@ jobs:
           APK_CERT="$(awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' apk-signing-certificate.txt | tr -d ':')"
           APK_CERT="$(printf '%s' "$APK_CERT" | tr '[:lower:]' '[:upper:]')"
           EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
-          echo "Expected APK certificate SHA-256: $EXPECTED"
-          echo "Actual APK certificate SHA-256:   $APK_CERT"
           test -n "$APK_CERT"
           test "$APK_CERT" = "$EXPECTED"
 
@@ -170,7 +168,7 @@ jobs:
             echo "Release/tag $TAG_NAME already exists; refusing to overwrite it."
             exit 1
           fi
-          VERSION_NAME="${TAG_NAME#newapp-v}"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
           NOTES="$(cat <<EOF
           ## AutoSubHub NewApp v$VERSION_NAME
 
@@ -192,15 +190,15 @@ jobs:
           - 构建时验证 sing-box 核心及许可证文件已正确打包。
           - 验证 APK 签名证书及核心配置检查。
 
-          ### 说明
-          - 本版本使用仓库现有稳定签名证书签名。该证书为稳定 debug keystore，并非独立的商业/生产签名密钥；请保留该证书以确保后续版本可覆盖安装。
-          - 本次不包含 sing-box-lx 实验分支，也不宣称支持官方 sing-box 1.14.7 未实现的 XHTTP。
-          
+          **说明**
+          - 使用仓库现有稳定签名证书（稳定 debug keystore），并非独立商业生产密钥；后续覆盖安装需保持同一签名证书。
+          - 不包含 sing-box-lx 实验核心；官方 sing-box 1.14.7 不支持的 XHTTP 不在本版本承诺范围内。
+
           Release commit: $GITHUB_SHA
           EOF
           )"
           ARGS=(release create "$TAG_NAME" "${{ steps.package.outputs.apk_path }}" "${{ steps.package.outputs.apk_path }}.sha256"
-            --title "AutoSubHub NewApp v$VERSION_NAME"
+            --title "AutoSubHub NewApp v$VERSION_NAME (sing-box)"
             --notes "$NOTES"
             --target "$GITHUB_SHA")
           if [[ "$PRERELEASE" == "true" ]]; then
