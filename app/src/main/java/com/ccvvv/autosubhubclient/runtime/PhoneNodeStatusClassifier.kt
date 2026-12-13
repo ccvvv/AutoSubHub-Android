@@ -18,17 +18,13 @@ object PhoneNodeStatusClassifier {
         downloadStatus: String,
         controlNodeAvailable: Boolean,
         downloadSpeedBps: Long? = null,
-        requiredApplicationPasses: Int = 3,
-        exitIpStatus: String = "unknown"
+        requiredApplicationPasses: Int = 3
     ): String {
         val passedApps = applicationStatuses.count { it == "passed" }
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
             if (downloadSpeedBps == null) return "insufficient_data"
             if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) return "temporarily_failed"
-            if (exitIpStatus != "passed") {
-                return if (exitIpStatus == "failed") "temporarily_failed" else "insufficient_data"
-            }
             return "passed"
         }
 
