@@ -1,6 +1,8 @@
 package com.ccvvv.autosubhubclient.runtime
 
 import android.os.Process as AndroidProcess
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 
 /**
@@ -153,7 +155,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
             }
             val fileCount = containedFiles.size
             val size = containedFiles.sumOf { it.length() }
-            if (file.deleteRecursively() && !file.exists()) {
+            if (deleteRuntimeEntry(file)) {
                 deleted += fileCount
                 bytes += size
             } else {
@@ -163,6 +165,30 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         check(failures.isEmpty()) { "无法删除测速临时文件：${failures.joinToString()}" }
         return Result(terminated, deleted, bytes)
     }
+
+    /**
+     * File.deleteRecursively() is not reliable for Unix-domain socket entries on every
+     * Android filesystem. Use unlink(2) for every non-directory entry (including command.sock)
+     * and rmdir(2) for directories, while refusing symlinks.
+     */
+    private fun deleteRuntimeEntry(entry: File): Boolean = runCatching {
+        val path = entry.absolutePath
+        require(!java.nio.file.Files.isSymbolicLink(entry.toPath())) {
+            "拒绝删除符号链接：${entry.name}"
+        }
+        val stat = Os.lstat(path)
+        if (OsConstants.S_ISDIR(stat.st_mode)) {
+            val children = entry.listFiles() ?: error("无法读取临时目录：${entry.name}")
+            children.forEach { child ->
+                check(deleteRuntimeEntry(child)) { "无法删除临时目录内容：${child.name}" }
+            }
+            Os.rmdir(path)
+        } else {
+            // unlink also removes filesystem entries for Unix-domain sockets.
+            Os.unlink(path)
+        }
+        true
+    }.getOrDefault(false)
 
     private fun findOrphanProbeProcesses(
         binaryPath: String,
