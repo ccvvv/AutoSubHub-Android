@@ -57,6 +57,8 @@ class SingBoxConfigConverterTest {
         val outbound = converted.config.getJSONArray("outbounds").getJSONObject(0)
         val tls = outbound.getJSONObject("tls")
         assertTrue(tls.getBoolean("enabled"))
+        assertTrue(tls.getJSONObject("utls").getBoolean("enabled"))
+        assertEquals("chrome", tls.getJSONObject("utls").getString("fingerprint"))
         assertEquals("cdn.example.com", tls.getString("server_name"))
         assertEquals("abcd", tls.getJSONObject("reality").getString("short_id"))
         assertEquals("ws", outbound.getJSONObject("transport").getString("type"))
@@ -231,6 +233,8 @@ class SingBoxConfigConverterTest {
             .getJSONObject("reality").getString("public_key"))
         assertEquals("abcd", converted.getJSONObject("tls")
             .getJSONObject("reality").getString("short_id"))
+        assertEquals("chrome", converted.getJSONObject("tls").getJSONObject("utls")
+            .getString("fingerprint"))
     }
 
     @Test fun keepsXhttpExplicitlyUnsupportedOnOfficialCore() {

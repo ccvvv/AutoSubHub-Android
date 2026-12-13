@@ -153,7 +153,7 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
             }
             val fileCount = containedFiles.size
             val size = containedFiles.sumOf { it.length() }
-            if (file.deleteRecursively() && !file.exists()) {
+            if (deleteRuntimeEntry(file)) {
                 deleted += fileCount
                 bytes += size
             } else {
@@ -163,6 +163,29 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
         check(failures.isEmpty()) { "无法删除测速临时文件：${failures.joinToString()}" }
         return Result(terminated, deleted, bytes)
     }
+
+    /**
+     * File.deleteRecursively() is not reliable for Unix-domain socket entries on every
+     * Android filesystem. Files.deleteIfExists delegates to the filesystem provider and
+     * also removes Unix-domain socket entries such as command.sock. Symlinks are refused.
+     */
+    private fun deleteRuntimeEntry(entry: File): Boolean = runCatching {
+        val path = entry.absolutePath
+        require(!java.nio.file.Files.isSymbolicLink(entry.toPath())) {
+            "拒绝删除符号链接：${entry.name}"
+        }
+        if (entry.isDirectory) {
+            val children = entry.listFiles() ?: error("无法读取临时目录：${entry.name}")
+            children.forEach { child ->
+                check(deleteRuntimeEntry(child)) { "无法删除临时目录内容：${child.name}" }
+            }
+            java.nio.file.Files.deleteIfExists(entry.toPath())
+        } else {
+            // deleteIfExists removes filesystem entries for Unix-domain sockets too.
+            java.nio.file.Files.deleteIfExists(entry.toPath())
+        }
+        !entry.exists()
+    }.getOrDefault(false)
 
     private fun findOrphanProbeProcesses(
         binaryPath: String,
