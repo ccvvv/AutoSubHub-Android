@@ -987,13 +987,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         val started = System.nanoTime()
         var active: HttpURLConnection? = null
         return try {
-            val connection = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
+            val connection = URL("https://www.google.com/generate_204").openConnection(proxy) as HttpURLConnection
             active = connection
             connection.connectTimeout = 5000
             connection.readTimeout = 5000
             connection.setRequestProperty("User-Agent", "AutoSubHub-SingBox-Probe/1.0")
             val code = connection.responseCode
-            check(code == 200) { "Sing-box 实际代理请求 HTTP $code" }
+            check(code == 204) { "Sing-box 实际代理请求 HTTP $code" }
             val sampleBytes = connection.inputStream.use { it.read(ByteArray(256)).coerceAtLeast(0) }
             check(sampleBytes > 0) { "Sing-box 实际代理请求返回空响应" }
             JSONObject().put("status", "passed").put("http_status", code).put("sample_bytes", sampleBytes)
