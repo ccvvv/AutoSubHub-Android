@@ -1,0 +1,85 @@
+name: Sing-box LX Android ARM64 CLI isolated build
+
+on:
+  push:
+    branches: [experiment/sing-box-lx-arm64-cli]
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/sing-box-lx-arm64-cli.yml"
+      - "docs/sing-box-lx-test.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-arm64-cli:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pinned sing-box-lx source with required submodules
+        uses: actions/checkout@v4
+        with:
+          repository: Leadaxe/sing-box-lx
+          ref: v1.14.7-lx.50
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.version
+          cache: true
+
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+
+      - name: Build minimal Android ARM64 sing-box CLI with XHTTP
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          export CC="aarch64-linux-android23-clang"
+          export CXX="aarch64-linux-android23-clang++"
+          export CGO_ENABLED=1
+          export GOOS=android
+          export GOARCH=arm64
+
+          # Keep the protocol/runtime features needed by AutoSubHub.
+          # Deliberately omit the desktop/server, daemon, dashboard, tailscale,
+          # AWG and other optional feature bundles to reduce binary size.
+          TAGS="with_gvisor,with_quic,with_wireguard,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0"
+
+          go install -v ./cmd/internal/build
+          mkdir -p dist
+          build go build -v -trimpath -tags "$TAGS" \
+            -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.7-lx.50 -checklinkname=0 -s -w -buildid=" \
+            -o dist/sing-box-android-arm64 ./cmd/sing-box
+
+          test -s dist/sing-box-android-arm64
+          file dist/sing-box-android-arm64
+          readelf -h dist/sing-box-android-arm64 | tee dist/elf-header.txt
+          readelf -d dist/sing-box-android-arm64 | tee dist/dynamic-dependencies.txt || true
+          sha256sum dist/sing-box-android-arm64 | tee dist/SHA256SUMS
+          stat -c 'Binary bytes: %s' dist/sing-box-android-arm64 | tee dist/size.txt
+          du -h dist/sing-box-android-arm64 | tee -a dist/size.txt
+
+          grep -q 'AArch64' dist/elf-header.txt
+
+      - name: Upload minimal ARM64 CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-lx-1.14.7-lx.50-android-arm64-cli
+          path: |
+            dist/sing-box-android-arm64
+            dist/SHA256SUMS
+            dist/size.txt
+            dist/elf-header.txt
+            dist/dynamic-dependencies.txt
+          if-no-files-found: error
+          retention-days: 14
