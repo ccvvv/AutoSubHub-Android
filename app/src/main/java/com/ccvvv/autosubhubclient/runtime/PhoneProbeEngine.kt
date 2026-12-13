@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Native phone probe with sing-box selection, exit-IP, app, transfer and streaming gates. */
+/** Native phone probe with sequential sing-box, application, streaming and transfer gates. */
 class PhoneProbeEngine(private val appContext: Context, private val filesDir: File) {
     data class Outcome(val taskId: String, val receiptFile: File, val tested: Int,
         val total: Int, val passed: Int, val status: String)
