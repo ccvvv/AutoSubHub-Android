@@ -1,6 +1,8 @@
 name: Sing-box LX XHTTP isolated test
 
 on:
+  push:
+    branches: [experiment/sing-box-lx-xhttp]
   pull_request:
     branches: [main]
     paths:
