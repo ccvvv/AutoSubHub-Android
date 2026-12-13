@@ -17,12 +17,12 @@ The production pipeline preserves the existing candidate identity, global stage 
 1. Download and verify the immutable candidate YAML and manifest snapshot.
 2. Run the TCP preflight across the complete candidate list before starting the proxy core.
 3. Process runtime candidates in batches of 1,000. There is no 100-node experiment limit.
-4. Start one sing-box process per runtime batch. Each worker receives its own mixed inbound and selector, and selectors can choose any supported node in that batch. The core is not restarted for every node.
-5. Run a real HTTP request through the selected sing-box outbound; no exit-IP lookup is performed.
+4. Enforce global stage barriers across all runtime batches: every batch completes sing-box HTTP proxy verification before any batch starts application checks; every application-eligible batch completes before streaming; every streaming-eligible batch completes before download.
+5. Each stage/batch starts a sing-box process with worker-specific mixed inbounds and selectors, then stops it before moving to the next batch. The core is reused across nodes within that stage/batch, not restarted per node.
 6. Application checks test up to 9 URLs and stop after at least 3 successes.
 7. Streaming checks test up to 6 services and stop after the first confirmed success.
 8. Download 5 MiB last and require at least 500 KB/s; missing speed data is not a pass.
-9. Write the normal receipt JSON plus candidate and manifest sidecars. Existing batch checkpoints and receipt-upload flow remain in place.
+9. Save independent stage/batch checkpoints and write the normal receipt JSON plus candidate and manifest sidecars. Receipt-upload flow remains unchanged.
 
 Runtime worker concurrency is 1–20; TCP preflight concurrency is 1–300. These are configuration limits, not guarantees that every phone can sustain the maximum values.
 
@@ -52,7 +52,7 @@ The repository and subscription data branch are public. Anyone who obtains these
 
 CI runs Kotlin unit tests, validates a generated batch configuration with the official sing-box CLI, builds the APK, verifies the bundled core asset and checks the APK signing certificate.
 
-A successful CI build does not prove that the target phone can start sing-box or that real proxy requests, exit-IP checks and streaming checks work on-device. Record the actual device model, Android version, installation result and live probe result after testing; do not infer them from CI.
+A successful CI build does not prove that the target phone can start sing-box or that real proxy requests, streaming checks and download tests work on-device. Record the actual device model, Android version, installation result and live probe result after testing; do not infer them from CI.
 
 ## Known limitations
 
