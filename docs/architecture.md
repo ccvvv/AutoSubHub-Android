@@ -42,9 +42,11 @@ The outer scheduler processes the complete manifest in 1,000-node batches while 
 1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.
 2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.
 3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch, so the global worker queue does not need modulo partitioning.
-4. Run application checks, exit-IP verification and 5 MiB download checks through the selected worker listener. Application checks stop after 3 successes from the 9 configured URLs. The download gate requires at least 500 KB/s and a real speed value.
-5. After all application/download work for the batch, run streaming checks through the same batch core. Up to 6 services are checked; one confirmed success is sufficient.
-6. Persist the batch receipt/checkpoint before moving to the next batch.
+4. Prove real HTTP connectivity through each selected sing-box outbound; no exit-IP lookup is performed.
+5. Run application checks through the selected worker listener. Up to 9 URLs are checked; stop after 3 successes.
+6. Run streaming checks only for application-passing nodes. Up to 6 services are checked; one confirmed success is sufficient.
+7. Run the 5 MiB download-speed check last, only for streaming-passing nodes; require at least 500 KB/s and a real speed value.
+8. Persist the batch receipt/checkpoint before moving to the next batch.
 
 The TCP worker setting is limited to 1–300. Runtime worker concurrency is limited to 1–20. These are configuration limits, not device performance guarantees. There is no 100-node experiment limit.
 
@@ -70,4 +72,4 @@ Before a manual reset, the runtime initializer scans process command lines for t
 
 CI verifies the upstream Android ARM64 archive SHA-256, runs unit tests, emits a generated batch config and validates it with the official sing-box Linux CLI, builds the APK, verifies the packaged sing-box binary and license asset, and checks the stable APK signing certificate.
 
-These checks establish build and config-schema validity. They do not replace on-device tests for child-process startup, actual proxy traffic, exit IP, download speed or streaming availability.
+These checks establish build and config-schema validity. They do not replace on-device tests for child-process startup, actual proxy traffic, download speed or streaming availability.
