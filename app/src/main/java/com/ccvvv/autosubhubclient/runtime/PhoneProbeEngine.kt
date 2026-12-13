@@ -636,7 +636,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     onProgress("sing-box 批次核心已启动：支持节点 " + built.nodeTagsByName.size + " 个；worker " + built.selectorTags.size + " 个")
                 }
             }
-            val runtimeNames = if (stageOnly == null || stageOnly == PhoneProbeStagePolicy.Stage.SINGBOX_PROXY) coreNames else emptyList()
+            val runtimeNames = if (stageOnly == null || stageOnly == PhoneProbeStagePolicy.Stage.SINGBOX_PROXY) {
+                coreNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
+            } else emptyList()
             // Stage 2: prove the selected sing-box outbound carries a real HTTP request.
             if (stageOnly == null || stageOnly == PhoneProbeStagePolicy.Stage.SINGBOX_PROXY) {
                 runBatchStage(runtimeNames, "sing-box真实代理", 25, 38, "singbox_proxy_stage") { name, selector, proxy, row, _ ->
