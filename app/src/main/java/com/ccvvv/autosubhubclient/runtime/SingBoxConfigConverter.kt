@@ -173,6 +173,8 @@ object SingBoxConfigConverter {
             val shortId = (opts["short-id"] ?: opts["short_id"] ?:
                 proxy["short-id"] ?: proxy["short_id"])?.toString().orEmpty()
             require(publicKey.isNotBlank()) { "Reality 节点缺少 public-key" }
+            // Reality clients require uTLS explicitly; the with_utls build tag only enables capability.
+            tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", "chrome"))
             tls.put("reality", JSONObject().put("enabled", true)
                 .put("public_key", publicKey).put("short_id", shortId))
         }
