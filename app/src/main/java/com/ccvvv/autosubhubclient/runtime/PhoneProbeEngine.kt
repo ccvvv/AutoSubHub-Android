@@ -75,7 +75,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
             } else null
             val reusableCheckpoint = existingCheckpoint != null &&
-                existingCheckpoint.optInt("checkpoint_version", -1) == 2 &&
+                existingCheckpoint.optInt("checkpoint_version", -1) == 3 &&
                 existingCheckpoint.optString("candidate_sha256") == originalHash &&
                 existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
                 existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
@@ -83,7 +83,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
             check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
             val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
-                .put("checkpoint_version", 2)
+                .put("checkpoint_version", 3)
                 .put("candidate_sha256", originalHash)
                 .put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_count", bundle.candidateCount)
