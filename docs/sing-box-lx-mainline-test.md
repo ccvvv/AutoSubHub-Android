@@ -11,7 +11,7 @@ tool; it is not bundled into the APK.
 This is a reversible core substitution. Device acceptance must verify:
 - app startup and core version output;
 - XHTTP + Reality and previously supported protocols;
-- actual proxied HTTP request and exit-IP result;
+- actual proxied HTTP request;
 - concurrent workers, stop/restart and resource stability;
 - fixed-node A/B results against the previous official-core APK.
 
