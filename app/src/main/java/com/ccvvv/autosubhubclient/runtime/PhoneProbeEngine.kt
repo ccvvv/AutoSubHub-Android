@@ -334,8 +334,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("exit_ip_timeout_ms", 5000).put("exit_ip_retry_attempts", 3)
-                    .put("exit_ip_retry_interval_ms", 1000)
+                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_5mib"))
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -512,12 +511,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                val speedLabel = if (row.has("download_speed_bps")) {
-                                    String.format(java.util.Locale.US, "%.0f KB/s", row.optLong("download_speed_bps") / 1000.0)
-                                } else "未测速"
                                 val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
-                                val nodeDetail = if (stageLabel == "应用+下载") "；下载 $speedLabel；$resultLabel" else ""
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒$nodeDetail）\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
