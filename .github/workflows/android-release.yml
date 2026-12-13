@@ -69,13 +69,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Restore stable debug signing key
+      - name: Restore stable signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: autosubhub-android-debug-signing-v1
 
-      - name: Verify restored signing certificate
+      - name: Verify stable signing certificate
         shell: bash
         run: |
           set -euo pipefail
@@ -89,7 +89,7 @@ jobs:
       - name: Download and verify bundled sing-box core
         run: bash scripts/fetch-sing-box.sh
 
-      - name: Verify sing-box asset is present before packaging
+      - name: Verify sing-box asset before packaging
         shell: bash
         run: |
           set -euo pipefail
@@ -104,23 +104,24 @@ jobs:
       - name: Validate generated sing-box batch config with official core
         run: bash scripts/check-sing-box-config.sh
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build release APK
+        run: gradle --no-daemon assembleRelease
 
-      - name: Verify sing-box payload inside APK
+      - name: Verify sing-box payload inside release APK
         shell: bash
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -s "$APK"
           CORE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'sing-box-android-arm64' | head -n 1)"
           LICENSE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'SING-BOX-LICENSE.txt' | head -n 1)"
           test -n "$CORE_ENTRY"
           test -n "$LICENSE_ENTRY"
-          ACTUAL="$(unzip -p "$APK" "$CORE_ENTRY" | sha256sum | awk '{print $1}')"
-          echo "Bundled sing-box Android ARM64 SHA-256: $ACTUAL"
+          echo "Bundled sing-box SHA-256:"
+          unzip -p "$APK" "$CORE_ENTRY" | sha256sum
           test -s app/src/main/assets/sing-box-android-arm64
 
-      - name: Sign APK with stable key
+      - name: Sign release APK with stable key
         shell: bash
         run: |
           set -euo pipefail
@@ -131,16 +132,15 @@ jobs:
             --ks-key-alias androiddebugkey \
             --ks-pass pass:android \
             --key-pass pass:android \
-            --out app/build/outputs/apk/debug/app-debug-stable.apk \
-            app/build/outputs/apk/debug/app-debug.apk
-          mv app/build/outputs/apk/debug/app-debug-stable.apk app/build/outputs/apk/debug/app-debug.apk
+            --out app/build/outputs/apk/release/AutoSubHub-NewApp.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
 
-      - name: Verify APK signing certificate
+      - name: Verify release APK signature
         shell: bash
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee apk-signing-certificate.txt
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/AutoSubHub-NewApp.apk | tee apk-signing-certificate.txt
           APK_CERT="$(awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' apk-signing-certificate.txt | tr -d ':')"
           APK_CERT="$(printf '%s' "$APK_CERT" | tr '[:lower:]' '[:upper:]')"
           EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
@@ -149,17 +149,16 @@ jobs:
           test -n "$APK_CERT"
           test "$APK_CERT" = "$EXPECTED"
 
-      - name: Prepare APK and checksum
+      - name: Prepare release APK and checksum
         id: package
         shell: bash
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/debug/AutoSubHub-NewApp.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          APK="app/build/outputs/apk/release/AutoSubHub-NewApp.apk"
           sha256sum "$APK" > "$APK.sha256"
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release with direct APK
+      - name: Publish GitHub Release with APK and update notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
@@ -172,9 +171,37 @@ jobs:
             exit 1
           fi
           VERSION_NAME="${TAG_NAME#newapp-v}"
+          NOTES="$(cat <<EOF
+          ## AutoSubHub NewApp v$VERSION_NAME
+
+          ### 更新内容
+
+          **核心运行时**
+          - 正式集成官方 sing-box 1.14.7 Android ARM64 核心。
+          - 使用独立核心进程加载配置，保留现有应用测速业务流程。
+          - 配置发布前执行核心校验。
+
+          **协议转换兼容性**
+          - 增加 AnyTLS 出站配置转换。
+          - 增强旧版 Hysteria 参数兼容，包括认证、TLS、带宽及混淆字段。
+          - 改进 VLESS HTTP 传输参数及 raw/TCP 传输别名处理。
+          - 增强 Reality 公钥和 Short ID 字段别名兼容。
+
+          **构建与验证**
+          - 增加协议转换单元测试。
+          - 构建时验证 sing-box 核心及许可证文件已正确打包。
+          - 验证 APK 签名证书及核心配置检查。
+
+          ### 说明
+          - 本版本使用仓库现有稳定签名证书签名。该证书为稳定 debug keystore，并非独立的商业/生产签名密钥；请保留该证书以确保后续版本可覆盖安装。
+          - 本次不包含 sing-box-lx 实验分支，也不宣称支持官方 sing-box 1.14.7 未实现的 XHTTP。
+          
+          Release commit: $GITHUB_SHA
+          EOF
+          )"
           ARGS=(release create "$TAG_NAME" "${{ steps.package.outputs.apk_path }}" "${{ steps.package.outputs.apk_path }}.sha256"
             --title "AutoSubHub NewApp v$VERSION_NAME"
-            --notes "AutoSubHub NewApp v$VERSION_NAME APK built from release commit $GITHUB_SHA. This APK uses the repository's stable debug signing certificate (not a private production release key). Bundled sing-box v1.14.7 Android ARM64 core with verified upstream SHA-256 and license text; unit tests and signing-certificate verification passed."
+            --notes "$NOTES"
             --target "$GITHUB_SHA")
           if [[ "$PRERELEASE" == "true" ]]; then
             ARGS+=(--prerelease)
