@@ -8,12 +8,16 @@ class PhoneProbeStagePolicyTest {
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.TCP, PhoneProbeStagePolicy.Gate.FAILED))
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.FAILED))
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.DOWNLOAD, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
-    @Test fun tcpNotApplicableSkipsTcpGateAndProceedsToApplicationChecks() {
+    @Test fun tcpNotApplicableSkipsTcpGateAndProceedsToSingBoxProxy() {
         assertEquals(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
             PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.TCP,
                 PhoneProbeStagePolicy.Gate.NOT_APPLICABLE))
