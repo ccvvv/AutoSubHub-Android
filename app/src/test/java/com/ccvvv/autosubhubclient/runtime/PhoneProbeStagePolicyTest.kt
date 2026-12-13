@@ -18,7 +18,6 @@ class PhoneProbeStagePolicyTest {
     }
 
     @Test fun eachStageRequiresThePreviousStageToPass() {
-        val stages = PhoneProbeStagePolicy.Stage.values().toList()
         assertEquals(
             listOf(
                 PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
