@@ -209,9 +209,9 @@ object SingBoxConfigConverter {
                     it.key?.toString()?.equals("Host", true) == true
                 }?.value
                 val hosts = when (hostValue) {
-                    is List<*> -> hostValue.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                    is List<*> -> hostValue.mapNotNull { it?.toString()?.takeIf { it.isNotBlank() } }
                     null -> emptyList()
-                    else -> listOf(hostValue.toString()).filter(String::isNotBlank)
+                    else -> listOf(hostValue.toString()).filter { it.isNotBlank() }
                 }
                 val headers = JSONObject()
                 rawHeaders.forEach { (key, value) ->
