@@ -82,7 +82,7 @@ object SingBoxConfigConverter {
             "vless" -> {
                 outbound.put("uuid", required(proxy, "uuid"))
                 proxy["flow"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("flow", it) }
-                val reality = proxy["reality-opts"] as? Map<*, *>
+                val reality = (proxy["reality-opts"] ?: proxy["reality_opts"]) as? Map<*, *>
                 val hasTls = truth(proxy["tls"]) || reality != null ||
                     proxy["servername"] != null || proxy["sni"] != null ||
                     !(proxy["alpn"] as? List<*>).isNullOrEmpty() || truth(proxy["skip-cert-verify"])
