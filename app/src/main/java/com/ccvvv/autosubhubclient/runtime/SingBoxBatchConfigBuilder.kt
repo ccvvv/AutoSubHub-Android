@@ -30,7 +30,6 @@ object SingBoxBatchConfigBuilder {
         require(workers in 1..20) { "sing-box worker 数量无效" }
         require(apiPort in 1024..65535) { "sing-box API 端口无效" }
         require(basePort in 1024..(65535 - workers + 1)) { "sing-box mixed 端口范围无效" }
-        require(secret.isNotBlank()) { "sing-box Clash API 密钥不能为空" }
 
         val names = proxyMaps.map { it["name"]?.toString()?.trim().orEmpty() }
         require(names.all { it.isNotBlank() } && names.size == names.toSet().size) {
@@ -134,7 +133,7 @@ object SingBoxBatchConfigBuilder {
             .put("outbounds", outbounds)
             .put("route", JSONObject().put("rules", rules).put("final", selectorTags.first()))
             .put("experimental", JSONObject().put("clash_api",
-                JSONObject().put("external_controller", "::1:$apiPort").put("secret", secret)))
+                JSONObject().put("external_controller", "[::1]:$apiPort").put("secret", secret)))
         return Built(config, selectorTags, inboundPorts, apiPort, secret, finalTags, unsupported)
     }
 }
