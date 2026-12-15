@@ -331,18 +331,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("receipt_candidate_count", tested)
                     .put("candidate_source", "published-subscriptions candidate snapshot")
                     .put("device", "android").put("workers", workers)
-                    .put("min_speed_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                    .put("min_speed_bps", 0).put("download_speed_gate_enabled", false).put("download_probe_bytes", 131072)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_5mib"))
+                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_128k"))
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
                         .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
                         .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
                         .put("x", "https://x.com/"))
-                    .put("download_url", "https://speed.cloudflare.com/__down?bytes=5242880")
-                    .put("max_download_bytes", 5242880)
+                    .put("download_url", "https://speed.cloudflare.com/__down?bytes=131072")
+                    .put("max_download_bytes", 131072)
                     .put("streaming_urls", JSONObject()
                         .put("netflix", "https://www.netflix.com/title/80018499")
                         .put("youtube_premium", "https://www.youtube.com/premium")
@@ -702,11 +702,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
 
-            // Stage 5: 5 MiB download is the final gate; only streaming survivors enter it.
-            runBatchStage(streamingPassedNames, "5 MiB下载测速", 75, 100, "download_stage") { name, selector, proxy, row, stageTimes ->
+            // Stage 5: 128 KiB bounded download verification is the final gate.
+            runBatchStage(streamingPassedNames, "128 KiB下载验证", 75, 100, "download_stage") { name, selector, proxy, row, stageTimes ->
                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val stageStart = System.nanoTime()
-                val transferBytes = 5242880L
+                val transferBytes = 131072L
                 row.put("download_probe_bytes", transferBytes)
                 val downloadResult = try {
                     var attempts = 1
@@ -720,11 +720,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         Thread.sleep(350)
                         try { download(proxy, transferBytes) } catch (second: Exception) { second.addSuppressed(first); throw second }
                     }
-                    val (bytes, seconds) = transfer
-                    val speed = if (seconds > 0.0) (bytes / seconds).toLong() else 0L
-                    row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes).put("elapsed_seconds", seconds).put("download_speed_bps", speed)
+                    val bytes = transfer
+                    row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
                     val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                        .put("elapsed_seconds", seconds).put("download_speed_bps", speed).put("attempt_count", attempts)
+                        .put("attempt_count", attempts)
                     firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
                     result
                 } catch (e: Exception) {
@@ -732,9 +731,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
                 stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 row.put("download_check", downloadResult)
-                val speed = if (downloadResult.has("download_speed_bps")) downloadResult.optLong("download_speed_bps") else null
-                val downloadGate = PhoneProbeStagePolicy.downloadGate(downloadResult.optString("status"), speed, PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
-                row.put("speed_gate", JSONObject().put("minimum_bps", PhoneNodeStatusClassifier.MIN_DOWNLOAD_SPEED_BPS)
+                val downloadGate = PhoneProbeStagePolicy.downloadGate(downloadResult.optString("status"), null, 0L)
+                row.put("download_gate", JSONObject().put("required_bytes", transferBytes)
                     .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                 row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
                 if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
@@ -1039,15 +1037,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    private fun download(proxy: Proxy, expectedBytes: Long = 5242880L): Pair<Long, Double> {
+    private fun download(proxy: Proxy, expectedBytes: Long = 131072L): Long {
         val c = URL("https://speed.cloudflare.com/__down?bytes=$expectedBytes").openConnection(proxy) as HttpURLConnection
         c.connectTimeout = 5000; c.readTimeout = 5000
         c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1"); c.setRequestProperty("Accept-Encoding", "identity")
-        val start = System.nanoTime()
         try {
-            check(c.responseCode == 200) { "下载测速 HTTP " + c.responseCode }
+            check(c.responseCode == 200) { "下载验证 HTTP " + c.responseCode }
             val length = c.getHeaderField("Content-Length")?.toLongOrNull()
-            if (length != null) check(length >= expectedBytes)
+            if (length != null) check(length >= expectedBytes) { "下载不完整：Content-Length=$length/$expectedBytes" }
             var bytes = 0L
             c.inputStream.use { input ->
                 val buffer = ByteArray(65536)
@@ -1058,7 +1055,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
-            return bytes to ((System.nanoTime() - start) / 1_000_000_000.0)
+            return bytes
         } finally { c.disconnect() }
     }
 
