@@ -8,7 +8,6 @@ package com.ccvvv.autosubhubclient.runtime
  * delay API results are deliberately not part of this decision.
  */
 object PhoneNodeStatusClassifier {
-    const val MIN_DOWNLOAD_SPEED_BPS = 500000L
     private val transportFailures = setOf(
         "timeout", "connection_failed", "dns_failed", "tls_failed"
     )
@@ -24,8 +23,6 @@ object PhoneNodeStatusClassifier {
         val passedApps = applicationStatuses.count { it == "passed" }
 
         if (passedApps >= requiredApplicationPasses && downloadStatus == "passed") {
-            if (downloadSpeedBps == null) return "insufficient_data"
-            if (downloadSpeedBps < MIN_DOWNLOAD_SPEED_BPS) return "temporarily_failed"
             if (exitIpStatus != "passed") {
                 return if (exitIpStatus == "failed") "temporarily_failed" else "insufficient_data"
             }
