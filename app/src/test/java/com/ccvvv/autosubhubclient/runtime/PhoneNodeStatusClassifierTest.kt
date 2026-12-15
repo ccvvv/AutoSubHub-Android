@@ -89,14 +89,14 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
-    fun completedTransferBelow500KbPerSecondIsRejected() {
+    fun completedTransferPassesRegardlessOfMeasuredSpeed() {
         assertEquals(
-            "temporarily_failed",
+            "passed",
             PhoneNodeStatusClassifier.classify(
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",
                 controlNodeAvailable = true,
-                downloadSpeedBps = 499999,
+                downloadSpeedBps = 1,
                 exitIpStatus = "passed"
             )
         )
@@ -130,9 +130,9 @@ class PhoneNodeStatusClassifierTest {
     }
 
     @Test
-    fun successfulDownloadWithoutMeasuredSpeedIsInsufficientData() {
+    fun successfulDownloadWithoutMeasuredSpeedCanPass() {
         assertEquals(
-            "insufficient_data",
+            "passed",
             PhoneNodeStatusClassifier.classify(
                 applicationStatuses = threeApplicationsPassed,
                 downloadStatus = "passed",

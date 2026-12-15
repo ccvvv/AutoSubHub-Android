@@ -68,6 +68,19 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
 
+    @Test fun downloadVerificationIgnoresSpeedAndRequiresSuccessfulTransfer() {
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
+            PhoneProbeStagePolicy.downloadGate("passed", null, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
+            PhoneProbeStagePolicy.downloadGate("passed", 1L, 500000L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("timeout", null, 0L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("connection_failed", null, 0L))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("incomplete", null, 0L))
+    }
+
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {
         assertEquals("failed_timeout", PhoneProbeStagePolicy.classifyTcpFailure(
             "IOException", "dial tcp 1.2.3.4:443: i/o timeout"))
