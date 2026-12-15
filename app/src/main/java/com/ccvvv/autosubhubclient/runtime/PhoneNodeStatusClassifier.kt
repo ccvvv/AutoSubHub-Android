@@ -9,7 +9,7 @@ package com.ccvvv.autosubhubclient.runtime
  */
 object PhoneNodeStatusClassifier {
     private val transportFailures = setOf(
-        "timeout", "connection_failed", "dns_failed", "tls_failed"
+        "timeout", "connection_failed", "dns_failed", "tls_failed", "incomplete"
     )
 
     fun classify(
