@@ -164,9 +164,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          RELEASE_EXISTS=false
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Release/tag $TAG_NAME already exists; refusing to overwrite it."
-            exit 1
+            RELEASE_EXISTS=true
           fi
           VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
           NOTES="$(cat <<EOF
@@ -204,4 +204,10 @@ jobs:
           if [[ "$PRERELEASE" == "true" ]]; then
             ARGS+=(--prerelease)
           fi
-          gh "${ARGS[@]}"
+          if [[ "$RELEASE_EXISTS" == "true" ]]; then
+            echo "Release $TAG_NAME already exists; uploading the verified APK assets."
+            gh release upload "$TAG_NAME" "${ARGS[3]}" "${ARGS[4]}"
+            gh release edit "$TAG_NAME" --title "AutoSubHub NewApp v$VERSION_NAME (sing-box)" --notes "$NOTES"
+          else
+            gh "${ARGS[@]}"
+          fi
