@@ -1178,11 +1178,41 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     private fun reservePorts(count: Int, excluded: Int): Int {
+        val loopback = InetAddress.getByName("::1")
         repeat(80) {
             val p = allocateLoopbackPort()
-            if (p in 1024..(65535 - count + 1) && excluded !in p until (p + count)) return p
+            if (p !in 1024..(65535 - count + 1) || excluded in p until (p + count)) {
+                return@repeat
+            }
+
+            // The first free port does not prove that the following worker ports
+            // are free. Probe the entire contiguous range before starting sing-box;
+            // otherwise a later inbound (for example probe-in-04) can fail at bind.
+            val reservations = ArrayList<ServerSocket>(count)
+            val rangeAvailable = try {
+                for (port in p until (p + count)) {
+                    val socket = ServerSocket()
+                    try {
+                        socket.reuseAddress = false
+                        socket.bind(InetSocketAddress(loopback, port))
+                        reservations.add(socket)
+                    } catch (error: Exception) {
+                        socket.close()
+                        throw error
+                    }
+                }
+                true
+            } catch (_: Exception) {
+                false
+            } finally {
+                reservations.forEach { socket ->
+                    try { socket.close() } catch (_: Exception) { }
+                }
+            }
+
+            if (rangeAvailable) return p
         }
-        error("无法分配 IPv6 本地测速端口")
+        error("无法分配完整连续的 IPv6 本地测速端口范围")
     }
 
     private fun bounded(input: java.io.InputStream, max: Int): ByteArray {
