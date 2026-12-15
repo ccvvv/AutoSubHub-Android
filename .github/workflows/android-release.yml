@@ -206,7 +206,7 @@ jobs:
           fi
           if [[ "$RELEASE_EXISTS" == "true" ]]; then
             echo "Release $TAG_NAME already exists; uploading the verified APK assets."
-            gh release upload "$TAG_NAME" "${ARGS[2]}" "${ARGS[3]}"
+            gh release upload "$TAG_NAME" "${ARGS[3]}" "${ARGS[4]}"
             gh release edit "$TAG_NAME" --title "AutoSubHub NewApp v$VERSION_NAME (sing-box)" --notes "$NOTES"
           else
             gh "${ARGS[@]}"
