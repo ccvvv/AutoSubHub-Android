@@ -123,7 +123,7 @@ object SingBoxBatchConfigBuilder {
         inboundPorts.forEachIndexed { worker, port ->
             val inboundTag = "probe-in-%02d".format(worker)
             inbounds.put(JSONObject().put("type", "mixed").put("tag", inboundTag)
-                .put("listen", "127.0.0.1").put("listen_port", port))
+                .put("listen", "::1").put("listen_port", port))
             rules.put(JSONObject().put("inbound", JSONArray().put(inboundTag))
                 .put("outbound", selectorTags[worker]))
         }
@@ -134,7 +134,7 @@ object SingBoxBatchConfigBuilder {
             .put("outbounds", outbounds)
             .put("route", JSONObject().put("rules", rules).put("final", selectorTags.first()))
             .put("experimental", JSONObject().put("clash_api",
-                JSONObject().put("external_controller", "127.0.0.1:$apiPort").put("secret", secret)))
+                JSONObject().put("external_controller", "::1:$apiPort").put("secret", secret)))
         return Built(config, selectorTags, inboundPorts, apiPort, secret, finalTags, unsupported)
     }
 }
