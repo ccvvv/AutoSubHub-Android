@@ -93,7 +93,7 @@ class SingBoxCoreManager(
                 for (port in portsToWait) {
                     try {
                         Socket().use { socket ->
-                            socket.connect(InetSocketAddress("127.0.0.1", port), 300)
+                            socket.connect(InetSocketAddress("::1", port), 300)
                         }
                     } catch (error: Exception) {
                         allReady = false
