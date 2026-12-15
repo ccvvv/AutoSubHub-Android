@@ -20,6 +20,11 @@ class SingBoxBatchConfigBuilderTest {
         val config = built.config!!
         assertEquals(4, config.getJSONArray("outbounds").length())
         assertEquals(2, config.getJSONArray("inbounds").length())
+        for (i in 0 until config.getJSONArray("inbounds").length()) {
+            assertEquals("::1", config.getJSONArray("inbounds").getJSONObject(i).getString("listen"))
+        }
+        assertEquals("[::1]:19090", config.getJSONObject("experimental")
+            .getJSONObject("clash_api").getString("external_controller"))
         assertEquals(2, config.getJSONObject("route").getJSONArray("rules").length())
         val firstSelector = config.getJSONArray("outbounds").getJSONObject(2)
         assertEquals("selector", firstSelector.getString("type"))
