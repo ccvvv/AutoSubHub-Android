@@ -10,6 +10,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
@@ -417,10 +418,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         require(names.all { proxyMapsByName.containsKey(it) }) { "候选 YAML 节点无法映射到 sing-box 转换输入" }
         val namesById = ids.entries.associate { (name, id) -> id to name }
         val task = "phone-" + UUID.randomUUID().toString()
-        val apiPort = ServerSocket(0).use { it.localPort }
+        val apiPort = allocateLoopbackPort()
         val basePort = reservePorts(workers, apiPort)
         val secret = UUID.randomUUID().toString().replace("-", "")
-        val api = "http://127.0.0.1:$apiPort"
+        val api = "http://[::1]:$apiPort"
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
@@ -479,7 +480,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val selector = builtConfig?.selectorTags?.getOrNull(worker)
                             ?: "probe-selector-%02d".format(worker)
                         val proxy = if (stageLabel == "TCP") Proxy.NO_PROXY else
-                            Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
+                            Proxy(Proxy.Type.HTTP, InetSocketAddress("::1", basePort + worker))
                         while (true) {
                             val index = nextIndex.getAndIncrement()
                             if (index >= stageNames.size) break
@@ -649,7 +650,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val streamStarted = System.nanoTime()
                                 val streamPercent = (55 + streamProgress.get() * 20 / applicationPassedNames.size).coerceIn(55, 74)
                                 onProgress("正在测速:流媒体 / $name\n＊－－－－－－－－－－ $streamPercent%")
-                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", basePort + worker))
+                                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("::1", basePort + worker))
                                 val selector = builtConfig!!.selectorTags[worker]
                                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
@@ -1059,12 +1060,24 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         } finally { c.disconnect() }
     }
 
-    private fun reservePorts(count: Int, excluded: Int): Int {
-        repeat(40) {
-            val p = ServerSocket(0).use { it.localPort }
-            if (p in 1024..(65535 - count) && excluded !in p..(p + count)) return p
+    /**
+     * Allocate ports on the same IPv6 loopback interface used by sing-box.
+     * Android may apply different socket policy to IPv4 and IPv6 loopback.
+     */
+    private fun allocateLoopbackPort(): Int {
+        return ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(InetAddress.getByName("::1"), 0))
+            socket.localPort
         }
-        error("无法分配本地测速端口")
+    }
+
+    private fun reservePorts(count: Int, excluded: Int): Int {
+        repeat(80) {
+            val p = allocateLoopbackPort()
+            if (p in 1024..(65535 - count + 1) && excluded !in p until (p + count)) return p
+        }
+        error("无法分配 IPv6 本地测速端口")
     }
 
     private fun bounded(input: java.io.InputStream, max: Int): ByteArray {
