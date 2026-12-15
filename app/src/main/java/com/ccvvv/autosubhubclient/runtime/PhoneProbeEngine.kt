@@ -905,15 +905,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             socket.soTimeout = 8000
             val output = socket.getOutputStream()
             val headers = buildString {
-                append(method).append(' ').append(path).append(" HTTP/1.1\\r\\n")
-                append("Host: [::1]:").append(port).append("\\r\\n")
-                append("Authorization: Bearer ").append(secret).append("\\r\\n")
-                append("Connection: close\\r\\n")
+                append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+                append("Host: [::1]:").append(port).append("\r\n")
+                append("Authorization: Bearer ").append(secret).append("\r\n")
+                append("Connection: close\r\n")
                 if (body != null) {
-                    append("Content-Type: application/json\\r\\n")
-                    append("Content-Length: ").append(body.size).append("\\r\\n")
+                    append("Content-Type: application/json\r\n")
+                    append("Content-Length: ").append(body.size).append("\r\n")
                 }
-                append("\\r\\n")
+                append("\r\n")
             }
             output.write(headers.toByteArray(Charsets.US_ASCII))
             if (body != null) output.write(body)
