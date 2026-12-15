@@ -1060,11 +1060,45 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     private fun reservePorts(count: Int, excluded: Int): Int {
-        repeat(40) {
-            val p = ServerSocket(0).use { it.localPort }
-            if (p in 1024..(65535 - count) && excluded !in p..(p + count)) return p
+        require(count in 1..20) { "本地测速监听端口数量无效" }
+        var lastConflict: Exception? = null
+        repeat(80) {
+            val candidate = ServerSocket(0).use { it.localPort }
+            if (candidate !in 1024..(65535 - count + 1) ||
+                excluded in candidate..(candidate + count - 1)) return@repeat
+
+            // Probe the complete loopback range, not just its first port. The old
+            // implementation selected one free port and assumed the following
+            // worker ports were also free, which could make sing-box fail midway
+            // through creating its mixed inbounds.
+            val probes = ArrayList<ServerSocket>(count)
+            try {
+                for (port in candidate until (candidate + count)) {
+                    val socket = ServerSocket()
+                    socket.reuseAddress = false
+                    socket.bind(InetSocketAddress("127.0.0.1", port))
+                    probes.add(socket)
+                }
+                return candidate
+            } catch (error: Exception) {
+                lastConflict = error
+                val message = error.message.orEmpty()
+                if (error is SecurityException ||
+                    message.contains("operation not permitted", ignoreCase = true) ||
+                    message.contains("permission denied", ignoreCase = true)) {
+                    throw IllegalStateException(
+                        "Android 应用进程无法绑定本地回环测速端口；已在启动 sing-box 前检测到系统拒绝：$message",
+                        error
+                    )
+                }
+            } finally {
+                probes.forEach { runCatching { it.close() } }
+            }
         }
-        error("无法分配本地测速端口")
+        throw IllegalStateException(
+            "无法分配连续的本地测速端口；已检查 80 组候选端口，最后错误：${lastConflict?.message ?: "端口范围不可用"}",
+            lastConflict
+        )
     }
 
     private fun bounded(input: java.io.InputStream, max: Int): ByteArray {
