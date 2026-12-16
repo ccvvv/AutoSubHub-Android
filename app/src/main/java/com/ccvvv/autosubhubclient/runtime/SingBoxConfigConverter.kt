@@ -81,7 +81,13 @@ object SingBoxConfigConverter {
             }
             "vless" -> {
                 outbound.put("uuid", required(proxy, "uuid"))
-                proxy["flow"]?.toString()?.takeIf { it.isNotBlank() }?.let { outbound.put("flow", it) }
+                val flow = proxy["flow"]?.toString()?.trim().orEmpty()
+                if (flow.isNotEmpty()) {
+                    require(flow == "xtls-rprx-vision") {
+                        "sing-box 不支持 VLESS flow：$flow（仅支持 xtls-rprx-vision）"
+                    }
+                    outbound.put("flow", flow)
+                }
                 val reality = (proxy["reality-opts"] ?: proxy["reality_opts"]) as? Map<*, *>
                 val hasTls = truth(proxy["tls"]) || reality != null ||
                     proxy["servername"] != null || proxy["sni"] != null ||

@@ -117,6 +117,31 @@ class SingBoxConfigConverterTest {
         assertFalse(outbound.has("tls"))
     }
 
+    @Test fun acceptsOnlySupportedVlessVisionFlow() {
+        val converted = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "vless-vision", "type" to "vless", "server" to "example.com",
+                "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                "flow" to "xtls-rprx-vision"
+            ), 2088
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("xtls-rprx-vision", converted.getString("flow"))
+    }
+
+    @Test fun rejectsUnsupportedVlessFlowWithOriginalValueInReason() {
+        val error = runCatching {
+            SingBoxConfigConverter.convert(
+                mapOf(
+                    "name" to "vless-vision-udp443", "type" to "vless", "server" to "example.com",
+                    "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                    "flow" to "xtls-rprx-vision-udp443"
+                ), 2089
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("xtls-rprx-vision-udp443"))
+    }
+
     @Test fun convertsTrojanGrpcAndTls() {
         val converted = SingBoxConfigConverter.convert(
             mapOf(
