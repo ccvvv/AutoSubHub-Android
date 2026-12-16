@@ -67,6 +67,21 @@ class SingBoxBatchConfigBuilderTest {
         assertEquals("good", built.nodeTagsByName.keys.first())
     }
 
+    @Test fun unsupportedVlessFlowIsExcludedWithoutBlockingOtherNodes() {
+        val unsupportedFlow = mapOf(
+            "name" to "bad-flow", "type" to "vless", "server" to "example.com",
+            "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+            "flow" to "xtls-rprx-vision-udp443"
+        )
+        val built = SingBoxBatchConfigBuilder.build(
+            listOf(node("good", 8443), unsupportedFlow), 1, 19090, 20000, "secret"
+        )
+        assertEquals(listOf("good"), built.nodeTagsByName.keys.toList())
+        assertTrue(built.unsupported["bad-flow"].orEmpty().contains("xtls-rprx-vision-udp443"))
+        assertEquals(1, built.config!!.getJSONArray("outbounds").getJSONObject(0)
+            .let { built.nodeTagsByName.size })
+    }
+
     @Test fun rejectsMissingDialerProxyTarget() {
         val node = node("chained", 443).toMutableMap()
         node["dialer-proxy"] = "missing"
