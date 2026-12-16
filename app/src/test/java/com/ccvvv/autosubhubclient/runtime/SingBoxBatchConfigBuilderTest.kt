@@ -78,8 +78,7 @@ class SingBoxBatchConfigBuilderTest {
         )
         assertEquals(listOf("good"), built.nodeTagsByName.keys.toList())
         assertTrue(built.unsupported["bad-flow"].orEmpty().contains("xtls-rprx-vision-udp443"))
-        assertEquals(1, built.config!!.getJSONArray("outbounds").getJSONObject(0)
-            .let { built.nodeTagsByName.size })
+        assertEquals(2, built.config!!.getJSONArray("outbounds").length())
     }
 
     @Test fun rejectsMissingDialerProxyTarget() {
