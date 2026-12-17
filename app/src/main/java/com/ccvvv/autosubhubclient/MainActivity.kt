@@ -210,9 +210,21 @@ class MainActivity : Activity() {
                             File(filesDir, "candidate-subscriptions")
                         )
                         val manifest = JSONObject(candidate.manifestFile.readText())
+                        val poolDisplay = manifest.optJSONObject("pool_display")
                         val delta = manifest.optJSONObject("snapshot_delta")
                         val countMessage = when {
-                            delta == null -> "\n待测池节点：${candidate.candidateCount}（旧版清单未提供新增数）"
+                            poolDisplay != null -> {
+                                val passedCount = poolDisplay.optInt("passed_count", -1)
+                                val addedCount = poolDisplay.optInt("added_count", -1)
+                                val displayTotal = poolDisplay.optInt("display_total", -1)
+                                require(passedCount >= 0 && addedCount >= 0 &&
+                                    displayTotal == passedCount + addedCount &&
+                                    displayTotal <= candidate.candidateCount) {
+                                    "云端待测池显示统计不一致，拒绝显示错误数据"
+                                }
+                                "\n待测池节点：${passedCount} + ${addedCount} = ${displayTotal}"
+                            }
+                            delta == null -> "\n待测池节点：${candidate.candidateCount}（旧版清单未提供统计信息）"
                             !delta.optBoolean("baseline_available", false) ->
                                 "\n待测池节点：${candidate.candidateCount}（首次快照，新增数未知）"
                             else -> {
