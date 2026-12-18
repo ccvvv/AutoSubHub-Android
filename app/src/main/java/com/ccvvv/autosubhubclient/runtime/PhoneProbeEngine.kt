@@ -1171,7 +1171,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             check(rawUrl.isNotBlank()) { "Apple 测试配置缺少 large 下载地址" }
             val parsed = URL(rawUrl)
             check(parsed.protocol == "https" && parsed.host.equals("mensura.cdn-apple.com", true) &&
-                parsed.userInfo == null && parsed.ref == null) {
+                (parsed.port == -1 || parsed.port == 443) && parsed.userInfo == null && parsed.ref == null) {
                 "Apple large 下载地址不在允许的 HTTPS 主机范围内"
             }
             parsed
@@ -1196,7 +1196,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         ?: error("Apple 下载重定向缺少 Location")
                     val nextUrl = URL(currentUrl, location)
                     val host = nextUrl.host.lowercase()
-                    check(nextUrl.protocol == "https" && nextUrl.userInfo == null && nextUrl.ref == null &&
+                    check(nextUrl.protocol == "https" && (nextUrl.port == -1 || nextUrl.port == 443) &&
+                        nextUrl.userInfo == null && nextUrl.ref == null &&
                         (host == "mensura.cdn-apple.com" || host.endsWith(".aaplimg.com"))) {
                         "Apple 下载重定向目标不受信任：$host"
                     }
