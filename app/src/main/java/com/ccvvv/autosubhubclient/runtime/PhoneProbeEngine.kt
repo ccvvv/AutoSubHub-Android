@@ -758,7 +758,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
                     .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
                     .put("x", "https://x.com/"))
-                .put("download_url", "https://speed.cloudflare.com/__down?bytes=131072").put("max_download_bytes", 131072)
+                .put("download_url", "https://mensura.cdn-apple.com/api/v1/gm/large").put("download_config_url", "https://mensura.cdn-apple.com/api/v1/gm/config").put("download_range", "bytes=0-131071").put("max_download_bytes", 131072)
                 .put("streaming_urls", JSONObject().put("netflix", "https://www.netflix.com/title/80018499")
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
@@ -1144,25 +1144,96 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     private fun download(proxy: Proxy, expectedBytes: Long = 131072L): Long {
-        val c = URL("https://speed.cloudflare.com/__down?bytes=$expectedBytes").openConnection(proxy) as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 5000
-        c.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1"); c.setRequestProperty("Accept-Encoding", "identity")
-        try {
-            check(c.responseCode == 200) { "下载验证 HTTP " + c.responseCode }
-            val length = c.getHeaderField("Content-Length")?.toLongOrNull()
-            if (length != null) check(length >= expectedBytes) { "下载不完整：Content-Length=$length/$expectedBytes" }
-            var bytes = 0L
-            c.inputStream.use { input ->
-                val buffer = ByteArray(65536)
-                while (bytes < expectedBytes) {
-                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), expectedBytes - bytes).toInt())
-                    if (n < 0) break
-                    bytes += n
-                }
+        require(expectedBytes == 131072L) { "Apple 下载验证固定为 128 KiB" }
+        val configConnection = URL(APPLE_DOWNLOAD_CONFIG_URL).openConnection(proxy) as HttpURLConnection
+        configConnection.connectTimeout = 5000
+        configConnection.readTimeout = 5000
+        configConnection.instanceFollowRedirects = false
+        configConnection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
+        configConnection.setRequestProperty("Accept-Encoding", "identity")
+        val largeUrl = try {
+            check(configConnection.responseCode == 200) {
+                "Apple 测试配置 HTTP ${configConnection.responseCode}"
             }
-            check(bytes == expectedBytes) { "下载不完整：$bytes/$expectedBytes" }
-            return bytes
-        } finally { c.disconnect() }
+            val configLength = configConnection.getHeaderField("Content-Length")?.toLongOrNull()
+            if (configLength != null) check(configLength in 1..APPLE_CONFIG_MAX_BYTES.toLong()) {
+                "Apple 测试配置长度异常：$configLength"
+            }
+            val configBytes = configConnection.inputStream.use { bounded(it, APPLE_CONFIG_MAX_BYTES + 1) }
+            check(configBytes.isNotEmpty() && configBytes.size <= APPLE_CONFIG_MAX_BYTES) {
+                "Apple 测试配置为空或超过大小限制"
+            }
+            val config = JSONObject(String(configBytes, Charsets.UTF_8))
+            check(config.optInt("version", -1) == 1) { "Apple 测试配置版本不支持" }
+            val urls = config.optJSONObject("urls") ?: error("Apple 测试配置缺少 urls")
+            val rawUrl = urls.optString("large_https_download_url")
+                .ifBlank { urls.optString("large_download_url") }
+            check(rawUrl.isNotBlank()) { "Apple 测试配置缺少 large 下载地址" }
+            val parsed = URL(rawUrl)
+            check(parsed.protocol == "https" && parsed.host.equals("mensura.cdn-apple.com", true) &&
+                parsed.userInfo == null && parsed.ref == null) {
+                "Apple large 下载地址不在允许的 HTTPS 主机范围内"
+            }
+            parsed
+        } finally {
+            configConnection.disconnect()
+        }
+
+        var currentUrl = largeUrl
+        repeat(6) { redirectCount ->
+            val connection = currentUrl.openConnection(proxy) as HttpURLConnection
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.setRequestProperty("Range", "bytes=0-${expectedBytes - 1}")
+            try {
+                val status = connection.responseCode
+                if (status in REDIRECTS) {
+                    check(redirectCount < 5) { "Apple 下载重定向次数过多" }
+                    val location = connection.getHeaderField("Location")
+                        ?: error("Apple 下载重定向缺少 Location")
+                    val nextUrl = URL(currentUrl, location)
+                    val host = nextUrl.host.lowercase()
+                    check(nextUrl.protocol == "https" && nextUrl.userInfo == null && nextUrl.ref == null &&
+                        (host == "mensura.cdn-apple.com" || host.endsWith(".aaplimg.com"))) {
+                        "Apple 下载重定向目标不受信任：$host"
+                    }
+                    currentUrl = nextUrl
+                    return@repeat
+                }
+                check(status == 206) {
+                    "Apple 下载服务器不支持精确 Range 请求（HTTP $status），拒绝读取大文件"
+                }
+                val contentRange = connection.getHeaderField("Content-Range").orEmpty()
+                val rangeMatch = Regex("^bytes 0-(\\d+)/(\\d+)$").matchEntire(contentRange)
+                    ?: error("Apple 下载 Content-Range 无效：$contentRange")
+                val returnedEnd = rangeMatch.groupValues[1].toLong()
+                val totalLength = rangeMatch.groupValues[2].toLong()
+                check(returnedEnd == expectedBytes - 1 && totalLength > returnedEnd) {
+                    "Apple 下载范围不匹配：$contentRange"
+                }
+                val contentLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
+                if (contentLength != null) check(contentLength == expectedBytes) {
+                    "Apple 下载响应长度异常：$contentLength/$expectedBytes"
+                }
+                var bytes = 0L
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(16384)
+                    while (bytes < expectedBytes) {
+                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), expectedBytes - bytes).toInt())
+                        if (count < 0) break
+                        if (count > 0) bytes += count
+                    }
+                }
+                check(bytes == expectedBytes) { "Apple 下载不完整：$bytes/$expectedBytes" }
+                return bytes
+            } finally {
+                connection.disconnect()
+            }
+        }
+        error("Apple 下载重定向未能完成")
     }
 
     /**
@@ -1264,6 +1335,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val APPLE_DOWNLOAD_CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
+        private const val APPLE_CONFIG_MAX_BYTES = 64 * 1024
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
