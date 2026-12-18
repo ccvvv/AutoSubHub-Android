@@ -703,40 +703,38 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
 
-            // Stage 5: 128 KiB bounded download verification is the final gate.
-            runBatchStage(streamingPassedNames, "128 KiB下载验证", 75, 100, "download_stage") { name, selector, proxy, row, stageTimes ->
+            // Stage 5: Apple networkQuality small endpoint connectivity check is the final gate.
+            runBatchStage(streamingPassedNames, "Apple small接口验证", 75, 100, "apple_small_stage") { name, selector, proxy, row, stageTimes ->
                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val stageStart = System.nanoTime()
-                val transferBytes = 131072L
-                row.put("download_probe_bytes", transferBytes)
-                val downloadResult = try {
+                val probeResult = try {
                     var attempts = 1
                     var firstFailure: Exception? = null
-                    val transfer = try { download(proxy, transferBytes) }
+                    val bytes = try { download(proxy) }
                     catch (first: Exception) {
                         val firstStatus = classifyProbeException(first)
                         if (!PhoneProbeRetryPolicy.shouldRetry(firstStatus)) throw first
                         firstFailure = first
                         attempts = 2
                         Thread.sleep(350)
-                        try { download(proxy, transferBytes) } catch (second: Exception) { second.addSuppressed(first); throw second }
+                        try { download(proxy) } catch (second: Exception) { second.addSuppressed(first); throw second }
                     }
-                    val bytes = transfer
-                    row.put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                    val result = JSONObject().put("status", "passed").put("downloaded_bytes", bytes).put("expected_download_bytes", transferBytes)
-                        .put("attempt_count", attempts)
+                    row.put("apple_small_response_bytes", bytes)
+                    val result = JSONObject().put("status", "passed").put("response_bytes", bytes)
+                        .put("endpoint", APPLE_DOWNLOAD_SMALL_URL).put("attempt_count", attempts)
                     firstFailure?.let { result.put("retry_reason", classifyProbeException(it)) }
                     result
                 } catch (e: Exception) {
                     JSONObject().put("status", classifyProbeException(e)).put("error_type", e.javaClass.simpleName).put("error_message", e.message.orEmpty().take(500))
                 }
-                stageTimes.put("download_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
-                row.put("download_check", downloadResult)
-                val downloadGate = PhoneProbeStagePolicy.downloadGate(downloadResult.optString("status"), null, 0L)
-                row.put("download_gate", JSONObject().put("required_bytes", transferBytes)
-                    .put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                row.put("status", if (downloadGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
-                if (downloadGate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "download")
+                stageTimes.put("apple_small_total_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
+                row.put("apple_small_check", probeResult).put("download_check", probeResult)
+                val gate = PhoneProbeStagePolicy.downloadGate(probeResult.optString("status"), null, 0L)
+                row.put("apple_small_gate", JSONObject().put("required_http_status", 200).put("required_non_empty_body", true)
+                    .put("status", if (gate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                row.put("download_gate", JSONObject().put("status", if (gate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
+                row.put("status", if (gate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed")
+                if (gate != PhoneProbeStagePolicy.Gate.PASSED) row.put("failure_stage", "apple_small")
             }
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
@@ -749,8 +747,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", 0).put("download_speed_gate_enabled", false).put("download_probe_bytes", 131072)
-                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_128k"))
+                .put("workers", workers).put("min_speed_bps", 0).put("download_speed_gate_enabled", false)
+                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("apple_small"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
@@ -758,7 +756,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("github", "https://github.com/").put("wikipedia", "https://www.wikipedia.org/")
                     .put("discord", "https://discord.com/").put("reddit", "https://www.reddit.com/")
                     .put("x", "https://x.com/"))
-                .put("download_url", "https://mensura.cdn-apple.com/api/v1/gm/large").put("download_config_url", "https://mensura.cdn-apple.com/api/v1/gm/config").put("download_range", "bytes=0-131071").put("max_download_bytes", 131072)
+                .put("download_url", "https://mensura.cdn-apple.com/api/v1/gm/small").put("download_config_url", "https://mensura.cdn-apple.com/api/v1/gm/config").put("download_probe_type", "apple_networkquality_small").put("max_response_bytes", APPLE_SMALL_MAX_BYTES)
                 .put("streaming_urls", JSONObject().put("netflix", "https://www.netflix.com/title/80018499")
                     .put("youtube_premium", "https://www.youtube.com/premium").put("disney_plus", "https://www.disneyplus.com/")
                     .put("bilibili", "https://api.bilibili.com/x/web-interface/nav").put("spotify", "https://open.spotify.com/").put("tiktok", "https://www.tiktok.com/"))
@@ -1143,15 +1141,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    private fun download(proxy: Proxy, expectedBytes: Long = 131072L): Long {
-        require(expectedBytes == 131072L) { "Apple 下载验证固定为 128 KiB" }
+    private fun download(proxy: Proxy): Long {
         val configConnection = URL(APPLE_DOWNLOAD_CONFIG_URL).openConnection(proxy) as HttpURLConnection
         configConnection.connectTimeout = 5000
         configConnection.readTimeout = 5000
         configConnection.instanceFollowRedirects = false
         configConnection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
         configConnection.setRequestProperty("Accept-Encoding", "identity")
-        val largeUrl = try {
+        val smallUrl = try {
             check(configConnection.responseCode == 200) {
                 "Apple 测试配置 HTTP ${configConnection.responseCode}"
             }
@@ -1166,20 +1163,20 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val config = JSONObject(String(configBytes, Charsets.UTF_8))
             check(config.optInt("version", -1) == 1) { "Apple 测试配置版本不支持" }
             val urls = config.optJSONObject("urls") ?: error("Apple 测试配置缺少 urls")
-            val rawUrl = urls.optString("large_https_download_url")
-                .ifBlank { urls.optString("large_download_url") }
-            check(rawUrl.isNotBlank()) { "Apple 测试配置缺少 large 下载地址" }
+            val rawUrl = urls.optString("small_https_download_url")
+                .ifBlank { urls.optString("small_download_url") }
+            check(rawUrl.isNotBlank()) { "Apple 测试配置缺少 small 下载地址" }
             val parsed = URL(rawUrl)
             check(parsed.protocol == "https" && parsed.host.equals("mensura.cdn-apple.com", true) &&
                 (parsed.port == -1 || parsed.port == 443) && parsed.userInfo == null && parsed.ref == null) {
-                "Apple large 下载地址不在允许的 HTTPS 主机范围内"
+                "Apple small 下载地址不在允许的 HTTPS 主机范围内"
             }
             parsed
         } finally {
             configConnection.disconnect()
         }
 
-        var currentUrl = largeUrl
+        var currentUrl = smallUrl
         repeat(6) { redirectCount ->
             val connection = currentUrl.openConnection(proxy) as HttpURLConnection
             connection.connectTimeout = 5000
@@ -1187,54 +1184,37 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
             connection.setRequestProperty("Accept-Encoding", "identity")
-            connection.setRequestProperty("Range", "bytes=0-${expectedBytes - 1}")
             try {
                 val status = connection.responseCode
                 if (status in REDIRECTS) {
-                    check(redirectCount < 5) { "Apple 下载重定向次数过多" }
+                    check(redirectCount < 5) { "Apple small 接口重定向次数过多" }
                     val location = connection.getHeaderField("Location")
-                        ?: error("Apple 下载重定向缺少 Location")
+                        ?: error("Apple small 接口重定向缺少 Location")
                     val nextUrl = URL(currentUrl, location)
                     val host = nextUrl.host.lowercase()
                     check(nextUrl.protocol == "https" && (nextUrl.port == -1 || nextUrl.port == 443) &&
                         nextUrl.userInfo == null && nextUrl.ref == null &&
                         (host == "mensura.cdn-apple.com" || host.endsWith(".aaplimg.com"))) {
-                        "Apple 下载重定向目标不受信任：$host"
+                        "Apple small 接口重定向目标不受信任：$host"
                     }
                     currentUrl = nextUrl
                     return@repeat
                 }
-                check(status == 206) {
-                    "Apple 下载服务器不支持精确 Range 请求（HTTP $status），拒绝读取大文件"
-                }
-                val contentRange = connection.getHeaderField("Content-Range").orEmpty()
-                val rangeMatch = Regex("^bytes 0-(\\d+)/(\\d+)$").matchEntire(contentRange)
-                    ?: error("Apple 下载 Content-Range 无效：$contentRange")
-                val returnedEnd = rangeMatch.groupValues[1].toLong()
-                val totalLength = rangeMatch.groupValues[2].toLong()
-                check(returnedEnd == expectedBytes - 1 && totalLength > returnedEnd) {
-                    "Apple 下载范围不匹配：$contentRange"
-                }
+                check(status == 200) { "Apple small 接口 HTTP $status" }
                 val contentLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
-                if (contentLength != null) check(contentLength == expectedBytes) {
-                    "Apple 下载响应长度异常：$contentLength/$expectedBytes"
+                if (contentLength != null) check(contentLength in 1..APPLE_SMALL_MAX_BYTES.toLong()) {
+                    "Apple small 响应长度异常：$contentLength"
                 }
-                var bytes = 0L
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(16384)
-                    while (bytes < expectedBytes) {
-                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), expectedBytes - bytes).toInt())
-                        if (count < 0) break
-                        if (count > 0) bytes += count
-                    }
+                val body = connection.inputStream.use { bounded(it, APPLE_SMALL_MAX_BYTES + 1) }
+                check(body.isNotEmpty() && body.size <= APPLE_SMALL_MAX_BYTES) {
+                    "Apple small 响应为空或超过大小限制"
                 }
-                check(bytes == expectedBytes) { "Apple 下载不完整：$bytes/$expectedBytes" }
-                return bytes
+                return body.size.toLong()
             } finally {
                 connection.disconnect()
             }
         }
-        error("Apple 下载重定向未能完成")
+        error("Apple small 接口重定向未能完成")
     }
 
     /**
@@ -1337,7 +1317,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val APPLE_DOWNLOAD_CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
+        private const val APPLE_DOWNLOAD_SMALL_URL = "https://mensura.cdn-apple.com/api/v1/gm/small"
         private const val APPLE_CONFIG_MAX_BYTES = 64 * 1024
+        private const val APPLE_SMALL_MAX_BYTES = 64 * 1024
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
