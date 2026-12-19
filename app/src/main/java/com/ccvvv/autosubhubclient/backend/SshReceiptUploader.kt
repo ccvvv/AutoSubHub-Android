@@ -110,9 +110,17 @@ class SshReceiptUploader(
                 git.fetch().setRemote("origin").setTransportConfigCallback(callback).call()
                 val remoteHead = git.repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
                     ?: error("远端回执分支不存在")
-                val merge = git.merge().include(remoteHead)
-                    .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY).call()
-                require(merge.mergeStatus.isSuccessful) { "回执分支发生分歧，已停止上传" }
+                val localHead = git.repository.resolve(Constants.HEAD)
+                    ?: error("本地回执分支没有提交")
+                val walk = org.eclipse.jgit.revwalk.RevWalk(git.repository)
+                val remoteIsAncestor = walk.use {
+                    it.isMergedInto(it.parseCommit(remoteHead), it.parseCommit(localHead))
+                }
+                if (!remoteIsAncestor) {
+                    val merge = git.merge().include(remoteHead)
+                        .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY).call()
+                    require(merge.mergeStatus.isSuccessful) { "回执分支发生分歧，已停止上传" }
+                }
                 recordStage("同步本地 Git 工作目录")
             }
             val repository = git.repository
