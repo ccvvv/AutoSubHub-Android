@@ -729,7 +729,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "本地回执管理（选择上传 / 清理）"
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, LocalReceiptManagerActivity::class.java))
+                startActivityForResult(Intent(this@MainActivity, LocalReceiptManagerActivity::class.java), 4108)
             }
         })
 
@@ -832,5 +832,15 @@ class MainActivity : Activity() {
         private const val MIN_TCP_PROBE_CONCURRENCY = 1
         private const val MAX_TCP_PROBE_CONCURRENCY = 300
         private const val DEFAULT_PROBE_CONCURRENCY = 20
+    }
+
+    @Deprecated("Legacy activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4108 && resultCode == RESULT_OK) {
+            data?.getStringExtra("receipt_upload_log")?.takeIf { it.isNotBlank() }?.let {
+                runtimeLogAppender?.invoke(it.trimEnd())
+            }
+        }
     }
 }
