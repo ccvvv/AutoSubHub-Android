@@ -87,35 +87,56 @@ class SshReceiptUploader(
             .setPreferredAuthentications("publickey")
             .build(null)
         val remote = "ssh://git@ssh.github.com:443/$owner/$repoName.git"
-        val tempRoot = File(filesDir, "upload-work").apply { check(isDirectory || mkdirs()) }
-        val work = File(tempRoot, UUID.randomUUID().toString())
+        // A single app-private working copy survives uploads and app restarts.
+        val work = File(filesDir, "probe-receipts-work")
         var git: Git? = null
         var stage = "准备 Git 工作目录"
         try {
-            stage = "SSH 克隆 published-subscriptions 分支"
-            git = Git.cloneRepository().setURI(remote).setDirectory(work)
-                .setBranch(FIXED_DATA_BRANCH).setDepth(1)
-                .setTransportConfigCallback { transport ->
-                    if (transport is SshTransport) transport.sshSessionFactory = factory
-                }.call()
-            recordStage("SSH 浅克隆")
-            stage = "检查远端是否已有未处理回执"
+            val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
+                if (transport is SshTransport) transport.sshSessionFactory = factory
+            }
+            if (!work.exists()) {
+                stage = "首次 SSH 克隆 probe-receipts 分支"
+                git = Git.cloneRepository().setURI(remote).setDirectory(work)
+                    .setBranch("refs/heads/$RECEIPT_BRANCH").setDepth(1)
+                    .setTransportConfigCallback(callback).call()
+                recordStage("首次 SSH 浅克隆")
+            } else {
+                stage = "检查本地回执工作目录"
+                git = Git.open(work)
+                require(git.repository.branch == RECEIPT_BRANCH) { "本地回执分支异常，已停止上传" }
+                require(git.status().call().isClean) { "本地回执工作目录有未提交修改，已停止上传" }
+                stage = "同步远端回执分支"
+                git.fetch().setRemote("origin").setTransportConfigCallback(callback).call()
+                val remoteHead = git.repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
+                    ?: error("远端回执分支不存在")
+                val merge = git.merge().include(remoteHead)
+                    .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY).call()
+                require(merge.mergeStatus.isSuccessful) { "回执分支发生分歧，已停止上传" }
+                recordStage("同步本地 Git 工作目录")
+            }
             val repository = git.repository
             val receiptPath = File(work, "receipts/latest.json")
             val candidatePath = File(work, "receipts/candidate.yaml")
             val manifestPath = File(work, "receipts/manifest.json")
             val remoteExisting = listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
             var acceptedCommitSha: String? = null
-            if (remoteExisting) {
-                // Protect an unprocessed receipt from being overwritten. An identical
-                // pending bundle is already uploaded; its existing cloud workflow owns it.
-                val same = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
-                    receiptPath.readBytes().contentEquals(receiptBytes) &&
-                    candidatePath.readBytes().contentEquals(candidateBytes) &&
-                    manifestPath.readBytes().contentEquals(manifestBytes)
-                require(same) { "数据分支已有尚未处理的回执；为防止覆盖新回执，本次上传已停止" }
-                acceptedCommitSha = repository.resolve(Constants.HEAD)?.name
-            } else {
+            val same = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
+                receiptPath.readBytes().contentEquals(receiptBytes) &&
+                candidatePath.readBytes().contentEquals(candidateBytes) &&
+                manifestPath.readBytes().contentEquals(manifestBytes)
+            if (remoteExisting && !same) {
+                // Never replace an unprocessed receipt. The durable ledger is on
+                // published-subscriptions, not on the phone-owned branch.
+                require(receiptPath.isFile && candidatePath.isFile && manifestPath.isFile) {
+                    "回执分支存在不完整文件，请先检查"
+                }
+                val status = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptPath)
+                require(status.status == "processed" && status.verified) {
+                    "上一份回执尚未确认云端处理，暂不覆盖"
+                }
+            }
+            if (!same) {
                 receiptPath.parentFile?.mkdirs()
                 receiptPath.writeBytes(receiptBytes)
                 candidatePath.writeBytes(candidateBytes)
@@ -128,9 +149,10 @@ class SshReceiptUploader(
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
                 recordStage("本地写入与提交")
-                stage = "SSH 推送 published-subscriptions 分支"
+            }
+                stage = "SSH 推送 probe-receipts 分支"
                 val pushResults = git.push().setRemote("origin")
-                    .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$FIXED_DATA_BRANCH:refs/heads/$FIXED_DATA_BRANCH"))
+                    .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
                     .setTransportConfigCallback { transport ->
                         if (transport is SshTransport) transport.sshSessionFactory = factory
                     }.call()
@@ -145,7 +167,6 @@ class SshReceiptUploader(
                 }) { "GitHub 未确认远端分支已接受本次回执提交" }
                 acceptedCommitSha = expectedCommit
                 recordStage("SSH 推送")
-            }
             // Push acceptance is the upload confirmation. Cloud validation and
             // processing are tracked separately by the existing processed ledger.
             val commitSha = acceptedCommitSha ?: error("无法确认上传提交")
@@ -158,7 +179,7 @@ class SshReceiptUploader(
         } finally {
             git?.close()
             factory.close()
-            work.deleteRecursively()
+            // Keep the working copy and any unpushed commit for retry.
         }
     }
 
