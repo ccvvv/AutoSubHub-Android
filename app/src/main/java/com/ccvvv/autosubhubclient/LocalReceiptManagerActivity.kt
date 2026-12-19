@@ -21,6 +21,12 @@ class LocalReceiptManagerActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var list: LinearLayout
     private var pendingExportDir: File? = null
+    private val uploadLogs = StringBuilder()
+
+    private fun recordUploadLog(message: String) {
+        uploadLogs.append(message).append('\n')
+        setResult(RESULT_OK, Intent().putExtra("receipt_upload_log", uploadLogs.toString()))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,9 +92,10 @@ class LocalReceiptManagerActivity : Activity() {
                                 .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
                             val uploadResult = SshReceiptUploader(config, filesDir).upload(receipt)
                             runOnUiThread {
-                                val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("；") {
-                                    "${it.key} ${it.value}ms"
+                                val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
+                                    "${it.key}：${it.value}ms"
                                 }
+                                recordUploadLog("回执上传成功：${uploadResult.receiptId}\n提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待处理")
                                 Toast.makeText(
                                     this@LocalReceiptManagerActivity,
                                     "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary",
@@ -98,6 +105,7 @@ class LocalReceiptManagerActivity : Activity() {
                             }
                         } catch (e: Exception) {
                             runOnUiThread {
+                                recordUploadLog("回执上传失败：${e.message ?: e.javaClass.simpleName}")
                                 Toast.makeText(this@LocalReceiptManagerActivity, "上传失败：${e.message}", Toast.LENGTH_LONG).show()
                                 isEnabled = true
                             }
