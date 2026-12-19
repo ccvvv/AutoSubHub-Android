@@ -184,10 +184,13 @@ class SshReceiptUploader(
                     }.call()
                 stage = "解析 GitHub 推送确认结果"
                 val updates = pushResults.flatMap { it.remoteUpdates }
+                val expectedCommit = git.repository.resolve(Constants.HEAD)?.name
+                    ?: error("无法读取待推送提交")
                 require(updates.isNotEmpty() && updates.all {
-                    it.status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.OK ||
-                        it.status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.UP_TO_DATE
-                }) { "GitHub 未确认 published-subscriptions 分支推送成功" }
+                    (it.status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.OK ||
+                        it.status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.UP_TO_DATE) &&
+                        it.newObjectId?.name == expectedCommit
+                }) { "GitHub 未确认远端分支已接受本次回执提交" }
                 recordStage("SSH 推送")
             }
             stage = "读取并核验上传提交"
