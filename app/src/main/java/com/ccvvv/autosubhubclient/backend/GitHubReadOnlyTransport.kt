@@ -221,7 +221,7 @@ class GitHubReadOnlyTransport(
         val (owner, repository) = config.ownerAndRepository
         val root = "https://raw.githubusercontent.com/$owner/$repository/${config.dataBranch}/receipts"
         val processed = requestOptional("$root/processed/$digest.json", GITHUB_RAW)
-        val pending = requestOptional("$root/latest.json", GITHUB_RAW)
+        val pending = requestOptional("https://raw.githubusercontent.com/$owner/$repository/$RECEIPT_BRANCH/receipts/latest.json", GITHUB_RAW)
         val current = ReceiptStatusVerifier.verify(localBytes, pending, processed)
         if (current.verified) return current
 
