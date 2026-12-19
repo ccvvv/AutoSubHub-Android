@@ -1,22 +1,17 @@
 package com.ccvvv.autosubhubclient.backend
 
 import org.eclipse.jgit.api.Git
-import com.ccvvv.autosubhubclient.backend.NodeIdentity
 import org.eclipse.jgit.lib.Constants
-import org.eclipse.jgit.revwalk.RevWalk
-import org.eclipse.jgit.treewalk.TreeWalk
 import org.eclipse.jgit.transport.SshTransport
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory
 import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Uploads an already completed receipt to the single authoritative data branch.
- * A successful push is verified by the accepted remote commit ID and the exact local
- * Git tree/blob contents. Git object IDs are content-addressed, so a second SSH fetch
- * is unnecessary. This class never starts or repeats a probe.
+ * Uploads the three local receipt files to the authoritative data branch over SSH.
+ * Phone-side business validation is intentionally delegated to the cloud workflow.
+ * This class never starts or repeats a probe and never deletes local receipt files.
  */
 class SshReceiptUploader(
     private val config: BackendConfig,
@@ -46,62 +41,13 @@ class SshReceiptUploader(
         val manifestFile = File(taskDir, "receipt.manifest.json")
         require(candidateFile.isFile && manifestFile.isFile) { "回执缺少候选订阅或 manifest 快照" }
 
+        // Only read the upload payload. Schema, hash, node identity, and result
+        // validation are performed by finalize_phone_receipt.py in the cloud.
         val receiptBytes = receiptFile.readBytes()
-        val remoteReceiptStatus = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptFile)
-        recordStage("远端状态检查")
-        require(!(remoteReceiptStatus.status == "processed" && remoteReceiptStatus.verified)) {
-            "GitHub 已确认这份回执处理完成（SHA256=${remoteReceiptStatus.receiptSha256}）；禁止重复上传"
-        }
         val candidateBytes = candidateFile.readBytes()
         val manifestBytes = manifestFile.readBytes()
-        require(receiptBytes.isNotEmpty() && candidateBytes.isNotEmpty() && manifestBytes.isNotEmpty())
-        val receipt = org.json.JSONObject(String(receiptBytes, Charsets.UTF_8))
-        val manifest = org.json.JSONObject(String(manifestBytes, Charsets.UTF_8))
-        require(receipt.optInt("schema_version") in setOf(1, 2) && receipt.optString("status") == "completed") {
-            "只有完整完成的测速回执可以上传"
-        }
-        val candidateHash = sha256(candidateBytes)
-        require(receipt.optString("candidate_sha256").equals(candidateHash, true) &&
-            manifest.optString("candidate_sha256").equals(candidateHash, true)) {
-            "回执、候选订阅和 manifest 的 SHA-256 不一致"
-        }
-        val candidateCommit = receipt.optString("candidate_commit")
-        require(candidateCommit.matches(Regex("(?i)^[a-f0-9]{40}$"))) { "候选 commit 无效" }
-        val commits = receipt.optJSONArray("candidate_commits") ?: error("缺少 candidate_commits")
-        require(commits.length() > 0 && commits.getString(commits.length() - 1) == candidateCommit) {
-            "candidate_commits 与 candidate_commit 不匹配"
-        }
-        val nodes = manifest.getJSONArray("nodes")
-        NodeIdentity.validateManifest(manifest)
-        val results = receipt.getJSONArray("results")
-        require(receipt.optInt("queue_candidate_count") == nodes.length() &&
-            receipt.optInt("receipt_candidate_count") == nodes.length() &&
-            results.length() == nodes.length()) { "回执没有覆盖全部候选节点，拒绝推进队列" }
+        val receiptId = UUID.randomUUID().toString()
 
-        // Preserve the backend-generated full SHA-256 IDs and verify complete result coverage.
-        val manifestNames = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("name") }
-        val nodeIds = (0 until nodes.length()).map { nodes.getJSONObject(it).getString("node_id") }
-        val resultIds = (0 until results.length()).map { results.getJSONObject(it).getString("node_id") }
-        val resultStatuses = (0 until results.length()).map { results.getJSONObject(it).getString("status") }
-        val allowedStatuses = setOf(
-            "passed", "failed", "temporarily_failed", "service_restricted",
-            "test_error", "insufficient_data", "confirmed_dead"
-        )
-        require(manifestNames.all { it.isNotBlank() } &&
-            manifestNames.size == manifestNames.toSet().size &&
-            nodeIds.size == nodeIds.toSet().size &&
-            resultIds.size == resultIds.toSet().size && resultIds.toSet() == nodeIds.toSet()) {
-            "manifest 和测速结果节点映射不完整或重复"
-        }
-        require(resultStatuses.all { it in allowedStatuses }) {
-            "回执包含未知节点状态，拒绝上传"
-        }
-        recordStage("本地回执校验")
-
-        // Upload every complete receipt regardless of node outcomes. Auto treats
-        // only an explicit confirmed_dead result as a removal instruction.
-
-        val receiptId = receipt.optString("task_id").ifBlank { UUID.randomUUID().toString() }
         val (owner, repoName) = config.ownerAndRepository
         val sshDir = File(filesDir, "ssh").apply { check(isDirectory || mkdirs()) }
         val keyInfo = SshDeployKeyManager(filesDir).getOrCreate()
@@ -157,12 +103,16 @@ class SshReceiptUploader(
             val candidatePath = File(work, "receipts/candidate.yaml")
             val manifestPath = File(work, "receipts/manifest.json")
             val remoteExisting = listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
+            var acceptedCommitSha: String? = null
             if (remoteExisting) {
+                // Protect an unprocessed receipt from being overwritten. An identical
+                // pending bundle is already uploaded; its existing cloud workflow owns it.
                 val same = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
                     receiptPath.readBytes().contentEquals(receiptBytes) &&
                     candidatePath.readBytes().contentEquals(candidateBytes) &&
                     manifestPath.readBytes().contentEquals(manifestBytes)
                 require(same) { "数据分支已有尚未处理的回执；为防止覆盖新回执，本次上传已停止" }
+                acceptedCommitSha = repository.resolve(Constants.HEAD)?.name
             } else {
                 receiptPath.parentFile?.mkdirs()
                 receiptPath.writeBytes(receiptBytes)
@@ -191,28 +141,12 @@ class SshReceiptUploader(
                         it.status == org.eclipse.jgit.transport.RemoteRefUpdate.Status.UP_TO_DATE) &&
                         it.newObjectId?.name == expectedCommit
                 }) { "GitHub 未确认远端分支已接受本次回执提交" }
+                acceptedCommitSha = expectedCommit
                 recordStage("SSH 推送")
             }
-            stage = "读取并核验上传提交"
-            val uploadedCommit = repository.resolve(Constants.HEAD) ?: error("无法读取本地上传提交")
-            val verified = RevWalk(repository).use { walk ->
-                val uploaded = walk.parseCommit(uploadedCommit)
-                fun blob(path: String): ByteArray {
-                    val tree = TreeWalk.forPath(repository, path, uploaded.tree)
-                        ?: error("上传提交缺少文件：$path")
-                    tree.use { return repository.open(tree.getObjectId(0)).bytes }
-                }
-                blob("receipts/latest.json").contentEquals(receiptBytes) &&
-                    blob("receipts/candidate.yaml").contentEquals(candidateBytes) &&
-                    blob("receipts/manifest.json").contentEquals(manifestBytes)
-            }
-            check(verified) { "上传提交内容核验失败；本地文件已保留" }
-            // The successful push response identifies the accepted commit. Its SHA
-            // commits to the tree and all three exact blob IDs; fetching the same
-            // branch again only to re-read those bytes adds another SSH round trip.
-            // If the branch already held the identical pending bundle, the shallow
-            // clone above supplied the matching content and no push was necessary.
-            recordStage("提交内容核验")
+            // Push acceptance is the upload confirmation. Cloud validation and
+            // processing are tracked separately by the existing processed ledger.
+            val commitSha = acceptedCommitSha ?: error("无法确认上传提交")
             // Upload confirmation is not cloud processing confirmation. Keep all local
             // receipt bytes until a later refresh verifies the immutable processed record.
             val commitSha = uploadedCommit.name
@@ -227,6 +161,4 @@ class SshReceiptUploader(
         }
     }
 
-    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-        .digest(bytes).joinToString("") { "%02x".format(it) }
 }
