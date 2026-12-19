@@ -125,6 +125,10 @@ class SshReceiptUploader(
                 receiptPath.readBytes().contentEquals(receiptBytes) &&
                 candidatePath.readBytes().contentEquals(candidateBytes) &&
                 manifestPath.readBytes().contentEquals(manifestBytes)
+            val remoteHead = repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
+            require(repository.resolve(Constants.HEAD) == remoteHead || same) {
+                "本地存在尚未推送的回执，请先重试该回执"
+            }
             if (remoteExisting && !same) {
                 // Never replace an unprocessed receipt. The durable ledger is on
                 // published-subscriptions, not on the phone-owned branch.
