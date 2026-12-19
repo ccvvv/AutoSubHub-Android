@@ -46,7 +46,9 @@ class SshReceiptUploader(
         val receiptBytes = receiptFile.readBytes()
         val candidateBytes = candidateFile.readBytes()
         val manifestBytes = manifestFile.readBytes()
-        val receiptId = UUID.randomUUID().toString()
+        val receiptId = runCatching {
+            org.json.JSONObject(String(receiptBytes, Charsets.UTF_8)).optString("task_id")
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
 
         val (owner, repoName) = config.ownerAndRepository
         val sshDir = File(filesDir, "ssh").apply { check(isDirectory || mkdirs()) }
