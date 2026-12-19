@@ -95,12 +95,21 @@ class LocalReceiptManagerActivity : Activity() {
                                 val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
                                     "${it.key}：${it.value}ms"
                                 }
-                                recordUploadLog("回执上传成功：${uploadResult.receiptId}\n提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待处理")
-                                Toast.makeText(
-                                    this@LocalReceiptManagerActivity,
-                                    "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary",
-                                    Toast.LENGTH_LONG
-                                ).show()
+                                if (uploadResult.disposition == SshReceiptUploader.UploadDisposition.ALREADY_EXISTS) {
+                                    recordUploadLog("回执已存在，无需重复上传：${uploadResult.receiptId}\n远端提交：${uploadResult.commit}\n本次未执行 SSH push\n检查耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：请通过「核验 GitHub 状态」单独确认")
+                                    Toast.makeText(
+                                        this@LocalReceiptManagerActivity,
+                                        "回执已存在，无需重复上传。未执行 SSH push。",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    recordUploadLog("回执上传成功：${uploadResult.receiptId}\n提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待处理")
+                                    Toast.makeText(
+                                        this@LocalReceiptManagerActivity,
+                                        "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                                 render()
                             }
                         } catch (e: Exception) {
