@@ -149,7 +149,6 @@ class SshReceiptUploader(
             val commitSha = acceptedCommitSha ?: error("无法确认上传提交")
             // Upload confirmation is not cloud processing confirmation. Keep all local
             // receipt bytes until a later refresh verifies the immutable processed record.
-            val commitSha = uploadedCommit.name
             val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
             return UploadResult(commitSha, receiptId, 0, stageTimings.toMap(), totalMs)
         } catch (error: Exception) {
