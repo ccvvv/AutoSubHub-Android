@@ -84,9 +84,16 @@ class LocalReceiptManagerActivity : Activity() {
                         try {
                             val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
                                 .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
-                            SshReceiptUploader(config, filesDir).upload(receipt)
+                            val uploadResult = SshReceiptUploader(config, filesDir).upload(receipt)
                             runOnUiThread {
-                                Toast.makeText(this@LocalReceiptManagerActivity, "上传并远端内容核验成功；本地保留，等待云端处理", Toast.LENGTH_LONG).show()
+                                val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("；") {
+                                    "${it.key} ${it.value}ms"
+                                }
+                                Toast.makeText(
+                                    this@LocalReceiptManagerActivity,
+                                    "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary",
+                                    Toast.LENGTH_LONG
+                                ).show()
                                 render()
                             }
                         } catch (e: Exception) {
