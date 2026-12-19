@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 
 const val CURRENT_BACKEND_CONTRACT_VERSION = 1
 const val FIXED_DATA_BRANCH = "published-subscriptions"
+const val RECEIPT_BRANCH = "probe-receipts"
 
 data class BackendConfig(
     val repositoryUrl: String,
