@@ -22,7 +22,8 @@ class SshReceiptUploader(
         val receiptId: String,
         val deletedLocalFiles: Int,
         val stageTimingsMs: Map<String, Long>,
-        val totalMs: Long
+        val totalMs: Long,
+        val alreadyExists: Boolean
     )
 
     fun upload(receiptFile: File): UploadResult {
@@ -134,8 +135,22 @@ class SshReceiptUploader(
                 candidatePath.readBytes().contentEquals(candidateBytes) &&
                 manifestPath.readBytes().contentEquals(manifestBytes)
             val remoteHead = repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
-            require(repository.resolve(Constants.HEAD) == remoteHead || same) {
+            val localHead = repository.resolve(Constants.HEAD)
+            require(localHead == remoteHead || same) {
                 "本地存在尚未推送的回执，请先重试该回执"
+            }
+            // If the fetched remote and local branch are already aligned and all
+            // three payload files match, this is a true duplicate: do not push.
+            // If localHead is ahead of remoteHead, retain the push path to retry
+            // a previously-created commit that did not reach GitHub.
+            if (same && localHead == remoteHead) {
+                recordStage("远端回执重复检查")
+                val existingCommit = remoteHead?.name ?: error("无法读取远端回执提交")
+                val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
+                return UploadResult(
+                    existingCommit, receiptId, 0, stageTimings.toMap(), totalMs,
+                    alreadyExists = true
+                )
             }
             if (remoteExisting && !same) {
                 // Never replace an unprocessed receipt. The durable ledger is on
@@ -185,7 +200,7 @@ class SshReceiptUploader(
             // Upload confirmation is not cloud processing confirmation. Keep all local
             // receipt bytes until a later refresh verifies the immutable processed record.
             val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
-            return UploadResult(commitSha, receiptId, 0, stageTimings.toMap(), totalMs)
+            return UploadResult(commitSha, receiptId, 0, stageTimings.toMap(), totalMs, alreadyExists = false)
         } catch (error: Exception) {
             throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
         } finally {
