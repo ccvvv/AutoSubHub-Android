@@ -95,10 +95,18 @@ class LocalReceiptManagerActivity : Activity() {
                                 val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
                                     "${it.key}：${it.value}ms"
                                 }
-                                recordUploadLog("回执上传成功：${uploadResult.receiptId}\n提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待处理")
+                                if (uploadResult.alreadyExists) {
+                                    recordUploadLog("回执已存在，无需重复上传：${uploadResult.receiptId}\n远端提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary")
+                                } else {
+                                    recordUploadLog("回执上传成功：${uploadResult.receiptId}\n提交：${uploadResult.commit}\n总耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待处理")
+                                }
                                 Toast.makeText(
                                     this@LocalReceiptManagerActivity,
-                                    "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary",
+                                    if (uploadResult.alreadyExists) {
+                                        "回执已存在，无需重复上传。总耗时 ${uploadResult.totalMs}ms"
+                                    } else {
+                                        "上传成功；本地保留，等待云端处理。总耗时 ${uploadResult.totalMs}ms\n$timingSummary"
+                                    },
                                     Toast.LENGTH_LONG
                                 ).show()
                                 render()
