@@ -86,8 +86,9 @@ internal class DownloadSpeedTester {
             connection.setRequestProperty("Cache-Control", "no-cache")
             val code = connection.responseCode
             val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStartedNanos)
-            connection.readTimeout = (HEADER_TIMEOUT_MS.toLong() + TIMEOUT_MS - requestElapsedMs)
-                .coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            // Bound idle reads so a stalled body cannot overrun the 10-second transfer window.
+            connection.readTimeout = (TIMEOUT_MS - requestElapsedMs)
+                .coerceAtLeast(1L).coerceAtMost(MAX_IDLE_READ_MS.toLong()).toInt()
             if (code != HttpURLConnection.HTTP_OK) {
                 return Measurement(
                     source.name,
@@ -178,6 +179,7 @@ internal class DownloadSpeedTester {
         const val TIMEOUT_MS = 10_000L
         private const val HEADER_TIMEOUT_MS = 10_000
         private const val BUFFER_SIZE = 64 * 1024
+        private const val MAX_IDLE_READ_MS = 1_000
         private const val SAMPLE_INTERVAL_MS = 50L
         private val SOURCES = listOf(
             Source("cloudflare", "https://speed.cloudflare.com/__down?bytes=10485760"),
