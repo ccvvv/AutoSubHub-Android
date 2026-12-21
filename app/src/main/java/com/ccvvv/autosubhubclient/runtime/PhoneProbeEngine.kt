@@ -1146,7 +1146,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 results.put(result)
                 if (result.optString("status") == "passed" && passed == null) {
                     passed = result
-                    futures.forEach { it.cancel(true) }
                 }
             }
             val success = passed != null
