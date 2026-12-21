@@ -1091,25 +1091,78 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    /** Verify an actual HTTP transaction through the selected sing-box listener; no IP discovery or DIRECT fallback. */
+    /** Verify real HTTP proxying against independent endpoints in parallel; one success is sufficient. */
     private fun checkProxyConnectivity(proxy: Proxy): JSONObject {
+        data class Target(val name: String, val url: String, val expectedCode: Int, val expectedBody: String? = null)
+        val targets = listOf(
+            Target("google", "https://www.google.com/generate_204", 204),
+            Target("cloudflare", "https://cp.cloudflare.com/generate_204", 204),
+            Target("apple", "https://www.apple.com/library/test/success.html", 200, "Success")
+        )
         val started = System.nanoTime()
-        var active: HttpURLConnection? = null
-        return try {
-            val connection = URL("https://www.google.com/generate_204").openConnection(proxy) as HttpURLConnection
-            active = connection
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.setRequestProperty("User-Agent", "AutoSubHub-SingBox-Probe/1.0")
-            val code = connection.responseCode
-            check(code == 204) { "Sing-box 实际代理请求 HTTP $code" }
-            JSONObject().put("status", "passed").put("http_status", code)
+        val pool = Executors.newFixedThreadPool(targets.size)
+        val completion = java.util.concurrent.ExecutorCompletionService<JSONObject>(pool)
+        val futures = mutableListOf<java.util.concurrent.Future<JSONObject>>()
+        try {
+            targets.forEach { target ->
+                futures += completion.submit(Callable {
+                    val targetStarted = System.nanoTime()
+                    var connection: HttpURLConnection? = null
+                    try {
+                        connection = URL(target.url).openConnection(proxy) as HttpURLConnection
+                        connection.connectTimeout = 5000
+                        connection.readTimeout = 5000
+                        connection.instanceFollowRedirects = false
+                        connection.setRequestProperty("User-Agent", "AutoSubHub-SingBox-Probe/1.0")
+                        val code = connection.responseCode
+                        check(code == target.expectedCode) { "${target.name} HTTP $code" }
+                        if (target.expectedBody != null) {
+                            val body = connection.inputStream.use { input ->
+                                val buffer = ByteArray(1024)
+                                val count = input.read(buffer)
+                                if (count > 0) String(buffer, 0, count, Charsets.UTF_8) else ""
+                            }
+                            check(body.contains(target.expectedBody, ignoreCase = true)) {
+                                "${target.name} response body did not contain expected marker"
+                            }
+                        }
+                        JSONObject().put("target", target.name).put("status", "passed")
+                            .put("http_status", code)
+                            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - targetStarted))
+                    } catch (error: Exception) {
+                        JSONObject().put("target", target.name).put("status", "failed")
+                            .put("error_type", error.javaClass.simpleName)
+                            .put("error_message", error.message.orEmpty().take(300))
+                            .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - targetStarted))
+                    } finally {
+                        connection?.disconnect()
+                    }
+                })
+            }
+            val results = JSONArray()
+            var passed: JSONObject? = null
+            repeat(targets.size) {
+                val result = completion.take().get()
+                results.put(result)
+                if (result.optString("status") == "passed" && passed == null) {
+                    passed = result
+                    futures.forEach { it.cancel(true) }
+                }
+            }
+            val success = passed != null
+            JSONObject().put("status", if (success) "passed" else "failed")
+                .put("success_rule", "any_one_of_three")
+                .put("successful_target", passed?.optString("target") ?: JSONObject.NULL)
+                .put("checks", results)
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         } catch (error: Exception) {
             JSONObject().put("status", "failed").put("error_type", error.javaClass.simpleName)
                 .put("error_message", error.message.orEmpty().take(400))
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-        } finally { active?.disconnect() }
+        } finally {
+            futures.forEach { if (!it.isDone) it.cancel(true) }
+            stopExecutor(pool)
+        }
     }
 
     private fun checkStreaming(name: String, target: String, proxy: Proxy): JSONObject {
