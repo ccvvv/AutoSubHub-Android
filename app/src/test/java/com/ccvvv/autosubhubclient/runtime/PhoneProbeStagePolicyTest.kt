@@ -68,17 +68,18 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
 
-    @Test fun downloadVerificationIgnoresSpeedAndRequiresSuccessfulTransfer() {
+    @Test fun downloadVerificationRequiresAtLeast200KiBPerSecond() {
+        val minimum = 200_000L
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
-            PhoneProbeStagePolicy.downloadGate("passed", null, 500000L))
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
-            PhoneProbeStagePolicy.downloadGate("passed", 1L, 500000L))
+            PhoneProbeStagePolicy.downloadGate("passed", minimum, minimum))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("timeout", null, 0L))
+            PhoneProbeStagePolicy.downloadGate("passed", minimum - 1L, minimum))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("connection_failed", null, 0L))
+            PhoneProbeStagePolicy.downloadGate("passed", null, minimum))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("incomplete", null, 0L))
+            PhoneProbeStagePolicy.downloadGate("timeout", minimum, minimum))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.downloadGate("connection_failed", null, minimum))
     }
 
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {

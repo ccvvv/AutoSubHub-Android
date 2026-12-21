@@ -3,7 +3,7 @@ package com.ccvvv.autosubhubclient.runtime
 /**
  * Explicit acceptance pipeline for phone-side node probing.
  * TCP is a coarse precheck; each successful gate admits survivors to the next
- * stage, with a bounded 128 KiB transfer verification always last. sing-box delay API is not used.
+ * stage, with a bounded real download-speed verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD, COMPLETE }
@@ -55,7 +55,7 @@ object PhoneProbeStagePolicy {
     }
 
     fun downloadGate(status: String, speedBps: Long?, minimumBps: Long): Gate =
-        if (status == "passed") Gate.PASSED else Gate.FAILED
+        if (status == "passed" && speedBps != null && speedBps >= minimumBps) Gate.PASSED else Gate.FAILED
 
     /** Classifies only explicit endpoint-connect failures as definitive node failures. */
     fun classifyTcpFailure(errorType: String?, message: String?): String {
