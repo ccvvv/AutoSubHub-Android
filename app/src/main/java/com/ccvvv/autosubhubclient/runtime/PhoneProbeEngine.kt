@@ -1103,7 +1103,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         val pool = Executors.newFixedThreadPool(targets.size)
         val completion = java.util.concurrent.ExecutorCompletionService<JSONObject>(pool)
         val futures = mutableListOf<java.util.concurrent.Future<JSONObject>>()
-        try {
+        return try {
             targets.forEach { target ->
                 futures += completion.submit(Callable {
                     val targetStarted = System.nanoTime()
@@ -1149,9 +1149,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             val success = passed != null
+            val appleStatus = (0 until results.length())
+                .map { results.optJSONObject(it) }
+                .firstOrNull { it?.optString("target") == "apple" }
+                ?.optString("status") ?: "unknown"
             JSONObject().put("status", if (success) "passed" else "failed")
                 .put("success_rule", "any_one_of_three")
                 .put("successful_target", passed?.optString("target") ?: JSONObject.NULL)
+                .put("apple_status", appleStatus)
                 .put("checks", results)
                 .put("elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
         } catch (error: Exception) {
