@@ -718,8 +718,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val probeResult = DownloadSpeedTester().test(proxy)
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val speed = probeResult.optLong("download_speed_bps", 0L)
-                        val passed = probeResult.optString("status") == "passed" &&
-                            speed >= DownloadSpeedTester.MIN_SPEED_BPS
+                        val gate = PhoneProbeStagePolicy.downloadGate(
+                            probeResult.optString("status"), speed, DownloadSpeedTester.MIN_SPEED_BPS)
+                        val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
                         stageTimes.put("download_speed_total_ms", elapsed)
                         row.put("download_speed_check", probeResult)
                             .put("download_check", probeResult)
