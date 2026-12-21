@@ -76,6 +76,7 @@ internal class DownloadSpeedTester {
     private fun measure(source: Source, proxy: Proxy): Measurement {
         var connection: HttpURLConnection? = null
         return try {
+            val requestStartedNanos = System.nanoTime()
             connection = URL(source.url).openConnection(proxy) as HttpURLConnection
             connection.instanceFollowRedirects = true
             connection.connectTimeout = HEADER_TIMEOUT_MS
@@ -84,6 +85,9 @@ internal class DownloadSpeedTester {
             connection.setRequestProperty("Accept-Encoding", "identity")
             connection.setRequestProperty("Cache-Control", "no-cache")
             val code = connection.responseCode
+            val requestElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - requestStartedNanos)
+            connection.readTimeout = (HEADER_TIMEOUT_MS.toLong() + TIMEOUT_MS - requestElapsedMs)
+                .coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             if (code != HttpURLConnection.HTTP_OK) {
                 return Measurement(
                     source.name,
