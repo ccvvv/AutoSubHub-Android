@@ -174,7 +174,7 @@ internal class DownloadSpeedTester {
         (bytes * 1000L) / elapsedMs.coerceAtLeast(50L)
 
     companion object {
-        const val MIN_SPEED_BPS = 200L * 1024L
+        const val MIN_SPEED_BPS = 200_000L
         const val MAX_BYTES = 10L * 1024L * 1024L
         const val TIMEOUT_MS = 10_000L
         private const val HEADER_TIMEOUT_MS = 10_000
