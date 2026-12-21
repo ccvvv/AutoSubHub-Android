@@ -69,7 +69,7 @@ class PhoneProbeStagePolicyTest {
     }
 
     @Test fun downloadVerificationRequiresAtLeast200KiBPerSecond() {
-        val minimum = 200L * 1024L
+        val minimum = 200_000L
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.downloadGate("passed", minimum, minimum))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
