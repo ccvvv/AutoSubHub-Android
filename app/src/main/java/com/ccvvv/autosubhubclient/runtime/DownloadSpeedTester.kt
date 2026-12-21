@@ -80,7 +80,7 @@ internal class DownloadSpeedTester {
             connection = URL(source.url).openConnection(proxy) as HttpURLConnection
             connection.instanceFollowRedirects = true
             connection.connectTimeout = HEADER_TIMEOUT_MS
-            connection.readTimeout = HEADER_TIMEOUT_MS + TIMEOUT_MS.toInt()
+            connection.readTimeout = HEADER_TIMEOUT_MS
             connection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
             connection.setRequestProperty("Accept-Encoding", "identity")
             connection.setRequestProperty("Cache-Control", "no-cache")
