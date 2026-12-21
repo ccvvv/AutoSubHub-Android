@@ -102,6 +102,7 @@ internal class DownloadSpeedTester {
             val buffer = ByteArray(BUFFER_SIZE)
             var totalBytes = 0L
             var startedNanos = 0L
+            var completedNanos = 0L
             val marks = mutableListOf<Pair<Long, Long>>()
             input.use { stream ->
                 while (totalBytes < MAX_BYTES) {
@@ -127,6 +128,7 @@ internal class DownloadSpeedTester {
                         if (sinceStartMs >= TIMEOUT_MS) break
                     }
                 }
+                completedNanos = System.nanoTime()
             }
 
             if (totalBytes <= 0L || startedNanos == 0L) {
@@ -134,7 +136,7 @@ internal class DownloadSpeedTester {
                     errorMessage = "下载响应没有数据")
             }
 
-            val totalElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+            val totalElapsedMs = TimeUnit.NANOSECONDS.toMillis(completedNanos - startedNanos)
                 .coerceAtLeast(1L)
             // Exclude up to the first second of ramp-up, or one third of a short
             // transfer, matching NextBox's steady-state speed calculation.
@@ -143,9 +145,9 @@ internal class DownloadSpeedTester {
             val measuredBytes = totalBytes - earlyMark.second
             val measuredMs = totalElapsedMs - earlyMark.first
             val speed = if (measuredMs >= 100L && measuredBytes > 0L) {
-                (measuredBytes * 1000L) / measuredMs
+                rate(measuredBytes, measuredMs)
             } else {
-                (totalBytes * 1000L) / totalElapsedMs
+                rate(totalBytes, totalElapsedMs)
             }
             Measurement(source.name, "measured", totalBytes, totalElapsedMs, speed, code)
         } catch (error: Exception) {
@@ -166,6 +168,9 @@ internal class DownloadSpeedTester {
             connection?.disconnect()
         }
     }
+
+    private fun rate(bytes: Long, elapsedMs: Long): Long =
+        (bytes * 1000L) / elapsedMs.coerceAtLeast(50L)
 
     companion object {
         const val MIN_SPEED_BPS = 200L * 1024L
