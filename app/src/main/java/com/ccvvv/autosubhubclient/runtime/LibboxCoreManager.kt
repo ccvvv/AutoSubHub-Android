@@ -45,7 +45,7 @@ internal class LibboxCoreManager(
         ProbeDiagnostics.record(app.filesDir, "after_libbox_setup", org.json.JSONObject())
 
         ProbeDiagnostics.record(app.filesDir, "before_new_command_server", org.json.JSONObject())
-        val commandServer = Libbox.newCommandServer(ProbeCommandServerHandler(), platform)
+        val commandServer = Libbox.newCommandServer(ProbeCommandServerHandler(app.filesDir), platform)
         ProbeDiagnostics.record(app.filesDir, "after_new_command_server", org.json.JSONObject())
 
         try {
@@ -91,14 +91,22 @@ internal class LibboxCoreManager(
     @Synchronized
     fun isRunning(): Boolean = server != null
 
-    private class ProbeCommandServerHandler : CommandServerHandler {
+    private class ProbeCommandServerHandler(private val diagnosticsDir: File) : CommandServerHandler {
         override fun serviceStop() {}
         override fun serviceReload() {}
         override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus()
         override fun setSystemProxyEnabled(enabled: Boolean) {}
         override fun triggerNativeCrash() {}
         override fun writeDebugMessage(message: String?) {
-            Log.d("libbox", message.orEmpty())
+            val value = message.orEmpty()
+            Log.d("libbox", value)
+            // Preserve native startup diagnostics even when libbox aborts before
+            // startOrReloadService returns and the Java exception handler cannot run.
+            ProbeDiagnostics.record(
+                diagnosticsDir,
+                "libbox_debug_message",
+                org.json.JSONObject().put("message", value.take(1500))
+            )
         }
         override fun connectSSHAgent(): Int = -1
     }
