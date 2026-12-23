@@ -1,0 +1,97 @@
+name: NextBox libbox reuse smoke test
+
+on:
+  push:
+    branches: [test/nextbox-libbox-reuse]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nextbox-libbox-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout NewApp test branch
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned NextBox source
+        uses: actions/checkout@v4
+        with:
+          repository: Efah-Dev/NextBox-Android
+          ref: eea41234cd491e3576e1080eead9c80b7b757530
+          path: nextbox-source
+          persist-credentials: false
+
+      - name: Set up Go from NextBox core module
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: nextbox-source/core/go.mod
+          cache-dependency-path: nextbox-source/core/go.sum
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NextBox core build SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Build the exact NextBox libbox AAR for ARM64
+        working-directory: nextbox-source
+        run: |
+          set -euo pipefail
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+          bash core/build-core.sh android/arm64
+          test -s app/libs/libbox.aar
+          mkdir -p "$GITHUB_WORKSPACE/app/libs"
+          cp app/libs/libbox.aar "$GITHUB_WORKSPACE/app/libs/libbox.aar"
+          sha256sum "$GITHUB_WORKSPACE/app/libs/libbox.aar"
+
+      - name: Download and verify the existing NewApp CLI asset
+        run: bash scripts/fetch-sing-box.sh
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compile and test NewApp against NextBox libbox
+        run: |
+          set -euo pipefail
+          gradle --no-daemon testDebugUnitTest
+          gradle --no-daemon assembleDebug
+
+      - name: Verify NextBox binding and ARM64 native library in APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -p app/libs/libbox.aar classes.jar > /tmp/nextbox-libbox-classes.jar
+          jar tf /tmp/nextbox-libbox-classes.jar | grep -F "dev/efah/nextbox/libbox/Libbox.class"
+          unzip -Z1 app/libs/libbox.aar | grep -E '^jni/arm64-v8a/.*\.so$'
+          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/.*\.so$'
+          echo "NextBox libbox AAR compiled and packaged successfully."
+
+      - name: Upload ARM64 smoke-test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewApp-NextBox-libbox-smoke-arm64
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
