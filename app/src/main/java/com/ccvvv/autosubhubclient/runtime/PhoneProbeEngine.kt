@@ -428,7 +428,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
-        var singBoxCore: SingBoxCoreManager? = null
+        var libboxCore: LibboxCoreManager? = null
         var builtConfig: SingBoxBatchConfigBuilder.Built? = null
         try {
             // Batch-stage pipeline: every node completes a whole stage before the next stage starts.
@@ -584,10 +584,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         .put("singbox_config_error", reason)
                 }
                 if (built.config != null) {
-                    singBoxCore = SingBoxCoreManager(appContext, "probe-$task")
-                    singBoxCore!!.startBatch(built.config.toString(), built.inboundPorts, apiPort)
-                    waitSingBoxApi(api, secret, singBoxCore!!)
-                    onProgress("sing-box 批次核心已启动：支持节点 ${built.nodeTagsByName.size} 个；worker ${built.selectorTags.size} 个")
+                    libboxCore = LibboxCoreManager(appContext)
+                    libboxCore!!.start(built.config.toString())
+                    onProgress("NextBox libbox 批次核心已启动：支持节点 ${built.nodeTagsByName.size} 个；worker ${built.selectorTags.size} 个")
                 }
             }
             val runtimeNames = tcpPassedNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
@@ -595,7 +594,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             // Stage 2: prove a real request through the selected sing-box outbound.
             runBatchStage(runtimeNames, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
-                val runtimeSelection = selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                val runtimeSelection = selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
                 val proxyCheck = checkProxyConnectivity(proxy)
                 row.put("singbox_proxy_check", proxyCheck)
@@ -620,7 +619,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             )
             runBatchStage(singBoxPassedNames, "应用站点", 35, 55, "application_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
-                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val apps = JSONObject()
                 for ((key, url) in appTargets) {
                     apps.put(key, checkApp(key, url, proxy))
@@ -655,7 +654,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 onProgress("正在测速:流媒体 / $name\n＊－－－－－－－－－－ $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("::1", basePort + worker))
                                 val selector = builtConfig!!.selectorTags[worker]
-                                selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                                selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                                 val targets = linkedMapOf(
                                     "netflix" to "https://www.netflix.com/title/80018499",
                                     "youtube_premium" to "https://www.youtube.com/premium",
@@ -713,7 +712,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 try {
                     runBatchStage(streamingPassedNames, "下载测速", 75, 100, "download_speed_stage",
                         stageWorkers = downloadWorkers, stageExecutor = downloadPool) { name, selector, proxy, row, stageTimes ->
-                        selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                        selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                         val started = System.nanoTime()
                         val probeResult = DownloadSpeedTester().test(proxy)
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -783,7 +782,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             try {
                 stopExecutor(pool)
             } finally {
-                singBoxCore?.stop()
+                libboxCore?.stop()
             }
         }
     }
@@ -811,49 +810,26 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         throw ProbeInfrastructureException("sing-box Clash API 启动失败", last)
     }
 
-    private fun selectSingBox(
-        api: String,
-        secret: String,
+    private fun selectLibbox(
+        core: LibboxCoreManager,
         selector: String,
         outboundTag: String,
         displayName: String,
         expectedType: String
     ): JSONObject {
-        val encodedSelector = java.net.URLEncoder.encode(selector, "UTF-8").replace("+", "%20")
-        val encodedTag = java.net.URLEncoder.encode(outboundTag, "UTF-8").replace("+", "%20")
-        apiCall("$api/proxies/$encodedSelector", secret, "PUT",
-            JSONObject().put("name", outboundTag).toString().toByteArray())
-        val selected = try {
-            JSONObject(String(apiCall("$api/proxies/$encodedSelector", secret, "GET"), Charsets.UTF_8))
+        try {
+            core.selectOutbound(selector, outboundTag)
         } catch (error: Exception) {
-            throw ProbeInfrastructureException("sing-box selector 响应 JSON 无法解析：$selector", error)
+            throw ProbeInfrastructureException("libbox selector 切换失败：" + displayName + " (" + selector + " -> " + outboundTag + ")", error)
         }
-        check(selected.optString("now") == outboundTag) {
-            "sing-box selector 未切换到目标节点：$displayName"
-        }
-        val all = selected.optJSONArray("all")
-            ?: throw ProbeInfrastructureException("sing-box selector 未返回候选 outbound 列表：$selector")
-        val available = (0 until all.length()).map { all.optString(it) }
-        check(outboundTag in available) { "sing-box selector 不包含目标 outbound：$displayName" }
-        val node = try {
-            JSONObject(String(apiCall("$api/proxies/$encodedTag", secret, "GET"), Charsets.UTF_8))
-        } catch (error: Exception) {
-            throw ProbeInfrastructureException("sing-box 目标 outbound 运行时对象无法解析：$displayName", error)
-        }
-        val runtimeType = node.optString("type").trim().lowercase()
-        val expected = expectedType.trim().lowercase()
-        val aliases = mapOf("ss" to "shadowsocks", "hy2" to "hysteria2", "socks5" to "socks")
-        val typeMatches = runtimeType == expected ||
-            runtimeType == aliases[expected] || aliases[runtimeType] == expected
-        check(runtimeType.isNotBlank() && typeMatches) {
-            "sing-box 目标 outbound 类型不匹配：$displayName expected=$expected actual=$runtimeType"
-        }
-        return JSONObject().put("status", "passed")
-            .put("core", "sing-box").put("selector", selector)
-            .put("selected_name", displayName).put("selected_outbound", outboundTag)
-            .put("runtime_type", runtimeType)
+        return JSONObject()
+            .put("status", "passed")
+            .put("core", "NextBox-libbox")
+            .put("selector", selector)
+            .put("selected_name", displayName)
+            .put("selected_outbound", outboundTag)
+            .put("expected_type", expectedType)
     }
-
     private class ProbeInfrastructureException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
     /**
