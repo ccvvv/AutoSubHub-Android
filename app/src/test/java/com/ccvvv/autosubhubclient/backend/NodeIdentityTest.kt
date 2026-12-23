@@ -9,6 +9,27 @@ class NodeIdentityTest {
     private val fingerprint = "b5d71b09b494ebb876ce6bc9d7ec0552ffad6a0e1b2a097fb55a48367d9fcec7"
 
     @Test
+    fun fingerprintMatchesBackendCanonicalJsonIdentityAndIgnoresDisplayName() {
+        val proxy = linkedMapOf<String, Any?>(
+            "name" to "source-node",
+            "type" to "ss",
+            "server" to "one.example",
+            "port" to 443,
+            "cipher" to "aes-128-gcm",
+            "password" to "test-password"
+        )
+        assertEquals(
+            "0dc21c1324ce317b90eb3f0c3b229016c9b65b7771fb57b845da634dbf141c63",
+            NodeIdentity.fingerprint(proxy)
+        )
+        proxy["name"] = "renamed-node"
+        assertEquals(
+            "0dc21c1324ce317b90eb3f0c3b229016c9b65b7771fb57b845da634dbf141c63",
+            NodeIdentity.fingerprint(proxy)
+        )
+    }
+
+    @Test
     fun acceptsCanonicalFullSha256FromManifestWithoutParsingYaml() {
         val manifest = JSONObject()
             .put("unique_candidates", 1)
