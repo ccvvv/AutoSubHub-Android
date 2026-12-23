@@ -336,6 +336,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
                     .put("network_quality_engine", "sing-box-1.14.7-tools-networkquality")
+                .put("network_quality_serial", false)
+                .put("network_quality_http3", false)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
                     .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("network_quality"))
@@ -1236,7 +1238,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 2
-        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
+        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
