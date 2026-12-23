@@ -18,7 +18,10 @@ The production pipeline preserves the existing candidate identity, global stage 
 2. Run the TCP preflight across the complete candidate list before starting the proxy core.
 3. Process runtime candidates in batches of 1,000. There is no 100-node experiment limit.
 4. Start one sing-box process per runtime batch. Each worker receives its own mixed inbound and selector, and selectors can choose any supported node in that batch. The core is not restarted for every node.
-5. Application checks test up to 9 URLs and stop after at least 3 successes.\n6. Streaming checks test up to 6 services and stop after the first confirmed success.\n7. The final gate runs the official sing-box 1.14.7 Network Quality command against the exact node outbound. It records idle latency, download/upload capacity, download/upload RPM and all four accuracy labels. The old fixed-size download stage is replaced, not appended.\n8. Write the normal receipt JSON plus candidate and manifest sidecars. Existing batch checkpoints and receipt-upload flow remain in place.
+5. Application checks test up to 9 URLs and stop after at least 3 successes.
+6. Streaming checks test up to 6 services and stop after the first confirmed success.
+7. The final gate runs the official sing-box 1.14.7 Network Quality command against the exact node outbound. It records idle latency, download/upload capacity, download/upload RPM and all four accuracy labels. The old fixed-size download stage is replaced, not appended.
+8. Write the normal receipt JSON plus candidate and manifest sidecars. Existing batch checkpoints and receipt-upload flow remain in place.
 
 Runtime worker concurrency is 1–20; TCP preflight concurrency is 1–300. These are configuration limits, not guarantees that every phone can sustain the maximum values.
 
