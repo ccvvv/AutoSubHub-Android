@@ -2,13 +2,11 @@ package com.ccvvv.autosubhubclient.runtime
 
 import android.content.Context
 import android.util.Log
-import dev.efah.nextbox.libbox.CommandClient
 import dev.efah.nextbox.libbox.CommandClientHandler
 import dev.efah.nextbox.libbox.CommandClientOptions
 import dev.efah.nextbox.libbox.CommandServer
 import dev.efah.nextbox.libbox.CommandServerHandler
 import dev.efah.nextbox.libbox.ConnectionEvents
-import dev.efah.nextbox.libbox.InterfaceUpdateListener
 import dev.efah.nextbox.libbox.Libbox
 import dev.efah.nextbox.libbox.LogIterator
 import dev.efah.nextbox.libbox.OutboundGroupItemIterator
@@ -16,6 +14,7 @@ import dev.efah.nextbox.libbox.OutboundGroupIterator
 import dev.efah.nextbox.libbox.OverrideOptions
 import dev.efah.nextbox.libbox.PlatformInterface
 import dev.efah.nextbox.libbox.SetupOptions
+import com.ccvvv.autosubhubclient.BuildConfig
 import dev.efah.nextbox.libbox.StatusMessage
 import dev.efah.nextbox.libbox.SystemProxyStatus
 import java.io.File
@@ -111,12 +110,12 @@ internal class LibboxCoreManager(
                 it.basePath = context.filesDir.path
                 it.workingPath = work.path
                 it.tempPath = context.cacheDir.path
-                it.fixAndroidStack = false
+                it.fixAndroidStack = BuildConfig.DEBUG
                 it.logMaxLines = 1000
                 it.debug = false
                 it.crashReportSource = "AutoSubHub"
-                it.appVersion = "10"
-                it.appMarketingVersion = "0.2.1"
+                it.appVersion = BuildConfig.VERSION_CODE.toString()
+                it.appMarketingVersion = BuildConfig.VERSION_NAME
             })
             runCatching { Libbox.setLocale("zh-CN") }
             initialized = true
