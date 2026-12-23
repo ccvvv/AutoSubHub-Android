@@ -660,6 +660,94 @@ class MainActivity : Activity() {
             }
         }
         root.addView(formalProbeButton)
+
+        val sourceUrlHeading = TextView(this).apply {
+            text = "外部订阅源测速"
+            textSize = 16f
+            setPadding(0, padding, 0, padding / 3)
+        }
+        root.addView(sourceUrlHeading)
+        val sourceUrlInput = EditText(this).apply {
+            hint = "粘贴 HTTPS Clash/Mihomo 订阅链接"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        root.addView(sourceUrlInput)
+        val sourceProbeButton = Button(this).apply {
+            text = "下载订阅并按正式流程测速"
+            setOnClickListener {
+                if (initializationRunning || probeRunning) {
+                    probeStatus.text = "测速或初始化正在运行，请等待完成。"
+                    return@setOnClickListener
+                }
+                val sourceUrl = sourceUrlInput.text.toString().trim()
+                if (sourceUrl.isBlank()) {
+                    sourceUrlInput.error = "请先输入订阅链接"
+                    return@setOnClickListener
+                }
+                val config = try {
+                    BackendConfig(repositoryUrl = backendInput.text.toString().trim()).also { it.validate() }
+                } catch (error: Exception) {
+                    probeStatus.text = "后端配置错误：${error.message}"
+                    return@setOnClickListener
+                }
+                val workers = DEFAULT_PROBE_CONCURRENCY
+                val tcpWorkers = preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY)
+                    .coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
+                isEnabled = false
+                probeRunning = true
+                formalProbeButton.isEnabled = false
+                resetProbeButton.isEnabled = false
+                sourceProbeButton.isEnabled = false
+                probeStatus.text = "正在下载并解析外部订阅源；不会修改原始订阅链接或现有待测池快照。"
+                appendRuntimeLog("开始外部订阅源测速：下载订阅、生成独立候选快照，然后复用正式测速流程；TCP 并发 $tcpWorkers，其他阶段并发 $workers")
+                ioExecutor.execute {
+                    try {
+                        val imported = SubscriptionSourceImporter(
+                            File(filesDir, "subscription-source-batches")
+                        ).import(sourceUrl)
+                        val candidate = imported.bundle
+                        appendRuntimeLog("订阅源解析成功：${candidate.candidateCount} 个唯一节点；重复节点跳过 ${imported.skippedDuplicates} 个；来源主机 ${imported.sourceHost}")
+                        appendRuntimeLog("订阅源快照已锁定：SHA256 ${candidate.candidateSha256}；开始执行与待测池相同的 TCP → Sing-box → 应用站点 → 流媒体 → Network Quality 流程")
+                        val outcome = PhoneProbeEngine(applicationContext, filesDir).run(
+                            candidate, workers, tcpWorkers,
+                            candidateSource = "user_subscription:${imported.sourceHost}"
+                        ) { progress ->
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                            }
+                        }
+                        val message = "订阅源测速完成：${outcome.tested}/${outcome.total}\n" +
+                            "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
+                            "回执状态：${outcome.status}\n任务：${outcome.taskId}\n本地回执：${outcome.receiptFile.absolutePath}\n" +
+                            "回执保存在本机；可在“本地回执管理”中使用原有 SSH 上传。云端处理时，失败且不在待测池的节点会安全跳过。"
+                        appendRuntimeLog(message)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) probeStatus.text = message
+                        }
+                    } catch (error: Exception) {
+                        val detail = android.util.Log.getStackTraceString(error)
+                        appendRuntimeLog("外部订阅源测速失败：$detail")
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeStatus.text = "订阅源测速失败：${error.message ?: error.javaClass.simpleName}"
+                            }
+                        }
+                    } finally {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                probeRunning = false
+                                sourceProbeButton.isEnabled = true
+                                formalProbeButton.isEnabled = true
+                                resetProbeButton.isEnabled = true
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        root.addView(sourceProbeButton)
         root.addView(resetProbeButton)
         root.addView(Button(this).apply {
             text = "查看本地测速回执数量"
