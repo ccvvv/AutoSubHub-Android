@@ -158,20 +158,21 @@ class SingBoxCoreManager(
         var qualityProcess: Process? = null
         try {
             qualityConfigFile.writeText(qualityConfig.toString(2))
-            qualityProcess = ProcessBuilder(
+            val started = ProcessBuilder(
                 "/system/bin/linker64", executable.absolutePath,
                 "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
                 "networkquality", "--serial", "--max-runtime", maxRuntimeSeconds.toString()
             ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
+            qualityProcess = started
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
-            if (!qualityProcess.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                stopProcess(qualityProcess)
+            if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                stopProcess(started)
                 throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
             }
             val output = outputFile.takeIf { it.isFile }?.readText().orEmpty()
-            check(qualityProcess.exitValue() == 0) {
+            check(started.exitValue() == 0) {
                 "sing-box Network Quality 执行失败：" + output.takeLast(2500)
             }
             return NetworkQualityResultParser.parse(output)
