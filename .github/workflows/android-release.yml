@@ -87,39 +87,11 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Download and verify bundled sing-box core
-        run: bash scripts/fetch-sing-box.sh
-
-      - name: Verify sing-box asset before packaging
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s app/src/main/assets/sing-box-android-arm64
-          test -s app/src/main/assets/SING-BOX-LICENSE.txt
-          file app/src/main/assets/sing-box-android-arm64
-          sha256sum app/src/main/assets/sing-box-android-arm64
-
       - name: Run unit tests
         run: gradle --no-daemon testDebugUnitTest
 
-      - name: Validate generated sing-box batch config with official core
-        run: bash scripts/check-sing-box-config.sh
-
       - name: Build release APK
         run: gradle --no-daemon assembleRelease
-
-      - name: Verify sing-box payload inside release APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          test -s "$APK"
-          CORE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'sing-box-android-arm64' | head -n 1)"
-          LICENSE_ENTRY="$(unzip -Z1 "$APK" | grep -F 'SING-BOX-LICENSE.txt' | head -n 1)"
-          test -n "$CORE_ENTRY"
-          test -n "$LICENSE_ENTRY"
-          unzip -p "$APK" "$CORE_ENTRY" | sha256sum
-          test -s app/src/main/assets/sing-box-android-arm64
 
       - name: Sign release APK with stable key
         shell: bash
@@ -175,9 +147,9 @@ jobs:
           ### 更新内容
 
           **核心运行时**
-          - 正式集成官方 sing-box 1.14.7 Android ARM64 核心。
-          - 使用独立核心进程加载配置，保留现有应用测速业务流程。
-          - 配置发布前执行核心校验。
+          - 集成 NextBox libbox ARM64 原生核心（基于 sing-box 1.15.0-beta.1）。
+          - 使用进程内 libbox CommandServer 加载批量测速配置，移除旧 CLI 子进程核心。
+          - 使用 libbox 原生配置加载及应用运行测试。
 
           **协议转换兼容性**
           - 增加 AnyTLS 出站配置转换。
@@ -187,12 +159,12 @@ jobs:
 
           **构建与验证**
           - 增加协议转换单元测试。
-          - 构建时验证 sing-box 核心及许可证文件已正确打包。
+          - 构建时验证 NextBox libbox AAR 与 ARM64 原生库。
           - 验证 APK 签名证书及核心配置检查。
 
           **说明**
           - 使用仓库现有稳定签名证书（稳定 debug keystore），并非独立商业生产密钥；后续覆盖安装需保持同一签名证书。
-          - 不包含 sing-box-lx 实验核心；官方 sing-box 1.14.7 不支持的 XHTTP 不在本版本承诺范围内。
+          - NextBox 的额外协议能力仍需通过实际服务器验证；本版本不再打包旧 sing-box CLI 二进制。
 
           Release commit: $GITHUB_SHA
           EOF
