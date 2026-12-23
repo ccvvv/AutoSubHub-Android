@@ -756,50 +756,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
 
-            // Stage 5: bounded real download-speed gate; ten independent sing-box selectors.
+            // Stage 5: sing-box native Network Quality replaces the old final download-speed probe.
+            // Only nodes passing streaming reach this mandatory final gate.
             if (streamingPassedNames.isNotEmpty()) {
-                val downloadWorkers = minOf(DOWNLOAD_WORKERS, streamingPassedNames.size)
-                val downloadPool = Executors.newFixedThreadPool(downloadWorkers)
-                try {
-                    runBatchStage(streamingPassedNames, "下载测速", 75, 100, "download_speed_stage",
-                        stageWorkers = downloadWorkers, stageExecutor = downloadPool) { name, selector, proxy, row, stageTimes ->
-                        selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
-                        val started = System.nanoTime()
-                        val probeResult = DownloadSpeedTester().test(proxy)
-                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val speed = probeResult.optLong("download_speed_bps", 0L)
-                        val gate = PhoneProbeStagePolicy.downloadGate(
-                            probeResult.optString("status"), speed, DownloadSpeedTester.MIN_SPEED_BPS)
-                        val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
-                        stageTimes.put("download_speed_total_ms", elapsed)
-                        row.put("download_speed_check", probeResult)
-                            .put("download_check", probeResult)
-                            .put("download_speed_bps", speed)
-                            .put("download_bytes", probeResult.optLong("download_bytes", 0L))
-                            .put("download_elapsed_ms", probeResult.optLong("download_elapsed_ms", 0L))
-                            .put("download_source", probeResult.optString("source"))
-                            .put("download_attempt_count", probeResult.optInt("attempt_count", 0))
-                        row.put("download_gate", JSONObject()
-                            .put("required_speed_bps", DownloadSpeedTester.MIN_SPEED_BPS)
-                            .put("measured_speed_bps", speed)
-                            .put("status", if (passed) "passed" else "failed"))
-                        row.put("status", if (passed) "passed" else "failed")
-                        if (!passed) row.put("failure_stage", "download_speed")
-                    }
-                } finally {
-                    stopExecutor(downloadPool) { workerShutdownIncomplete = true }
-                }
-            } else onProgress("正在测速:无节点进入下载测速阶段\n＊－－－－－－－－－－ 100%")
-            // Stage 6: sing-box native Network Quality is a mandatory final gate.
-            // Run at most two measurements concurrently to limit bandwidth and memory pressure.
-            val downloadPassedNames = streamingPassedNames.filter {
-                rowsById.getValue(ids.getValue(it)).optString("status") == "passed"
-            }
-            if (downloadPassedNames.isNotEmpty()) {
-                val qualityWorkers = minOf(2, workers, downloadPassedNames.size)
+                val qualityWorkers = minOf(2, workers, streamingPassedNames.size)
                 val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
                 try {
-                    runBatchStage(downloadPassedNames, "Sing-box网络质量", 100, 100, "network_quality_stage",
+                    runBatchStage(streamingPassedNames, "Sing-box网络质量", 75, 100, "network_quality_stage",
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, selector, _, row, stageTimes ->
                         val started = System.nanoTime()
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
@@ -875,7 +838,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 } finally {
                     stopExecutor(qualityPool) { workerShutdownIncomplete = true }
                 }
-            } else onProgress("正在测速:无节点进入 Network Quality 阶段\\n＊－－－－－－－－－－ 100%")
+            } else onProgress("正在测速:无节点进入 Sing-box网络质量阶段\n＊－－－－－－－－－－ 100%")
 
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
@@ -888,12 +851,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
                 .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
-                .put("workers", workers).put("min_speed_bps", DownloadSpeedTester.MIN_SPEED_BPS).put("download_speed_gate_enabled", true)
-                     .put("download_workers", DOWNLOAD_WORKERS).put("download_concurrency", DOWNLOAD_WORKERS)
-                     .put("download_timeout_seconds", 10).put("download_max_bytes", DownloadSpeedTester.MAX_BYTES)
-                     .put("download_sources", JSONArray().put("https://speed.cloudflare.com/__down?bytes=10485760")
-                         .put("https://cachefly.cachefly.net/100mb.test"))
-                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_speed"))
+                .put("workers", workers).put("network_quality_gate_enabled", true)
+                .put("network_quality_max_runtime_seconds", 10).put("network_quality_outer_timeout_seconds", 30)
+                .put("network_quality_max_concurrency", 2)
+                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("singbox_network_quality"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
