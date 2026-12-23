@@ -792,7 +792,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val completed = try {
                             latch.await(30, TimeUnit.SECONDS)
                         } finally {
-                            if (latch.count > 0) runCatching { session.close() }
+                            runCatching { session.close() }
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val measured = resultRef.get()
