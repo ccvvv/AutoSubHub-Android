@@ -138,7 +138,6 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
     override fun raw(): Boolean = true
 
     override fun exchange(ctx: ExchangeContext, message: ByteArray) {
-        ProbeDiagnostics.record(android.app.ActivityThread.currentApplication()?.filesDir ?: return, "local_dns_exchange_enter", org.json.JSONObject().put("message_bytes", message.size))
         val network = currentNetwork() ?: error("no underlying network available")
         val done = CountDownLatch(1)
         val finished = AtomicBoolean(false)
@@ -171,7 +170,6 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
     }
 
     override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
-        ProbeDiagnostics.record(android.app.ActivityThread.currentApplication()?.filesDir ?: return, "local_dns_lookup_enter", org.json.JSONObject().put("network", network).put("domain", domain))
         val net = currentNetwork() ?: error("no underlying network available")
         val done = CountDownLatch(1)
         val finished = AtomicBoolean(false)
