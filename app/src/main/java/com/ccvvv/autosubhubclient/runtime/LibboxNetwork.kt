@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Tracks the underlying non-VPN network for libbox interface and DNS callbacks. */
-private class LibboxDefaultNetworkMonitor(
+internal class LibboxDefaultNetworkMonitor(
     context: android.content.Context,
     private val connectivity: ConnectivityManager,
 ) {
@@ -130,7 +130,7 @@ private class LibboxDefaultNetworkMonitor(
 }
 
 /** Android DnsResolver adapter used by sing-box's local DNS transport. */
-private object LibboxLocalDnsTransport : LocalDNSTransport {
+internal object LibboxLocalDnsTransport : LocalDNSTransport {
     private val executor = Executors.newCachedThreadPool()
     override fun raw(): Boolean = true
 
