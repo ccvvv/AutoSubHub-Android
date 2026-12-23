@@ -135,6 +135,53 @@ class SingBoxCoreManager(
         return text
     }
 
+
+    /**
+     * Runs the official sing-box Network Quality command against one exact outbound.
+     * The temporary config has no inbound listeners or Clash API, so it cannot
+     * collide with the live batch process. The selected outbound is passed explicitly.
+     */
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 20): JSONObject {
+        require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
+        require(maxRuntimeSeconds in 5..30) { "Network Quality 测试时长无效" }
+        val qualityConfig = JSONObject(configJson)
+        qualityConfig.remove("inbounds")
+        qualityConfig.optJSONObject("experimental")?.let { experimental ->
+            experimental.remove("clash_api")
+            if (experimental.length() == 0) qualityConfig.remove("experimental")
+        }
+        qualityConfig.optJSONObject("route")?.remove("rules")
+
+        val suffix = UUID.randomUUID().toString()
+        val qualityConfigFile = File(baseDir, "network-quality-$suffix.json")
+        val outputFile = File(baseDir, "network-quality-$suffix.log")
+        var qualityProcess: Process? = null
+        try {
+            qualityConfigFile.writeText(qualityConfig.toString(2))
+            qualityProcess = ProcessBuilder(
+                "/system/bin/linker64", executable.absolutePath,
+                "-D", baseDir.absolutePath,
+                "-c", qualityConfigFile.absolutePath,
+                "tools", "--outbound", outboundTag,
+                "networkquality", "--serial", "--max-runtime", maxRuntimeSeconds.toString()
+            ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
+            val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
+            if (!qualityProcess.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                stopProcess(qualityProcess)
+                throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
+            }
+            val output = outputFile.takeIf { it.isFile }?.readText().orEmpty()
+            check(qualityProcess.exitValue() == 0) {
+                "sing-box Network Quality 执行失败：" + output.takeLast(2500)
+            }
+            return NetworkQualityResultParser.parse(output)
+        } finally {
+            qualityProcess?.let { if (it.isAlive) stopProcess(it) }
+            qualityConfigFile.delete()
+            outputFile.delete()
+        }
+    }
+
     @Synchronized
     fun isRunning(): Boolean = process?.isAlive == true
 
