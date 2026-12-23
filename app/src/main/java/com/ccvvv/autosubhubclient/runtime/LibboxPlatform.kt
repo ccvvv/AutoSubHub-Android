@@ -56,9 +56,13 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
     override fun usePlatformAutoRedirect(): Boolean = false
     override fun createAutoRedirect(options: ByteArray?, handler: AutoRedirectHandler?): AutoRedirectSession =
         throw UnsupportedOperationException("auto redirect is not used")
-    override fun autoDetectInterfaceControl(fd: Int) {}
-    override fun openTun(options: TunOptions): Int =
+    override fun autoDetectInterfaceControl(fd: Int) {
+        ProbeDiagnostics.record(app.filesDir, "platform_auto_detect_interface_control", org.json.JSONObject().put("fd", fd))
+    }
+    override fun openTun(options: TunOptions): Int {
+        ProbeDiagnostics.record(app.filesDir, "platform_open_tun_unexpected", org.json.JSONObject())
         throw IllegalStateException("TUN is not available in mixed-inbound probe mode; VPNService integration is a separate stage")
+    }
 
     override fun findConnectionOwner(
         ipProtocol: Int,
@@ -69,15 +73,21 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
     ): ConnectionOwner = ConnectionOwner().also { it.userId = -1 }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        ProbeDiagnostics.record(app.filesDir, "platform_start_default_monitor_enter", org.json.JSONObject())
         defaultNetworkMonitor.addListener(listener)
+        ProbeDiagnostics.record(app.filesDir, "platform_start_default_monitor_exit", org.json.JSONObject()
+            .put("network_available", defaultNetworkMonitor.defaultNetwork != null))
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        ProbeDiagnostics.record(app.filesDir, "platform_close_default_monitor_enter", org.json.JSONObject())
         defaultNetworkMonitor.removeListener(listener)
+        ProbeDiagnostics.record(app.filesDir, "platform_close_default_monitor_exit", org.json.JSONObject())
     }
 
     @Suppress("DEPRECATION")
     override fun getInterfaces(): NetworkInterfaceIterator {
+        ProbeDiagnostics.record(app.filesDir, "platform_get_interfaces_enter", org.json.JSONObject())
         val javaInterfaces = JavaNetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         val result = mutableListOf<BoxInterface>()
         for (network in connectivity.allNetworks) {
@@ -113,6 +123,10 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
             item.metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             result += item
         }
+        ProbeDiagnostics.record(app.filesDir, "platform_get_interfaces_exit", org.json.JSONObject()
+            .put("java_interfaces", javaInterfaces.size)
+            .put("android_networks", connectivity.allNetworks.size)
+            .put("returned_interfaces", result.size))
         val iterator = result.iterator()
         return object : NetworkInterfaceIterator {
             override fun hasNext(): Boolean = iterator.hasNext()
@@ -125,7 +139,10 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
     override fun includeAllNetworks(): Boolean = false
     override fun clearDNSCache() {}
     override fun readWIFIState(): WIFIState? = null
-    override fun localDNSTransport(): LocalDNSTransport = LibboxLocalDnsTransport
+    override fun localDNSTransport(): LocalDNSTransport {
+        ProbeDiagnostics.record(app.filesDir, "platform_local_dns_transport_requested", org.json.JSONObject())
+        return LibboxLocalDnsTransport
+    }
     override fun sendNotification(notification: Notification) {}
     override fun cancelNotification(identifier: String, typeID: Int) {}
     override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
