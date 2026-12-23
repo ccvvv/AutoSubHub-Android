@@ -195,13 +195,21 @@ class MainActivity : Activity() {
             }
         }
         val nativeTraceFiles = File(filesDir, "probe-diagnostics").listFiles()
-            ?.filter { it.isFile && it.name.startsWith("native-exit-") && it.name.endsWith(".trace.txt") }
+            ?.filter { it.isFile && it.name.startsWith("native-exit-") && it.name.endsWith(".tombstone.pb") }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         nativeTraceFiles.firstOrNull()?.let { traceFile ->
-            val traceText = runCatching { traceFile.readText().takeLast(12000) }.getOrDefault("")
-            if (traceText.isNotBlank()) {
-                appendRuntimeLog("Android 原生崩溃堆栈（${traceFile.name}，最多显示末尾 12 KB）：\\n$traceText")
-            }
+            val header = runCatching {
+                traceFile.inputStream().use { input ->
+                    val bytes = ByteArray(32)
+                    val count = input.read(bytes)
+                    if (count > 0) bytes.take(count).joinToString("") { "%02x".format(it) } else ""
+                }
+            }.getOrDefault("")
+            appendRuntimeLog(
+                "Android 原生崩溃记录已保存为二进制 protobuf：${traceFile.name}；" +
+                    "大小：${traceFile.length()} bytes；文件头：$header。" +
+                    "这不是文本文件，不能直接按 UTF-8 显示。"
+            )
         }
 
         val downloadQueueButton = Button(this).apply {
