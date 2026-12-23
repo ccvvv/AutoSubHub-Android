@@ -28,6 +28,9 @@ internal class LibboxDefaultNetworkMonitor(
     private val app = context.applicationContext
 
     private val listeners = linkedSetOf<InterfaceUpdateListener>()
+    // libbox may register the listener while Android is already delivering onAvailable.
+    // Serialize native interface updates and the shared last/lost state across both paths.
+    private val interfaceUpdateLock = Any()
     @Volatile var defaultNetwork: Network? = null
         private set
     private var registered = false
@@ -103,30 +106,43 @@ internal class LibboxDefaultNetworkMonitor(
     }
 
     private fun notifyOne(listener: InterfaceUpdateListener, network: Network?) {
-        if (network == null) {
-            if (last != null) lost = true
-            last = null
-            listener.updateDefaultInterface("", -1, false, false)
-            return
-        }
-        repeat(10) {
-            val properties = connectivity.getLinkProperties(network)
-            val name = properties?.interfaceName
-            val index = runCatching { NetworkInterface.getByName(name)?.index }.getOrNull()
-            if (name != null && index != null) {
-                val caps = connectivity.getNetworkCapabilities(network)
-                val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
-                listener.updateDefaultInterface(name, index, expensive, false)
-                val addresses = properties.linkAddresses
-                    .filter { !it.address.isLinkLocalAddress }
-                    .map { it.address.hostAddress.orEmpty() }.sorted()
-                val now = Triple(network, name, addresses)
-                val previous = last
-                last = now
-                if (previous != null && (previous != now || lost)) lost = false
+        synchronized(interfaceUpdateLock) {
+            if (network == null) {
+                if (last != null) lost = true
+                last = null
+                ProbeDiagnostics.record(app.filesDir, "before_native_default_interface_update",
+                    org.json.JSONObject().put("network", "none").put("thread", Thread.currentThread().name))
+                listener.updateDefaultInterface("", -1, false, false)
+                ProbeDiagnostics.record(app.filesDir, "after_native_default_interface_update",
+                    org.json.JSONObject().put("network", "none"))
                 return
             }
-            Thread.sleep(100)
+            repeat(10) {
+                val properties = connectivity.getLinkProperties(network)
+                val name = properties?.interfaceName
+                val index = runCatching { NetworkInterface.getByName(name)?.index }.getOrNull()
+                if (name != null && index != null) {
+                    val caps = connectivity.getNetworkCapabilities(network)
+                    val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+                    ProbeDiagnostics.record(app.filesDir, "before_native_default_interface_update",
+                        org.json.JSONObject().put("network", network.toString())
+                            .put("interface", name).put("index", index)
+                            .put("thread", Thread.currentThread().name))
+                    listener.updateDefaultInterface(name, index, expensive, false)
+                    ProbeDiagnostics.record(app.filesDir, "after_native_default_interface_update",
+                        org.json.JSONObject().put("network", network.toString())
+                            .put("interface", name).put("index", index))
+                    val addresses = properties.linkAddresses
+                        .filter { !it.address.isLinkLocalAddress }
+                        .map { it.address.hostAddress.orEmpty() }.sorted()
+                    val now = Triple(network, name, addresses)
+                    val previous = last
+                    last = now
+                    if (previous != null && (previous != now || lost)) lost = false
+                    return
+                }
+                Thread.sleep(100)
+            }
         }
     }
 }
