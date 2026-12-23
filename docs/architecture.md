@@ -24,7 +24,7 @@ Android UI
        └─ SSH receipt uploader / remote verification
 ```
 
-Mihomo is not used by the production Android runtime. The app bundles the official sing-box v1.14.7 Android ARM64 executable and starts it as a child process. The process owns the whole current runtime batch; it is not restarted for each node.
+Mihomo is not used by the production Android runtime. The app bundles the official sing-box v1.14.11 Android ARM64 executable and starts it as a child process. The process owns the whole current runtime batch; it is not restarted for each node.
 
 ## Candidate snapshot lifecycle
 
