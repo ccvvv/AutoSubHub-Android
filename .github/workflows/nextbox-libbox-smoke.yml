@@ -2,7 +2,7 @@ name: NextBox libbox reuse smoke test
 
 on:
   push:
-    branches: [test/nextbox-libbox-reuse]
+    branches: [test/nextbox-libbox-reuse, fix/nextbox-worker-client-reuse]
   pull_request:
     branches: [main]
   workflow_dispatch:
