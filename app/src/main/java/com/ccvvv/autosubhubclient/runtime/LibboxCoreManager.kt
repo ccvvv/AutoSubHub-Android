@@ -13,6 +13,10 @@ import dev.efah.nextbox.libbox.LogIterator
 import dev.efah.nextbox.libbox.OutboundGroupItemIterator
 import dev.efah.nextbox.libbox.OutboundGroupIterator
 import dev.efah.nextbox.libbox.OverrideOptions
+import dev.efah.nextbox.libbox.NetworkQualityTestHandler
+import dev.efah.nextbox.libbox.NetworkQualityTestProgress
+import dev.efah.nextbox.libbox.NetworkQualityResult
+import dev.efah.nextbox.libbox.NetworkQualityTestSession
 import dev.efah.nextbox.libbox.PlatformInterface
 import dev.efah.nextbox.libbox.SetupOptions
 import com.ccvvv.autosubhubclient.BuildConfig
@@ -112,6 +116,31 @@ internal class LibboxCoreManager(
             workerClients[group] ?: error("找不到 selector 对应的持久 CommandClient：$group")
         }
         client.selectOutbound(group, outbound)
+    }
+
+    /**
+     * Starts sing-box's native RFC-style network-quality test through one
+     * selected outbound. This is an opt-in experiment; it does not alter the
+     * existing node acceptance pipeline or start another VPN/TUN service.
+     */
+    fun startNetworkQualityTest(
+        workerSelector: String,
+        outboundTag: String,
+        configUrl: String,
+        serial: Boolean = true,
+        maxRuntimeSeconds: Int = 30,
+        http3: Boolean = false,
+        handler: NetworkQualityTestHandler,
+    ): NetworkQualityTestSession {
+        require(configUrl.isNotBlank()) { "Network Quality config URL 不能为空" }
+        require(maxRuntimeSeconds in 1..300) { "Network Quality 测试时长必须为 1..300 秒" }
+        val client = synchronized(this) {
+            check(server != null) { "libbox 核心尚未启动" }
+            workerClients[workerSelector] ?: error("找不到 selector 对应的持久 CommandClient：$workerSelector")
+        }
+        return client.startNetworkQualityTest(
+            configUrl, outboundTag, serial, maxRuntimeSeconds.toInt(), http3, handler
+        )
     }
 
     @Synchronized
