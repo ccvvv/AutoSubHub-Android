@@ -828,7 +828,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             try {
                 stopExecutor(pool) { workerShutdownIncomplete = true }
             } finally {
-                if (workerShutdownIncomplete) {
+                if (workerShutdownIncomplete && libboxCore != null) {
                     // A native call may ignore interruption. Never close libbox while
                     // any executor can still be inside JNI/Go; require process restart.
                     LibboxCoreManager.markShutdownDeferred()
