@@ -1,6 +1,7 @@
 package com.ccvvv.autosubhubclient.runtime
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import org.json.JSONArray
@@ -50,7 +51,16 @@ internal object NativeCrashHistory {
                 .put("rss_kb", info.rss)
             summary.put(item)
             val trace = runCatching { info.traceInputStream?.use { input ->
-                val bytes = input.readNBytes(MAX_TRACE_BYTES)
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var remaining = MAX_TRACE_BYTES
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (count <= 0) break
+                    output.write(buffer, 0, count)
+                    remaining -= count
+                }
+                val bytes = output.toByteArray()
                 if (bytes.isNotEmpty()) {
                     val file = File(dir, "native-exit-${info.timestamp}.trace.txt")
                     FileOutputStream(file).use { it.write(bytes) }
