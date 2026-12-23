@@ -8,13 +8,13 @@ import kotlin.math.roundToLong
  * The CLI writes this summary to stderr; the process runner captures both streams.
  */
 internal object NetworkQualityResultParser {
-    private val idlePattern = Regex("""(?m)^\\s*Idle Latency:\\s*(\\d+)\\s*ms\\s*$""")
+    private val idlePattern = Regex("""(?m)^\s*Idle Latency:\s*(\d+)\s*ms\s*$""")
     private val capacityPattern = Regex(
-        """(?m)^\\s*(Download|Upload) Capacity:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(Gbps|Mbps|Kbps|bps)\\s+Accuracy:\\s*(Low|Medium|High)\\s*$""",
+        """(?m)^\s*(Download|Upload) Capacity:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+Accuracy:\s*(Low|Medium|High)\s*$""",
         RegexOption.IGNORE_CASE
     )
     private val rpmPattern = Regex(
-        """(?m)^\\s*(Download|Upload) Responsiveness:\\s*(\\d+)\\s*RPM\\s+Accuracy:\\s*(Low|Medium|High)\\s*$""",
+        """(?m)^\s*(Download|Upload) Responsiveness:\s*(\d+)\s*RPM\s+Accuracy:\s*(Low|Medium|High)\s*$""",
         RegexOption.IGNORE_CASE
     )
 
