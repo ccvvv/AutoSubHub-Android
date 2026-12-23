@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.ccvvv.autosubhubclient.newapp"
-        minSdk = 26
+        minSdk = 29 // NextBox libbox AAR is built for Android API 29+
         targetSdk = 35
         versionCode = 10
         versionName = "0.2.1"
@@ -67,6 +67,8 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 }
 
 dependencies {
+    // Test-branch integration: generated from the pinned NextBox-core source.
+    implementation(files("libs/libbox.aar"))
     implementation("org.eclipse.jgit:org.eclipse.jgit:7.2.0.202503040940-r")
     implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache:7.2.0.202503040940-r")
     implementation("org.yaml:snakeyaml:2.4")
