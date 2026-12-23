@@ -98,7 +98,43 @@ class ProbeRuntimeInitializer(private val filesDir: File) {
             require(legacyDir.walkTopDown().none { java.nio.file.Files.isSymbolicLink(it.toPath()) }) {
                 "旧版核心目录包含符号链接，拒绝递归清理"
             }
-            legacyCoreEntries = listOf(legacyDir)
+            legacyCoreEntries = legacyCoreEntries + legacyDir
+        }
+
+        // Remove the old bundled sing-box CLI copied into app-private storage by previous builds.
+        // The libbox runtime no longer launches this executable; terminate any exact matching
+        // leftover process before deleting the binary directory.
+        val legacySingBoxDir = File(filesDir, "sing-box")
+        if (legacySingBoxDir.exists()) {
+            require(legacySingBoxDir.isDirectory && !java.nio.file.Files.isSymbolicLink(legacySingBoxDir.toPath())) {
+                "旧版 sing-box CLI 目录不是安全的文件夹"
+            }
+            val legacyBinary = File(legacySingBoxDir, "sing-box-android-arm64").canonicalPath
+            val probePrefix = File(filesDir, "singbox-probe").canonicalPath + File.separator
+            val targets = findOrphanProbeProcesses(legacyBinary, probePrefix)
+            targets.forEach { (pid, commandLine) ->
+                val current = readCommandLine(pid)
+                if (current == null || current != commandLine) return@forEach
+                val uid = readUid(pid)
+                    ?: error("发现旧版 sing-box CLI 残留进程 PID=$pid，但无法核验进程 UID")
+                if (uid != AndroidProcess.myUid()) return@forEach
+                AndroidProcess.killProcess(pid)
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (System.nanoTime() < deadline && isSameProbeProcess(pid, legacyBinary, probePrefix)) {
+                    Thread.sleep(50)
+                }
+                check(!isSameProbeProcess(pid, legacyBinary, probePrefix)) {
+                    "无法确认旧版 sing-box CLI 进程已退出（PID=$pid）；旧核心目录未清理"
+                }
+                terminated++
+            }
+            check(findOrphanProbeProcesses(legacyBinary, probePrefix).isEmpty()) {
+                "仍检测到旧版 sing-box CLI 进程；拒绝删除旧核心目录"
+            }
+            require(legacySingBoxDir.walkTopDown().none { java.nio.file.Files.isSymbolicLink(it.toPath()) }) {
+                "旧版 sing-box CLI 目录包含符号链接，拒绝递归清理"
+            }
+            legacyCoreEntries = legacyCoreEntries + legacySingBoxDir
         }
 
         // An explicit environment reset intentionally discards unfinished batch checkpoints,
