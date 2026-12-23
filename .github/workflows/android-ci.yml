@@ -3,7 +3,7 @@ name: Android CI
 # Trigger a fresh build for the 20-node libbox startup isolation diagnostic.
 on:
   push:
-    branches: [main, production/sing-box-core, test/nextbox-libbox-reuse]
+    branches: [main, production/sing-box-core, test/nextbox-libbox-reuse, test/nextbox-libbox-exclude-vpn-active-network]
   pull_request:
     branches: [main]
   workflow_dispatch:
