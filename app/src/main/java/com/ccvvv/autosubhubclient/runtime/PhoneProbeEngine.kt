@@ -42,6 +42,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         skipBatchWrapper: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): Outcome {
+        ProbeDiagnostics.begin(filesDir)
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, DOWNLOAD_WORKERS)
@@ -594,9 +595,24 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             // Stage 2: prove a real request through the selected sing-box outbound.
             runBatchStage(runtimeNames, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
-                val runtimeSelection = selectLibbox(libboxCore!!, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
+                val workerIndex = builtConfig!!.selectorTags.indexOf(selector)
+                ProbeDiagnostics.record(filesDir, "stage2_worker_started", JSONObject()
+                    .put("node", name).put("worker", workerIndex).put("selector", selector)
+                    .put("outbound", outboundTag).put("proxy", proxy.address.toString()))
+                ProbeDiagnostics.record(filesDir, "before_select_outbound", JSONObject()
+                    .put("node", name).put("worker", workerIndex).put("selector", selector).put("outbound", outboundTag))
+                val runtimeSelection = selectLibbox(libboxCore!!, selector, outboundTag, name, proxyRecords.getValue(name).type)
+                ProbeDiagnostics.record(filesDir, "after_select_outbound", JSONObject()
+                    .put("node", name).put("worker", workerIndex).put("selector", selector).put("outbound", outboundTag))
                 row.put("runtime_selection", runtimeSelection)
+                ProbeDiagnostics.record(filesDir, "before_proxy_request", JSONObject()
+                    .put("node", name).put("worker", workerIndex).put("proxy", proxy.address.toString()))
                 val proxyCheck = checkProxyConnectivity(proxy)
+                ProbeDiagnostics.record(filesDir, "after_proxy_request", JSONObject()
+                    .put("node", name).put("worker", workerIndex).put("status", proxyCheck.optString("status"))
+                    .put("http_status", proxyCheck.optInt("http_status", -1))
+                    .put("error", proxyCheck.optString("error_message")))
                 row.put("singbox_proxy_check", proxyCheck)
                 stageTimes.put("singbox_proxy_check_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 if (proxyCheck.optString("status") == "passed") row.put("status", "singbox_passed")
