@@ -132,8 +132,6 @@ object SingBoxBatchConfigBuilder {
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put("route", JSONObject().put("rules", rules).put("final", selectorTags.first()))
-            .put("experimental", JSONObject().put("clash_api",
-                JSONObject().put("external_controller", "[::1]:$apiPort").put("secret", secret)))
         return Built(config, selectorTags, inboundPorts, apiPort, secret, finalTags, unsupported)
     }
 }
