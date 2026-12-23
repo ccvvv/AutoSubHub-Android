@@ -2,6 +2,7 @@ package com.ccvvv.autosubhubclient.runtime
 
 import android.content.Context
 import android.util.Log
+import dev.efah.nextbox.libbox.CommandClient
 import dev.efah.nextbox.libbox.CommandClientHandler
 import dev.efah.nextbox.libbox.CommandClientOptions
 import dev.efah.nextbox.libbox.CommandServer
@@ -33,6 +34,9 @@ internal class LibboxCoreManager(
 ) {
     private val app = context.applicationContext
     private var server: CommandServer? = null
+    // One persistent command connection per worker selector. A worker owns its
+    // client for the whole batch, avoiding per-node JNI/Go wrapper churn.
+    private val workerClients = LinkedHashMap<String, CommandClient>()
 
     @Synchronized
     fun start(configJson: String) {
@@ -68,20 +72,52 @@ internal class LibboxCoreManager(
         }
     }
 
+    /**
+     * Establish one long-lived command connection for each isolated worker
+     * selector. Called once after the service starts and before probe workers.
+     */
     @Synchronized
-    fun selectOutbound(group: String, outbound: String) {
+    fun prepareWorkerClients(selectors: List<String>) {
         check(server != null) { "libbox 核心尚未启动" }
-        val client = Libbox.newCommandClient(QuietCommandClientHandler(), CommandClientOptions())
+        check(workerClients.isEmpty()) { "libbox worker clients 已初始化" }
+        var connecting: CommandClient? = null
         try {
-            client.connect()
-            client.selectOutbound(group, outbound)
-        } finally {
-            runCatching { client.disconnect() }
+            selectors.distinct().forEach { selector ->
+                val client = Libbox.newCommandClient(QuietCommandClientHandler(), CommandClientOptions())
+                connecting = client
+                client.connect()
+                workerClients[selector] = client
+                connecting = null
+            }
+            ProbeDiagnostics.record(app.filesDir, "libbox_worker_clients_ready", org.json.JSONObject()
+                .put("count", workerClients.size)
+                .put("selectors", org.json.JSONArray(workerClients.keys)))
+        } catch (failure: Exception) {
+            connecting?.let { runCatching { it.disconnect() } }
+            workerClients.values.forEach { client -> runCatching { client.disconnect() } }
+            workerClients.clear()
+            throw IllegalStateException("libbox worker command client 初始化失败：${failure.message}", failure)
         }
+    }
+
+    /**
+     * Each selector is owned by exactly one probe worker. Do not put a
+     * manager-wide monitor around this native call: independent workers must
+     * be able to switch their own selectors concurrently.
+     */
+    fun selectOutbound(group: String, outbound: String) {
+        val client = synchronized(this) {
+            check(server != null) { "libbox 核心尚未启动" }
+            workerClients[group] ?: error("找不到 selector 对应的持久 CommandClient：$group")
+        }
+        client.selectOutbound(group, outbound)
     }
 
     @Synchronized
     fun stop() {
+        val clients = workerClients.values.toList()
+        workerClients.clear()
+        clients.forEach { client -> runCatching { client.disconnect() } }
         val current = server ?: return
         server = null
         runCatching { current.closeService() }
