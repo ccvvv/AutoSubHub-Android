@@ -787,27 +787,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
     }
 
-    /** Stop probe workers before tearing down the sing-box batch core. */
+    /** Stop probe workers before tearing down the in-process libbox batch core. */
     private fun stopExecutor(executor: ExecutorService) {
         executor.shutdownNow()
         check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
             "测速工作线程未能在 10 秒内退出；拒绝释放 sing-box 运行环境"
         }
-    }
-
-    private fun waitSingBoxApi(api: String, secret: String, core: SingBoxCoreManager) {
-        var last: Exception? = null
-        repeat(12) {
-            check(core.isRunning()) { "sing-box 批次核心提前退出" }
-            try {
-                apiCall("$api/version", secret, "GET")
-                return
-            } catch (error: Exception) {
-                last = error
-                Thread.sleep(250)
-            }
-        }
-        throw ProbeInfrastructureException("sing-box Clash API 启动失败", last)
     }
 
     private fun selectLibbox(
@@ -859,135 +844,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         }
         if (message.contains("下载不完整")) return "incomplete"
         return "test_error"
-    }
-
-    /**
-     * Talks to the Sing-box controller over a raw IPv6 loopback socket.
-     * Android cleartext policy blocks HttpURLConnection for this local HTTP
-     * endpoint on some devices. A raw socket avoids that policy path while
-     * the strict URL validation below prevents connecting anywhere except ::1.
-     */
-    private fun apiCall(url: String, secret: String, method: String, body: ByteArray? = null): ByteArray {
-        val endpoint = URL(url)
-        require(endpoint.protocol == "http" && endpoint.host.removePrefix("[").removeSuffix("]") == "::1") {
-            "sing-box API 只允许通过 IPv6 loopback HTTP 访问"
-        }
-        require(endpoint.userInfo == null && endpoint.ref == null) { "sing-box API URL 不允许 user-info 或 fragment" }
-        require(method == "GET" || method == "POST" || method == "PUT" || method == "DELETE") {
-            "sing-box API HTTP method 不受支持：$method"
-        }
-        val port = if (endpoint.port >= 0) endpoint.port else 80
-        val path = (endpoint.file.ifEmpty { "/" }).let { if (it.startsWith("/")) it else "/$it" }
-        val socket = java.net.Socket()
-        try {
-            socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
-            )), port), 8000)
-            socket.soTimeout = 8000
-            val output = socket.getOutputStream()
-            val headers = buildString {
-                append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
-                append("Host: [::1]:").append(port).append("\r\n")
-                append("Authorization: Bearer ").append(secret).append("\r\n")
-                append("Connection: close\r\n")
-                if (body != null) {
-                    append("Content-Type: application/json\r\n")
-                    append("Content-Length: ").append(body.size).append("\r\n")
-                }
-                append("\r\n")
-            }
-            output.write(headers.toByteArray(Charsets.US_ASCII))
-            if (body != null) output.write(body)
-            output.flush()
-
-            val input = java.io.BufferedInputStream(socket.getInputStream())
-            fun readLine(limit: Int = 16 * 1024): String {
-                val line = ByteArrayOutputStream()
-                var previous = -1
-                while (line.size() <= limit) {
-                    val next = input.read()
-                    if (next < 0) throw java.io.IOException("sing-box API 响应头意外结束")
-                    if (previous == 13 && next == 10) {
-                        val bytes = line.toByteArray()
-                        return String(bytes, 0, (bytes.size - 1).coerceAtLeast(0), Charsets.US_ASCII)
-                    }
-                    line.write(next)
-                    previous = next
-                }
-                throw java.io.IOException("sing-box API 响应行超过限制")
-            }
-
-            val statusLine = readLine()
-            val statusMatch = Regex("^HTTP/1\\.[01] ([0-9]{3})(?: .*)?$").matchEntire(statusLine)
-                ?: throw java.io.IOException("sing-box API 状态行无效：$statusLine")
-            val code = statusMatch.groupValues[1].toInt()
-            val responseHeaders = LinkedHashMap<String, String>()
-            var headerBytes = statusLine.length
-            while (true) {
-                val line = readLine()
-                headerBytes += line.length
-                if (headerBytes > 64 * 1024) throw java.io.IOException("sing-box API 响应头超过 64 KiB")
-                if (line.isEmpty()) break
-                val split = line.indexOf(':')
-                if (split <= 0) throw java.io.IOException("sing-box API 响应头格式无效")
-                val name = line.substring(0, split).trim().lowercase()
-                val value = line.substring(split + 1).trim()
-                responseHeaders[name] = listOfNotNull(responseHeaders[name], value).joinToString(", ")
-            }
-
-            // /proxies/{selector} can contain thousands of nodes. Read the
-            // complete body, but never accept a truncated response over 4 MiB.
-            val bytes = when {
-                code == 204 || code == 304 || method == "HEAD" -> ByteArray(0)
-                responseHeaders["transfer-encoding"]?.lowercase()?.split(',')?.any { it.trim() == "chunked" } == true -> {
-                    val out = ByteArrayOutputStream()
-                    while (true) {
-                        val sizeLine = readLine(1024).substringBefore(';').trim()
-                        val size = sizeLine.toLongOrNull(16)
-                            ?: throw java.io.IOException("sing-box API chunk 长度无效")
-                        if (size == 0L) {
-                            while (readLine().isNotEmpty()) { /* consume trailers */ }
-                            break
-                        }
-                        if (size > MAX_API_RESPONSE_BYTES || out.size().toLong() + size > MAX_API_RESPONSE_BYTES) {
-                            throw ProbeInfrastructureException("sing-box API 响应超过 4 MiB 上限，拒绝解析不完整数据")
-                        }
-                        var remaining = size
-                        val buffer = ByteArray(8192)
-                        while (remaining > 0) {
-                            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                            if (count < 0) throw java.io.IOException("sing-box API chunk 数据意外结束")
-                            out.write(buffer, 0, count)
-                            remaining -= count
-                        }
-                        if (input.read() != 13 || input.read() != 10) throw java.io.IOException("sing-box API chunk 终止符无效")
-                    }
-                    out.toByteArray()
-                }
-                responseHeaders["content-length"] != null -> {
-                    val length = responseHeaders["content-length"]!!.toLongOrNull()
-                        ?: throw java.io.IOException("sing-box API Content-Length 无效")
-                    if (length > MAX_API_RESPONSE_BYTES) throw ProbeInfrastructureException("sing-box API 响应超过 4 MiB 上限，拒绝解析不完整数据")
-                    val out = ByteArrayOutputStream(length.toInt())
-                    val buffer = ByteArray(8192)
-                    var remaining = length
-                    while (remaining > 0) {
-                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                        if (count < 0) throw java.io.IOException("sing-box API 响应体意外结束")
-                        out.write(buffer, 0, count)
-                        remaining -= count
-                    }
-                    out.toByteArray()
-                }
-                else -> bounded(input, MAX_API_RESPONSE_BYTES + 1).also {
-                    if (it.size > MAX_API_RESPONSE_BYTES) throw ProbeInfrastructureException("sing-box API 响应超过 4 MiB 上限，拒绝解析不完整数据")
-                }
-            }
-            check(code in 200..299) { "sing-box API HTTP $code: " + String(bytes, Charsets.UTF_8).take(300) }
-            return bytes
-        } finally {
-            socket.close()
-        }
     }
 
     private fun checkApp(name: String, target: String, proxy: Proxy): JSONObject {
@@ -1224,7 +1080,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val DOWNLOAD_WORKERS = 10
-        private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
         private const val MAX_TCP_WORKERS = 300
