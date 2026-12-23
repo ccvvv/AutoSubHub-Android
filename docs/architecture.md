@@ -39,7 +39,13 @@ Mihomo is not used by the production Android runtime. The app bundles the offici
 
 The outer scheduler processes the complete manifest in 1,000-node batches while preserving one global stage order:
 
-1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.\n2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.\n3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch.\n4. Run application checks through the selected worker listener; stop after 3 successes from the 9 configured URLs.\n5. Run streaming checks; up to 6 services are checked and one confirmed success is sufficient.\n6. Run the official sing-box Network Quality command as the final gate. It uses a temporary config without inbound listeners or Clash API, and explicitly targets the tested node outbound. It records idle latency, download/upload capacity, download/upload RPM and each accuracy level. The former fixed-size download test is not run.\n7. Persist the batch receipt/checkpoint before moving to the next batch.
+1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.
+2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.
+3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch.
+4. Run application checks through the selected worker listener; stop after 3 successes from the 9 configured URLs.
+5. Run streaming checks; up to 6 services are checked and one confirmed success is sufficient.
+6. Run the official sing-box Network Quality command as the final gate. It uses a temporary config without inbound listeners or Clash API, and explicitly targets the tested node outbound. It records idle latency, download/upload capacity, download/upload RPM and each accuracy level. The former fixed-size download test is not run.
+7. Persist the batch receipt/checkpoint before moving to the next batch.
 
 The TCP worker setting is limited to 1–300. Runtime worker concurrency is limited to 1–20. These are configuration limits, not device performance guarantees. There is no 100-node experiment limit.
 
