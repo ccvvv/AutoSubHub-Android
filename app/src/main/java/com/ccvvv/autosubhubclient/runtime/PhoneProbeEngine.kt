@@ -42,7 +42,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         skipBatchWrapper: Boolean = false,
         onProgress: (String) -> Unit = {}
     ): Outcome {
-        ProbeDiagnostics.begin(filesDir)
+        ProbeDiagnostics.begin(filesDir, newTask = !skipBatchWrapper)
+        ProbeDiagnostics.record(filesDir, "run_parameters", JSONObject()
+            .put("workers", workers).put("tcp_workers", tcpWorkers)
+            .put("skip_tcp", skipTcpPreflight).put("skip_batch_wrapper", skipBatchWrapper)
+            .put("candidate_count", bundle.candidateCount))
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, DOWNLOAD_WORKERS)
@@ -432,6 +436,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         var libboxCore: LibboxCoreManager? = null
         var builtConfig: SingBoxBatchConfigBuilder.Built? = null
         try {
+            ProbeDiagnostics.record(filesDir, "probe_pipeline_initialized", JSONObject()
+                .put("nodes", names.size).put("workers", workers).put("runtime_workers", runtimeWorkers))
             // Batch-stage pipeline: every node completes a whole stage before the next stage starts.
             val rowsById = linkedMapOf<String, JSONObject>()
             names.forEach { name ->
@@ -496,6 +502,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .coerceIn(progressStart, progressEnd)
                             onProgress("正在测速:$stageLabel / $name\n＊－－－－－－－－－－ $before%")
                             try {
+                                ProbeDiagnostics.record(filesDir, "stage_worker_dispatched", JSONObject()
+                                    .put("stage", stageLabel).put("node", name).put("worker", worker))
                                 action(name, selector, proxy, row, stageTimes)
                             } catch (e: ProbeInfrastructureException) {
                                 throw e
@@ -538,6 +546,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
 
+            ProbeDiagnostics.record(filesDir, "before_tcp_stage", JSONObject().put("nodes", names.size))
             // Stage 1: finish TCP preflight for the complete manifest before sing-box starts.
             if (!skipTcpPreflight) {
                 val tcpPool = Executors.newFixedThreadPool(tcpWorkers)
@@ -572,12 +581,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
+            ProbeDiagnostics.record(filesDir, "after_tcp_stage", JSONObject()
+                .put("passed", tcpPassedNames.size).put("total", names.size))
             if (tcpPassedNames.isNotEmpty()) {
+                ProbeDiagnostics.record(filesDir, "before_libbox_config_build", JSONObject().put("nodes", tcpPassedNames.size))
                 val built = SingBoxBatchConfigBuilder.build(
                     tcpPassedNames.map { proxyMapsByName.getValue(it) },
                     runtimeWorkers, apiPort, basePort, secret
                 )
                 builtConfig = built
+                ProbeDiagnostics.record(filesDir, "after_libbox_config_build", JSONObject()
+                    .put("supported", built.nodeTagsByName.size).put("unsupported", built.unsupported.size)
+                    .put("config_present", built.config != null))
                 built.unsupported.forEach { (name, reason) ->
                     rowsById.getValue(ids.getValue(name))
                         .put("status", "failed")
@@ -586,12 +601,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
                 if (built.config != null) {
                     libboxCore = LibboxCoreManager(appContext)
+                    ProbeDiagnostics.record(filesDir, "before_libbox_start", JSONObject())
                     libboxCore!!.start(built.config.toString())
+                    ProbeDiagnostics.record(filesDir, "after_libbox_start", JSONObject())
                     onProgress("NextBox libbox 批次核心已启动：支持节点 ${built.nodeTagsByName.size} 个；worker ${built.selectorTags.size} 个")
                 }
             }
             val runtimeNames = tcpPassedNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
 
+            ProbeDiagnostics.record(filesDir, "before_stage2_dispatch", JSONObject().put("runtime_nodes", runtimeNames.size))
             // Stage 2: prove a real request through the selected sing-box outbound.
             runBatchStage(runtimeNames, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
