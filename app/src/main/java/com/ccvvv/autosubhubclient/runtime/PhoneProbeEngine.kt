@@ -44,7 +44,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     ): Outcome {
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
-        val runtimeWorkers = maxOf(workers, DOWNLOAD_WORKERS)
+        val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
