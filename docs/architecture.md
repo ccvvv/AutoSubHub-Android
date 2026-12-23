@@ -17,7 +17,7 @@ Android UI
        │    │    ├─ worker 0: mixed inbound + selector 0
        │    │    ├─ worker 1: mixed inbound + selector 1
        │    │    └─ ...
-       │    ├─ application + exit-IP + download checks
+       │    ├─ application checks
        │    ├─ streaming checks
        │    └─ receipt + batch checkpoints
        ├─ GitHub read-only candidate adapter
@@ -39,12 +39,7 @@ Mihomo is not used by the production Android runtime. The app bundles the offici
 
 The outer scheduler processes the complete manifest in 1,000-node batches while preserving one global stage order:
 
-1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.
-2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.
-3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch, so the global worker queue does not need modulo partitioning.
-4. Run application checks, exit-IP verification and 5 MiB download checks through the selected worker listener. Application checks stop after 3 successes from the 9 configured URLs. The download gate requires at least 500 KB/s and a real speed value.
-5. After all application/download work for the batch, run streaming checks through the same batch core. Up to 6 services are checked; one confirmed success is sufficient.
-6. Persist the batch receipt/checkpoint before moving to the next batch.
+1. Finish TCP preflight for every candidate before starting any sing-box runtime batch.\n2. For TCP survivors, create a sing-box batch config containing only successfully convertible nodes.\n3. Start one sing-box process for that batch. Each worker has its own mixed inbound and selector. Every selector can choose any supported node in the batch.\n4. Run application checks through the selected worker listener; stop after 3 successes from the 9 configured URLs.\n5. Run streaming checks; up to 6 services are checked and one confirmed success is sufficient.\n6. Run the official sing-box Network Quality command as the final gate. It uses a temporary config without inbound listeners or Clash API, and explicitly targets the tested node outbound. It records idle latency, download/upload capacity, download/upload RPM and each accuracy level. The former fixed-size download test is not run.\n7. Persist the batch receipt/checkpoint before moving to the next batch.
 
 The TCP worker setting is limited to 1–300. Runtime worker concurrency is limited to 1–20. These are configuration limits, not device performance guarantees. There is no 100-node experiment limit.
 
@@ -70,4 +65,4 @@ Before a manual reset, the runtime initializer scans process command lines for t
 
 CI verifies the upstream Android ARM64 archive SHA-256, runs unit tests, emits a generated batch config and validates it with the official sing-box Linux CLI, builds the APK, verifies the packaged sing-box binary and license asset, and checks the stable APK signing certificate.
 
-These checks establish build and config-schema validity. They do not replace on-device tests for child-process startup, actual proxy traffic, exit IP, download speed or streaming availability.
+These checks establish build and config-schema validity. They do not replace on-device tests for child-process startup, actual proxy traffic, exit IP, Network Quality results or streaming availability.
