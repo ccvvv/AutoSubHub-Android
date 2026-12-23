@@ -432,6 +432,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         val api = "http://[::1]:$apiPort"
         val tcpEndpoints = TcpPreflight.endpoints(proxyRecords)
         val pool = Executors.newFixedThreadPool(workers)
+        var workerShutdownIncomplete = false
         val results = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         var libboxCore: LibboxCoreManager? = null
         var builtConfig: SingBoxBatchConfigBuilder.Built? = null
@@ -570,7 +571,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     }
                     }
                 } finally {
-                    stopExecutor(tcpPool)
+                    stopExecutor(tcpPool) { workerShutdownIncomplete = true }
                 }
     
             } else {
@@ -745,7 +746,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                         }
                     }
-                } finally { stopExecutor(streamPool) }
+                } finally { stopExecutor(streamPool) { workerShutdownIncomplete = true } }
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 75%")
 
             val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
@@ -781,7 +782,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         if (!passed) row.put("failure_stage", "download_speed")
                     }
                 } finally {
-                    stopExecutor(downloadPool)
+                    stopExecutor(downloadPool) { workerShutdownIncomplete = true }
                 }
             } else onProgress("正在测速:无节点进入下载测速阶段\n＊－－－－－－－－－－ 100%")
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
@@ -825,18 +826,27 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 if (ordered.size == names.size) "completed" else "partial")
         } finally {
             try {
-                stopExecutor(pool)
+                stopExecutor(pool) { workerShutdownIncomplete = true }
             } finally {
-                libboxCore?.stop()
+                if (workerShutdownIncomplete) {
+                    // A native call may ignore interruption. Never close libbox while
+                    // any executor can still be inside JNI/Go; require process restart.
+                    LibboxCoreManager.markShutdownDeferred()
+                    ProbeDiagnostics.record(filesDir, "libbox_stop_deferred_active_workers", JSONObject()
+                        .put("reason", "executor_termination_timeout"))
+                } else {
+                    libboxCore?.stop()
+                }
             }
         }
     }
 
     /** Stop probe workers before tearing down the in-process libbox batch core. */
-    private fun stopExecutor(executor: ExecutorService) {
+    private fun stopExecutor(executor: ExecutorService, onTimeout: () -> Unit = {}) {
         executor.shutdownNow()
-        check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
-            "测速工作线程未能在 10 秒内退出；拒绝释放 sing-box 运行环境"
+        if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+            onTimeout()
+            throw ProbeInfrastructureException("测速工作线程未能在 10 秒内退出；为避免 native use-after-free，拒绝释放 sing-box 运行环境")
         }
     }
 
