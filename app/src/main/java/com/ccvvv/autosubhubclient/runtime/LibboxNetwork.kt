@@ -41,6 +41,9 @@ internal class LibboxDefaultNetworkMonitor(
     private val request = NetworkRequest.Builder()
         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+        // Never allow the VPN transport itself (for example tun0) to be
+        // selected as libbox's underlying/default network.
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         .build()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -78,12 +81,19 @@ internal class LibboxDefaultNetworkMonitor(
             }
             registered = true
             ProbeDiagnostics.record(app.filesDir, "network_monitor_callback_registered", org.json.JSONObject())
-            if (defaultNetwork == null) defaultNetwork = connectivity.activeNetwork
+            // Do not fall back to ConnectivityManager.activeNetwork here: while a VPN is
+            // active it can be the VPN network itself (tun0), not the physical underlay.
+            // Wait for onAvailable() from the NOT_VPN-constrained request instead.
             LibboxDefaultNetworkMonitorHolder.network = defaultNetwork
         }
-        notifyOne(listener, defaultNetwork)
+        val initialNetwork = defaultNetwork
+        if (initialNetwork != null) {
+            notifyOne(listener, initialNetwork)
+        } else {
+            ProbeDiagnostics.record(app.filesDir, "network_monitor_waiting_for_non_vpn_network", org.json.JSONObject())
+        }
         ProbeDiagnostics.record(app.filesDir, "network_monitor_add_listener_exit", org.json.JSONObject()
-            .put("network_available", defaultNetwork != null))
+            .put("network_available", initialNetwork != null))
     }
 
     @Synchronized fun removeListener(listener: InterfaceUpdateListener) {
