@@ -14,16 +14,16 @@ internal object ProbeDiagnostics {
     private const val PREVIOUS = "previous-run.log"
 
     @Synchronized
-    fun begin(filesDir: File) {
+    fun begin(filesDir: File, newTask: Boolean = true) {
         val dir = File(filesDir, DIRECTORY)
         if (!dir.exists()) dir.mkdirs()
         val current = File(dir, CURRENT)
-        if (current.exists()) {
+        if (newTask && current.exists()) {
             val previous = File(dir, PREVIOUS)
             runCatching { if (previous.exists()) previous.delete() }
             runCatching { current.renameTo(previous) }
         }
-        recordLocked(current, "run_started", JSONObject())
+        recordLocked(current, if (newTask) "run_started" else "batch_run_started", JSONObject())
     }
 
     @Synchronized
