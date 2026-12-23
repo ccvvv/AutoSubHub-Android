@@ -14,7 +14,7 @@ import dev.efah.nextbox.libbox.OutboundGroupItemIterator
 import dev.efah.nextbox.libbox.OutboundGroupIterator
 import dev.efah.nextbox.libbox.OverrideOptions
 import dev.efah.nextbox.libbox.NetworkQualityTestHandler
-import dev.efah.nextbox.libbox.NetworkQualityTestProgress
+import dev.efah.nextbox.libbox.NetworkQualityProgress
 import dev.efah.nextbox.libbox.NetworkQualityResult
 import dev.efah.nextbox.libbox.NetworkQualityTestSession
 import dev.efah.nextbox.libbox.PlatformInterface
