@@ -1,6 +1,6 @@
 name: Android CI
 
-# Trigger a fresh build for the latest SSH upload diagnostics.
+# Trigger a fresh build for the latest libbox startup diagnostics.
 on:
   push:
     branches: [main, production/sing-box-core, test/nextbox-libbox-reuse]
