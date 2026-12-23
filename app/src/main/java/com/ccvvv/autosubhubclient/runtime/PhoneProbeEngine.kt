@@ -610,6 +610,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     ProbeDiagnostics.record(filesDir, "before_libbox_start", JSONObject())
                     libboxCore!!.start(built.config.toString())
                     ProbeDiagnostics.record(filesDir, "after_libbox_start", JSONObject())
+                    ProbeDiagnostics.record(filesDir, "before_worker_clients_init", JSONObject()
+                        .put("worker_count", built.selectorTags.size))
+                    libboxCore!!.prepareWorkerClients(built.selectorTags)
+                    ProbeDiagnostics.record(filesDir, "after_worker_clients_init", JSONObject()
+                        .put("worker_count", built.selectorTags.size))
                     onProgress("NextBox libbox 批次核心已启动：支持节点 ${built.nodeTagsByName.size} 个；worker ${built.selectorTags.size} 个")
                 }
             }
