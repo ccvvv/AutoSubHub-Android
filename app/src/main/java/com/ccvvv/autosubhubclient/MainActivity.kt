@@ -675,6 +675,7 @@ class MainActivity : Activity() {
         }
         root.addView(sourceUrlInput)
         val sourceProbeButton = Button(this).apply {
+            val sourceButton = this
             text = "下载订阅并按正式流程测速"
             setOnClickListener {
                 if (initializationRunning || probeRunning) {
@@ -699,7 +700,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 formalProbeButton.isEnabled = false
                 resetProbeButton.isEnabled = false
-                sourceProbeButton.isEnabled = false
+                sourceButton.isEnabled = false
                 probeStatus.text = "正在下载并解析外部订阅源；不会修改原始订阅链接或现有待测池快照。"
                 appendRuntimeLog("开始外部订阅源测速：下载订阅、生成独立候选快照，然后复用正式测速流程；TCP 并发 $tcpWorkers，其他阶段并发 $workers")
                 ioExecutor.execute {
@@ -738,7 +739,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
                                 probeRunning = false
-                                sourceProbeButton.isEnabled = true
+                                sourceButton.isEnabled = true
                                 formalProbeButton.isEnabled = true
                                 resetProbeButton.isEnabled = true
                                 isEnabled = true
