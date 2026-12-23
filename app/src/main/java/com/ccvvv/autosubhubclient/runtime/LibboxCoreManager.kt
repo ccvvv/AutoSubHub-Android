@@ -126,13 +126,12 @@ internal class LibboxCoreManager(
     fun startNetworkQualityTest(
         workerSelector: String,
         outboundTag: String,
-        configUrl: String,
+        configUrl: String = "https://mensura.cdn-apple.com/api/v1/gm/config",
         serial: Boolean = true,
         maxRuntimeSeconds: Int = 30,
         http3: Boolean = false,
         handler: NetworkQualityTestHandler,
     ): NetworkQualityTestSession {
-        require(configUrl.isNotBlank()) { "Network Quality config URL 不能为空" }
         require(maxRuntimeSeconds in 1..300) { "Network Quality 测试时长必须为 1..300 秒" }
         val client = synchronized(this) {
             check(server != null) { "libbox 核心尚未启动" }
