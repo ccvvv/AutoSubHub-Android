@@ -29,6 +29,7 @@ import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
 import com.ccvvv.autosubhubclient.runtime.SingBoxConfigConverter
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
+import com.ccvvv.autosubhubclient.runtime.NativeCrashHistory
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
@@ -45,6 +46,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NativeCrashHistory.collect(applicationContext)
 
         val padding = (20 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
