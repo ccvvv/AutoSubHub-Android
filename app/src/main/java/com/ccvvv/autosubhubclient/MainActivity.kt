@@ -536,7 +536,7 @@ class MainActivity : Activity() {
         val probeStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, padding / 2, 0, padding / 3)
-            text = "正式测速：尚未开始。严格分阶段执行：① TCP 预检测；② Sing-box 实际代理验证；③ 应用站点（9 个，至少 3 个通过）；④ 流媒体（6 项，至少 1 项通过）；⑤ 128 KiB 下载验证（最后执行，不设速度门槛）。每阶段只测试上一阶段通过的节点。应用站点、流媒体、下载测速为三个独立阶段。"
+            text = "正式测速：尚未开始。严格分阶段执行：① TCP 预检测；② Sing-box 实际代理验证；③ 应用站点（9 个，至少 3 个通过）；④ 流媒体（6 项，至少 1 项通过）；⑤ 官方 sing-box Network Quality 检测（最后执行，测量延迟、下载/上传容量及响应能力）。每阶段只测试上一阶段通过的节点。应用站点、流媒体、Network Quality 为三个独立阶段。"
         }
         root.addView(probeStatus)
         val resetProbeButton = Button(this).apply {
@@ -606,7 +606,7 @@ class MainActivity : Activity() {
                 probeRunning = true
                 resetProbeButton.isEnabled = false
                 probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
-                appendRuntimeLog("开始全新测速任务：严格顺序 TCP → Sing-box 实际代理 → 应用站点（9选3）→ 流媒体（6选1）→ 128 KiB 下载验证（最后阶段，不设速度门槛）；各阶段独立执行，上一阶段通过后才进入下一阶段；从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers")
+                appendRuntimeLog("开始全新测速任务：严格顺序 TCP → Sing-box 实际代理 → 应用站点（9选3）→ 流媒体（6选1）→ 官方 sing-box Network Quality 检测（最后阶段）；各阶段独立执行，上一阶段通过后才进入下一阶段；从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
