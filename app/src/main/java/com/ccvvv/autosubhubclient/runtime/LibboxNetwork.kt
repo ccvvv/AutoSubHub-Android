@@ -48,6 +48,7 @@ private class LibboxDefaultNetworkMonitor(
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             defaultNetwork = network
+            LibboxDefaultNetworkMonitorHolder.network = network
             notifyListeners(network)
         }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -59,6 +60,7 @@ private class LibboxDefaultNetworkMonitor(
         override fun onLost(network: Network) {
             if (network == defaultNetwork) {
                 defaultNetwork = null
+                LibboxDefaultNetworkMonitorHolder.network = null
                 notifyListeners(null)
             }
         }
@@ -75,6 +77,7 @@ private class LibboxDefaultNetworkMonitor(
             }
             registered = true
             if (defaultNetwork == null) defaultNetwork = connectivity.activeNetwork
+            LibboxDefaultNetworkMonitorHolder.network = defaultNetwork
         }
         notifyOne(listener, defaultNetwork)
     }
@@ -85,6 +88,7 @@ private class LibboxDefaultNetworkMonitor(
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             registered = false
             defaultNetwork = null
+            LibboxDefaultNetworkMonitorHolder.network = null
             last = null
             lost = false
             handlerThread.quitSafely()
