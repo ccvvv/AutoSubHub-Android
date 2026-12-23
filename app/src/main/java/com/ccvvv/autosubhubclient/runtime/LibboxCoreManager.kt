@@ -40,6 +40,7 @@ internal class LibboxCoreManager(
 
     @Synchronized
     fun start(configJson: String) {
+        check(!shutdownDeferred) { "上次 libbox worker 未能退出；为避免 native use-after-free，请重启应用后再测速" }
         check(server == null) { "libbox 核心已经运行" }
         ProbeDiagnostics.record(app.filesDir, "libbox_manager_start_enter", org.json.JSONObject()
             .put("config_chars", configJson.length)
@@ -163,6 +164,12 @@ internal class LibboxCoreManager(
 
     companion object {
         @Volatile private var initialized = false
+        @Volatile private var shutdownDeferred = false
+
+        @Synchronized
+        fun markShutdownDeferred() {
+            shutdownDeferred = true
+        }
 
         @Synchronized
         private fun setupOnce(context: Context) {
