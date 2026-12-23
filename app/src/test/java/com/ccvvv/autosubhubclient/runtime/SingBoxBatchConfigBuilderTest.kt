@@ -2,6 +2,7 @@ package com.ccvvv.autosubhubclient.runtime
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,14 +24,12 @@ class SingBoxBatchConfigBuilderTest {
         for (i in 0 until config.getJSONArray("inbounds").length()) {
             assertEquals("::1", config.getJSONArray("inbounds").getJSONObject(i).getString("listen"))
         }
-        assertEquals("[::1]:19090", config.getJSONObject("experimental")
-            .getJSONObject("clash_api").getString("external_controller"))
+        // Node selection is controlled by libbox CommandClient, not Clash API.
+        assertFalse(config.has("experimental"))
         assertEquals(2, config.getJSONObject("route").getJSONArray("rules").length())
         val firstSelector = config.getJSONArray("outbounds").getJSONObject(2)
         assertEquals("selector", firstSelector.getString("type"))
         assertEquals(2, firstSelector.getJSONArray("outbounds").length())
-        assertEquals("api-secret", config.getJSONObject("experimental")
-            .getJSONObject("clash_api").getString("secret"))
         val smokeNodes = listOf(
             node("smoke-ss", 443),
             mapOf(
