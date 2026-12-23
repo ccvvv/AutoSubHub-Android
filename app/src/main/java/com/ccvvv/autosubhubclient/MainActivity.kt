@@ -194,6 +194,15 @@ class MainActivity : Activity() {
                 appendRuntimeLog("上次 libbox 崩溃诊断记录（最多显示末尾 12 KB）：\\n$diagnosticText")
             }
         }
+        val nativeTraceFiles = File(filesDir, "probe-diagnostics").listFiles()
+            ?.filter { it.isFile && it.name.startsWith("native-exit-") && it.name.endsWith(".trace.txt") }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        nativeTraceFiles.firstOrNull()?.let { traceFile ->
+            val traceText = runCatching { traceFile.readText().takeLast(12000) }.getOrDefault("")
+            if (traceText.isNotBlank()) {
+                appendRuntimeLog("Android 原生崩溃堆栈（${traceFile.name}，最多显示末尾 12 KB）：\\n$traceText")
+            }
+        }
 
         val downloadQueueButton = Button(this).apply {
             text = "下载待测池快照"
