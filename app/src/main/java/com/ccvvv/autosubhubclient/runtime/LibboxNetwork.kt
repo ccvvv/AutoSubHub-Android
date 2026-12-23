@@ -16,6 +16,8 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Tracks the underlying non-VPN network for libbox interface and DNS callbacks. */
@@ -24,13 +26,6 @@ internal class LibboxDefaultNetworkMonitor(
     private val connectivity: ConnectivityManager,
 ) {
     private val app = context.applicationContext
-
-    companion object {
-        @Volatile private var instance: LibboxDefaultNetworkMonitor? = null
-        @Synchronized fun removeListener(listener: InterfaceUpdateListener) {
-            instance?.remove(listener)
-        }
-    }
 
     private val listeners = linkedSetOf<InterfaceUpdateListener>()
     @Volatile var defaultNetwork: Network? = null
@@ -67,7 +62,6 @@ internal class LibboxDefaultNetworkMonitor(
     }
 
     @Synchronized fun addListener(listener: InterfaceUpdateListener) {
-        synchronized(LibboxDefaultNetworkMonitor::class.java) { instance = this }
         listeners.add(listener)
         if (!registered) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -91,8 +85,8 @@ internal class LibboxDefaultNetworkMonitor(
             LibboxDefaultNetworkMonitorHolder.network = null
             last = null
             lost = false
-            handlerThread.quitSafely()
-            synchronized(LibboxDefaultNetworkMonitor::class.java) { if (instance === this) instance = null }
+            // Keep this monitor's HandlerThread reusable for a later libbox
+            // start/stop cycle. The callback is unregistered while idle.
         }
     }
 
@@ -131,6 +125,7 @@ internal class LibboxDefaultNetworkMonitor(
 
 /** Android DnsResolver adapter used by sing-box's local DNS transport. */
 internal object LibboxLocalDnsTransport : LocalDNSTransport {
+    private const val DNS_EXCHANGE_TIMEOUT_SECONDS = 15L
     private val executor = Executors.newCachedThreadPool()
     override fun raw(): Boolean = true
 
@@ -158,7 +153,11 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
                     done.countDown()
                 }
             })
-        done.await()
+        if (!done.await(DNS_EXCHANGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            signal.cancel()
+            finished.set(true)
+            throw TimeoutException("Android raw DNS query timed out after ${DNS_EXCHANGE_TIMEOUT_SECONDS}s")
+        }
         failure?.let { throw it }
     }
 
@@ -191,7 +190,11 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
             network.endsWith("6") -> DnsResolver.getInstance().query(net, domain, DnsResolver.TYPE_AAAA, DnsResolver.FLAG_NO_RETRY, executor, signal, callback)
             else -> DnsResolver.getInstance().query(net, domain, DnsResolver.FLAG_NO_RETRY, executor, signal, callback)
         }
-        done.await()
+        if (!done.await(DNS_EXCHANGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            signal.cancel()
+            finished.set(true)
+            throw TimeoutException("Android DNS lookup timed out after ${DNS_EXCHANGE_TIMEOUT_SECONDS}s")
+        }
         failure?.let { throw it }
     }
 
