@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="1.14.7"
+VERSION="1.14.11"
 ARCHIVE="sing-box-${VERSION}-linux-amd64.tar.gz"
 URL="https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/${ARCHIVE}"
-EXPECTED_SHA256="f75e976ec0159c7d4734708d66247303a3f5c923614aa37c5764bfd82e57b97a"
+EXPECTED_SHA256="4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$ROOT/app/build/singbox-batch-smoke.json"
 TMP="$(mktemp -d)"
