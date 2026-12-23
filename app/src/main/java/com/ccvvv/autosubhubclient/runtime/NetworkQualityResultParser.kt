@@ -4,7 +4,7 @@ import org.json.JSONObject
 import kotlin.math.roundToLong
 
 /**
- * Parses the stable summary emitted by sing-box v1.14.7 tools networkquality.
+ * Parses the stable summary emitted by sing-box v1.14.11 tools networkquality.
  * The CLI writes this summary to stderr; the process runner captures both streams.
  */
 internal object NetworkQualityResultParser {
@@ -55,7 +55,7 @@ internal object NetworkQualityResultParser {
             .put("download_rpm_accuracy", downloadRpm.second)
             .put("upload_rpm", uploadRpm.first)
             .put("upload_rpm_accuracy", uploadRpm.second)
-            .put("engine", "sing-box-1.14.7-tools-networkquality")
+            .put("engine", "sing-box-1.14.11-tools-networkquality")
     }
 
     private fun parseBitrate(value: String, unit: String): Long {

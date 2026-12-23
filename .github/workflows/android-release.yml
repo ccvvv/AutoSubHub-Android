@@ -181,9 +181,10 @@ jobs:
 
           **网络质量检测（替换旧检测实现）**
           - 新的基于官方 sing-box 1.14.11 核心的真实代理质量检测流程，正式替换原有检测实现，不再并行依赖旧的 Mihomo 延迟检测。
-          - 检测顺序：TCP → Sing-box 实际代理 → 应用站点（9 选 3）→ 流媒体（6 选 1）→ 128 KiB 下载验证。
-          - 各阶段独立执行，只有通过上一阶段的节点才进入下一阶段；下载验证固定为最后阶段，不设置最低速度门槛。
-          - 发布构建中继续使用官方核心校验生成的 sing-box 配置。
+          - 检测顺序：TCP → Sing-box 实际代理 → 应用站点（9 选 3）→ 流媒体（6 选 1）→ 官方 sing-box Network Quality 检测。
+          - Network Quality 是最终质量门槛，针对具体节点 outbound 执行，记录空闲延迟、下载/上传容量、下载/上传响应能力（RPM）及四项准确度标签。
+          - 旧固定大小下载阶段已被替换，不再单独执行 128 KiB 下载验证；不设置固定下载文件大小或最低下载速度门槛。
+          - sing-box delay API 不参与检测；各阶段独立执行，只有通过上一阶段的节点才进入下一阶段。
 
           **手机回执上传**
           - 优化 SSH 回执提交与仓库同步流程。
@@ -201,7 +202,7 @@ jobs:
 
           Release commit: $GITHUB_SHA
           EOF
-          )"          )"
+          )"
           ARGS=(release create "$TAG_NAME" "${{ steps.package.outputs.apk_path }}" "${{ steps.package.outputs.apk_path }}.sha256"
             --title "AutoSubHub NewApp v$VERSION_NAME (sing-box)"
             --notes "$NOTES"

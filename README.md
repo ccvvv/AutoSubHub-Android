@@ -4,7 +4,7 @@ Native Android client for testing candidate proxy nodes from AutoSubHub and uplo
 
 ## Bundled sing-box core
 
-- Core: official [SagerNet/sing-box](https://github.com/SagerNet/sing-box), v1.14.7, Android ARM64.
+- Core: official [SagerNet/sing-box](https://github.com/SagerNet/sing-box), v1.14.11, Android ARM64.
 - CI downloads the upstream Android ARM64 archive and verifies its pinned SHA-256 before packaging.
 - The APK contains the core as an asset. On first use, the app copies it into app-private storage and invokes it through Android's `/system/bin/linker64`; no Termux or runtime core download is required.
 - The upstream license is included in APK assets as `SING-BOX-LICENSE.txt`.
@@ -20,7 +20,7 @@ The production pipeline preserves the existing candidate identity, global stage 
 4. Start one sing-box process per runtime batch. Each worker receives its own mixed inbound and selector, and selectors can choose any supported node in that batch. The core is not restarted for every node.
 5. Application checks test up to 9 URLs and stop after at least 3 successes.
 6. Streaming checks test up to 6 services and stop after the first confirmed success.
-7. The final gate runs the official sing-box 1.14.7 Network Quality command against the exact node outbound. It records idle latency, download/upload capacity, download/upload RPM and all four accuracy labels. The old fixed-size download stage is replaced, not appended.
+7. The final gate runs the official sing-box 1.14.11 Network Quality command against the exact node outbound. It records idle latency, download/upload capacity, download/upload RPM and all four accuracy labels. The old fixed-size download stage is replaced, not appended.
 8. Write the normal receipt JSON plus candidate and manifest sidecars. Existing batch checkpoints and receipt-upload flow remain in place.
 
 Runtime worker concurrency is 1–20; TCP preflight concurrency is 1–300. These are configuration limits, not guarantees that every phone can sustain the maximum values.
@@ -70,4 +70,4 @@ A successful CI build does not prove that the target phone can start sing-box or
 
 ## Third-party licensing
 
-sing-box v1.14.7 is distributed under the upstream license included in the APK as `SING-BOX-LICENSE.txt`. Review the upstream source and license before redistributing this application.
+sing-box v1.14.11 is distributed under the upstream license included in the APK as `SING-BOX-LICENSE.txt`. Review the upstream source and license before redistributing this application.
