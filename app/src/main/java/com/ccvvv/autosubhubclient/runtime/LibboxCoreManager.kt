@@ -37,13 +37,31 @@ internal class LibboxCoreManager(
     @Synchronized
     fun start(configJson: String) {
         check(server == null) { "libbox 核心已经运行" }
+        ProbeDiagnostics.record(app.filesDir, "libbox_manager_start_enter", org.json.JSONObject()
+            .put("config_chars", configJson.length)
+            .put("config_bytes", configJson.toByteArray(Charsets.UTF_8).size))
+        ProbeDiagnostics.record(app.filesDir, "before_libbox_setup", org.json.JSONObject())
         setupOnce(app)
+        ProbeDiagnostics.record(app.filesDir, "after_libbox_setup", org.json.JSONObject())
+
+        ProbeDiagnostics.record(app.filesDir, "before_new_command_server", org.json.JSONObject())
         val commandServer = Libbox.newCommandServer(ProbeCommandServerHandler(), platform)
+        ProbeDiagnostics.record(app.filesDir, "after_new_command_server", org.json.JSONObject())
+
         try {
+            ProbeDiagnostics.record(app.filesDir, "before_command_server_start", org.json.JSONObject())
             commandServer.start()
+            ProbeDiagnostics.record(app.filesDir, "after_command_server_start", org.json.JSONObject())
+
+            ProbeDiagnostics.record(app.filesDir, "before_start_or_reload_service", org.json.JSONObject())
             commandServer.startOrReloadService(configJson, OverrideOptions())
+            ProbeDiagnostics.record(app.filesDir, "after_start_or_reload_service", org.json.JSONObject())
             server = commandServer
+            ProbeDiagnostics.record(app.filesDir, "libbox_manager_start_complete", org.json.JSONObject())
         } catch (error: Exception) {
+            ProbeDiagnostics.record(app.filesDir, "libbox_manager_start_exception", org.json.JSONObject()
+                .put("type", error.javaClass.name)
+                .put("message", error.message.orEmpty().take(1000)))
             runCatching { commandServer.closeService() }
             runCatching { commandServer.close() }
             throw IllegalStateException("libbox 批次核心启动失败：${error.message}", error)
@@ -105,7 +123,13 @@ internal class LibboxCoreManager(
         @Synchronized
         private fun setupOnce(context: Context) {
             if (initialized) return
+            ProbeDiagnostics.record(context.filesDir, "libbox_setup_once_enter", org.json.JSONObject()
+                .put("already_initialized", initialized))
             val work = File(context.filesDir, "libbox-work").apply { mkdirs() }
+            ProbeDiagnostics.record(context.filesDir, "before_libbox_setup_native", org.json.JSONObject()
+                .put("base_path_ready", context.filesDir.exists())
+                .put("work_path_ready", work.exists())
+                .put("cache_path_ready", context.cacheDir.exists()))
             Libbox.setup(SetupOptions().also {
                 it.basePath = context.filesDir.path
                 it.workingPath = work.path
@@ -117,8 +141,10 @@ internal class LibboxCoreManager(
                 it.appVersion = BuildConfig.VERSION_CODE.toString()
                 it.appMarketingVersion = BuildConfig.VERSION_NAME
             })
+            ProbeDiagnostics.record(context.filesDir, "after_libbox_setup_native", org.json.JSONObject())
             runCatching { Libbox.setLocale("zh-CN") }
             initialized = true
+            ProbeDiagnostics.record(context.filesDir, "libbox_setup_once_complete", org.json.JSONObject())
         }
     }
 }
