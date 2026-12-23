@@ -194,6 +194,27 @@ class MainActivity : Activity() {
                 appendRuntimeLog("上次 libbox 崩溃诊断记录（最多显示末尾 12 KB）：\\n$diagnosticText")
             }
         }
+        root.addView(Button(this).apply {
+            text = "导出最近一次崩溃诊断文件"
+            setOnClickListener {
+                val trace = latestNativeTrace()
+                if (trace == null) {
+                    Toast.makeText(this@MainActivity, "暂无原生崩溃诊断文件", Toast.LENGTH_LONG).show()
+                } else {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, trace.name)
+                    }
+                    try {
+                        startActivityForResult(intent, 4109)
+                    } catch (error: Exception) {
+                        Toast.makeText(this@MainActivity, "无法打开文件保存界面：${error.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        })
+
         val nativeTraceFiles = File(filesDir, "probe-diagnostics").listFiles()
             ?.filter { it.isFile && it.name.startsWith("native-exit-") && it.name.endsWith(".tombstone.pb") }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
@@ -729,6 +750,10 @@ class MainActivity : Activity() {
         setContentView(pageScroll)
     }
 
+    private fun latestNativeTrace(): File? = File(filesDir, "probe-diagnostics").listFiles()
+        ?.filter { it.isFile && it.name.startsWith("native-exit-") && it.name.endsWith(".tombstone.pb") }
+        ?.maxByOrNull { it.lastModified() }
+
     override fun onDestroy() {
         ioExecutor.shutdownNow()
         super.onDestroy()
@@ -772,6 +797,17 @@ class MainActivity : Activity() {
     @Deprecated("Legacy activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4109 && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val trace = latestNativeTrace() ?: error("诊断文件不存在")
+                val output = contentResolver.openOutputStream(uri) ?: error("无法打开目标文件")
+                output.use { destination -> trace.inputStream().use { it.copyTo(destination) } }
+                Toast.makeText(this, "崩溃诊断文件已导出", Toast.LENGTH_LONG).show()
+            } catch (error: Exception) {
+                Toast.makeText(this, "导出失败：${error.message}", Toast.LENGTH_LONG).show()
+            }
+        }
         if (requestCode == 4108 && resultCode == RESULT_OK) {
             data?.getStringExtra("receipt_upload_log")?.takeIf { it.isNotBlank() }?.let {
                 runtimeLogAppender?.invoke(it.trimEnd())
