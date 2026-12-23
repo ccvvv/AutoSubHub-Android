@@ -144,13 +144,7 @@ class SingBoxCoreManager(
     fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
-        val qualityConfig = JSONObject(configJson)
-        qualityConfig.remove("inbounds")
-        qualityConfig.optJSONObject("experimental")?.let { experimental ->
-            experimental.remove("clash_api")
-            if (experimental.length() == 0) qualityConfig.remove("experimental")
-        }
-        qualityConfig.optJSONObject("route")?.remove("rules")
+        val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
 
         val suffix = UUID.randomUUID().toString()
         val qualityConfigFile = File(baseDir, "network-quality-$suffix.json")
