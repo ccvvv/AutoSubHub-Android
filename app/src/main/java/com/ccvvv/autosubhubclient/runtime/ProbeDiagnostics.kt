@@ -2,6 +2,7 @@ package com.ccvvv.autosubhubclient.runtime
 
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,8 +38,12 @@ internal object ProbeDiagnostics {
         val line = JSONObject().put("time", timestamp).put("event", event)
             .put("thread", Thread.currentThread().name).put("data", fields).toString()
         runCatching {
-            file.appendText(line + "\n", Charsets.UTF_8)
-            file.outputStream().fd.sync()
+            FileOutputStream(file, true).bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.append(line)
+                writer.newLine()
+                writer.flush()
+            }
+            FileOutputStream(file, true).use { stream -> stream.fd.sync() }
         }
     }
 }
