@@ -96,6 +96,39 @@ jobs:
           unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/.*\.so$'
           echo "NextBox libbox AAR compiled and packaged successfully."
 
+      - name: Restore stable signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: autosubhub-android-debug-signing-v1
+
+      - name: Verify stable signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$HOME/.android/debug.keystore"
+          ACTUAL="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':')"
+          EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
+          test "$ACTUAL" = "$EXPECTED"
+
+      - name: Sign smoke-test APK with stable key
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          "$APKSIGNER" sign \
+            --ks "$HOME/.android/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/smoke-apk-certs.txt
+          APK_CERT="$(awk -F': ' '/certificate SHA-256 digest:/{print $NF; exit}' /tmp/smoke-apk-certs.txt | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="07062FFABE3976EC344B3E316293DFD774F9A4D76BBEC0B68ACC51AE7D9AA3CF"
+          test "$APK_CERT" = "$EXPECTED"
+
       - name: Upload ARM64 smoke-test APK
         uses: actions/upload-artifact@v4
         with:
