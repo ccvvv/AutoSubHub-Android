@@ -1,5 +1,7 @@
 package com.ccvvv.autosubhubclient.runtime
 
+import org.json.JSONObject
+
 /**
  * Explicit acceptance pipeline for phone-side node probing.
  * TCP is a coarse precheck; each successful gate admits survivors to the next
