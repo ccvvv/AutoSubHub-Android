@@ -185,6 +185,13 @@ class MainActivity : Activity() {
             }
         }
         fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
+        val previousProbeDiagnostics = File(filesDir, "probe-diagnostics/last-run.log")
+        if (previousProbeDiagnostics.isFile) {
+            val diagnosticText = runCatching { previousProbeDiagnostics.readText().takeLast(12000) }.getOrDefault("")
+            if (diagnosticText.isNotBlank()) {
+                appendRuntimeLog("上次 libbox 崩溃诊断记录（最多显示末尾 12 KB）：\\n$diagnosticText")
+            }
+        }
 
         val downloadQueueButton = Button(this).apply {
             text = "下载待测池快照"
