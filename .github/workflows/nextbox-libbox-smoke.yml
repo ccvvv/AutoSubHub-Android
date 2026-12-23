@@ -59,12 +59,22 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
           bash core/build-core.sh android/arm64
           test -s app/libs/libbox.aar
+          test -s app/libs/libbox.aar
           mkdir -p "$GITHUB_WORKSPACE/app/libs"
-          cp app/libs/libbox.aar "$GITHUB_WORKSPACE/app/libs/libbox.aar"
+          install -m 0644 app/libs/libbox.aar "$GITHUB_WORKSPACE/app/libs/libbox.aar"
+          test -s "$GITHUB_WORKSPACE/app/libs/libbox.aar"
           sha256sum "$GITHUB_WORKSPACE/app/libs/libbox.aar"
 
       - name: Download and verify the existing NewApp CLI asset
         run: bash scripts/fetch-sing-box.sh
+
+      - name: Reinstall generated NextBox AAR in NewApp module
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          install -m 0644 nextbox-source/app/libs/libbox.aar app/libs/libbox.aar
+          test -s app/libs/libbox.aar
+          ls -l app/libs/libbox.aar
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
