@@ -27,7 +27,6 @@ import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
-import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
 import com.ccvvv.autosubhubclient.runtime.SingBoxConfigConverter
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
 import org.yaml.snakeyaml.LoaderOptions
@@ -334,96 +333,6 @@ class MainActivity : Activity() {
                     } finally {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) isEnabled = true
-                        }
-                    }
-                }
-            }
-        })
-
-        root.addView(Button(this).apply {
-            text = "安装并验证 sing-box 核心"
-            setOnClickListener {
-                isEnabled = false
-                singBoxStatus.text = "正在验证 sing-box ARM64 核心…"
-                appendRuntimeLog("开始 sing-box 核心文件/版本验证")
-                ioExecutor.execute {
-                    try {
-                        val result = SingBoxCoreManager(applicationContext, "ui-version").version()
-                        appendRuntimeLog("sing-box 版本检查输出：$result")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                singBoxStatus.text = "sing-box 核心验证成功：$result"
-                                isEnabled = true
-                            }
-                        }
-                    } catch (error: Exception) {
-                        val detail = android.util.Log.getStackTraceString(error)
-                        appendRuntimeLog("sing-box 核心验证失败：$detail")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                singBoxStatus.text = "核心验证失败：${error.message ?: error.javaClass.simpleName}"
-                                isEnabled = true
-                            }
-                        }
-                    }
-                }
-            }
-        })
-
-        root.addView(Button(this).apply {
-            text = "测试 sing-box 加载配置并启动/停止"
-            setOnClickListener {
-                isEnabled = false
-                singBoxStatus.text = "正在执行 sing-box 节点启动测试…"
-                ioExecutor.execute {
-                    val manager = SingBoxCoreManager(applicationContext, "ui-smoke-test")
-                    try {
-                        val workspace = File(filesDir, "candidate-subscriptions")
-                        val candidateFile = workspace.listFiles()
-                            ?.filter { it.isDirectory && it.name.startsWith("candidate-") }
-                            ?.sortedByDescending { it.lastModified() }
-                            ?.firstOrNull()
-                            ?.let { File(it, "subscription.yaml") }
-                            ?: throw IllegalStateException("请先下载待测池快照")
-                        val yamlRoot = Yaml(SafeConstructor(LoaderOptions().apply {
-                            maxAliasesForCollections = 50
-                            codePointLimit = 64 * 1024 * 1024
-                            setAllowDuplicateKeys(false)
-                        })).load<Any?>(candidateFile.readText()) as? Map<*, *>
-                            ?: error("候选 YAML 根节点不是映射")
-                        val proxies = yamlRoot["proxies"] as? List<*> ?: error("候选 YAML 缺少 proxies")
-                        var started = false
-                        var lastError: Exception? = null
-                        for (item in proxies) {
-                            val proxy = item as? Map<*, *> ?: continue
-                            try {
-                                val port = java.net.ServerSocket(0).use { it.localPort }
-                                val converted = SingBoxConfigConverter.convert(proxy, port)
-                                manager.start(converted.config.toString(), port)
-                                started = true
-                                break
-                            } catch (error: Exception) {
-                                lastError = error
-                                runCatching { manager.stop() }
-                            }
-                        }
-                        check(started) { "没有可启动的测试节点：${lastError?.message.orEmpty()}" }
-                        manager.stop()
-                        appendRuntimeLog("sing-box 配置校验、核心启动、mixed 入站监听和停止测试通过")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) singBoxStatus.text = "sing-box 节点启动/停止测试通过"
-                        }
-                    } catch (error: Exception) {
-                        runCatching { manager.stop() }
-                        appendRuntimeLog("sing-box 启动测试失败：${android.util.Log.getStackTraceString(error)}")
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) singBoxStatus.text = "启动测试失败：${error.message}"
-                        }
-                    } finally {
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                isEnabled = true
-                            }
                         }
                     }
                 }
