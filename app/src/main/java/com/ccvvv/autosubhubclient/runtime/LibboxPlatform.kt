@@ -45,6 +45,12 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
     private val app = context.applicationContext
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
         ?: error("ConnectivityManager unavailable")
+    // One monitor per PlatformInterface instance. Keep its HandlerThread alive
+    // across service stop/start cycles; the NetworkCallback itself is registered
+    // only while libbox has listeners.
+    private val defaultNetworkMonitor by lazy {
+        LibboxDefaultNetworkMonitor(app, connectivity)
+    }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
     override fun usePlatformAutoRedirect(): Boolean = false
@@ -63,11 +69,11 @@ internal class LibboxPlatform(context: Context) : PlatformInterface {
     ): ConnectionOwner = ConnectionOwner().also { it.userId = -1 }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        LibboxDefaultNetworkMonitor(app, connectivity).addListener(listener)
+        defaultNetworkMonitor.addListener(listener)
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        LibboxDefaultNetworkMonitor.removeListener(listener)
+        defaultNetworkMonitor.removeListener(listener)
     }
 
     @Suppress("DEPRECATION")
