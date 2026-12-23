@@ -4,7 +4,7 @@ on:
   push:
     branches: [test/nextbox-libbox-reuse, fix/nextbox-worker-client-reuse]
   pull_request:
-    branches: [main]
+    branches: [main, test/nextbox-libbox-reuse]
   workflow_dispatch:
 
 permissions:
