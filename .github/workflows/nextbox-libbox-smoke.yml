@@ -65,9 +65,6 @@ jobs:
           test -s "$GITHUB_WORKSPACE/app/libs/libbox.aar"
           sha256sum "$GITHUB_WORKSPACE/app/libs/libbox.aar"
 
-      - name: Download and verify the existing NewApp CLI asset
-        run: bash scripts/fetch-sing-box.sh
-
       - name: Reinstall generated NextBox AAR in NewApp module
         run: |
           set -euo pipefail
