@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * Collects Android's post-mortem process exit metadata. Native SIGSEGV/SIGABRT
@@ -16,7 +17,7 @@ import java.io.FileOutputStream
 internal object NativeCrashHistory {
     private const val PREFS = "native_crash_history"
     private const val KEY_LAST_REPORTED = "last_reported_timestamp"
-    private const val MAX_TRACE_BYTES = 256 * 1024
+    private const val MAX_TRACE_BYTES = 2 * 1024 * 1024
 
     fun collect(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
@@ -50,22 +51,30 @@ internal object NativeCrashHistory {
                 .put("pss_kb", info.pss)
                 .put("rss_kb", info.rss)
             summary.put(item)
-            val trace = runCatching { info.traceInputStream?.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                var remaining = MAX_TRACE_BYTES
-                while (remaining > 0) {
-                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
-                    if (count <= 0) break
-                    output.write(buffer, 0, count)
-                    remaining -= count
+            runCatching { info.traceInputStream?.use { input ->
+                val file = File(dir, "native-exit-${info.timestamp}.tombstone.pb")
+                val digest = MessageDigest.getInstance("SHA-256")
+                val header = java.io.ByteArrayOutputStream()
+                var total = 0
+                FileOutputStream(file).use { output ->
+                    val buffer = ByteArray(8192)
+                    while (total < MAX_TRACE_BYTES) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, MAX_TRACE_BYTES - total))
+                        if (count <= 0) break
+                        output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                        if (header.size() < 32) header.write(buffer, 0, minOf(count, 32 - header.size()))
+                        total += count
+                    }
                 }
-                val bytes = output.toByteArray()
-                if (bytes.isNotEmpty()) {
-                    val file = File(dir, "native-exit-${info.timestamp}.trace.txt")
-                    FileOutputStream(file).use { it.write(bytes) }
+                if (total > 0) {
                     item.put("trace_file", file.name)
-                    item.put("trace_bytes", bytes.size)
+                    item.put("trace_bytes", total)
+                    item.put("trace_sha256", digest.digest().joinToString("") { "%02x".format(it) })
+                    item.put("trace_header_hex", header.toByteArray().joinToString("") { "%02x".format(it) })
+                    item.put("trace_format", "protobuf-binary")
+                } else {
+                    file.delete()
                 }
             } }.onFailure {
                 item.put("trace_read_error", it.javaClass.name + ": " + it.message.orEmpty())
