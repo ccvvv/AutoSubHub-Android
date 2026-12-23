@@ -30,6 +30,7 @@ import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
 import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
 import com.ccvvv.autosubhubclient.runtime.SingBoxConfigConverter
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
+import com.ccvvv.autosubhubclient.runtime.SubscriptionSourceImporter
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
