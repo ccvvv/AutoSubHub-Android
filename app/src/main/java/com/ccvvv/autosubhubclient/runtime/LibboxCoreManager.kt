@@ -1,0 +1,125 @@
+package com.ccvvv.autosubhubclient.runtime
+
+import android.content.Context
+import android.util.Log
+import dev.efah.nextbox.libbox.CommandClient
+import dev.efah.nextbox.libbox.CommandClientHandler
+import dev.efah.nextbox.libbox.CommandClientOptions
+import dev.efah.nextbox.libbox.CommandServer
+import dev.efah.nextbox.libbox.CommandServerHandler
+import dev.efah.nextbox.libbox.ConnectionEvents
+import dev.efah.nextbox.libbox.InterfaceUpdateListener
+import dev.efah.nextbox.libbox.Libbox
+import dev.efah.nextbox.libbox.LogIterator
+import dev.efah.nextbox.libbox.OutboundGroupItemIterator
+import dev.efah.nextbox.libbox.OutboundGroupIterator
+import dev.efah.nextbox.libbox.OverrideOptions
+import dev.efah.nextbox.libbox.PlatformInterface
+import dev.efah.nextbox.libbox.SetupOptions
+import dev.efah.nextbox.libbox.StatusMessage
+import dev.efah.nextbox.libbox.SystemProxyStatus
+import java.io.File
+
+/**
+ * Owns one libbox command server for a complete probe batch.
+ *
+ * libbox setup is process-global: initialize it once, then load one batch
+ * configuration containing isolated worker selectors and mixed inbounds.
+ * The Android platform adapter is injected so VPN/TUN support can be added
+ * later without changing probe orchestration.
+ */
+internal class LibboxCoreManager(
+    context: Context,
+    private val platform: PlatformInterface,
+) {
+    private val app = context.applicationContext
+    private var server: CommandServer? = null
+
+    @Synchronized
+    fun start(configJson: String) {
+        check(server == null) { "libbox 核心已经运行" }
+        setupOnce(app)
+        val commandServer = Libbox.newCommandServer(ProbeCommandServerHandler(), platform)
+        try {
+            commandServer.start()
+            commandServer.startOrReloadService(configJson, OverrideOptions())
+            server = commandServer
+        } catch (error: Exception) {
+            runCatching { commandServer.closeService() }
+            runCatching { commandServer.close() }
+            throw IllegalStateException("libbox 批次核心启动失败：${error.message}", error)
+        }
+    }
+
+    @Synchronized
+    fun selectOutbound(group: String, outbound: String) {
+        check(server != null) { "libbox 核心尚未启动" }
+        val client = Libbox.newCommandClient(QuietCommandClientHandler(), CommandClientOptions())
+        try {
+            client.connect()
+            client.selectOutbound(group, outbound)
+        } finally {
+            runCatching { client.disconnect() }
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        val current = server ?: return
+        server = null
+        runCatching { current.closeService() }
+        runCatching { current.close() }
+    }
+
+    @Synchronized
+    fun isRunning(): Boolean = server != null
+
+    private class ProbeCommandServerHandler : CommandServerHandler {
+        override fun serviceStop() {}
+        override fun serviceReload() {}
+        override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus()
+        override fun setSystemProxyEnabled(enabled: Boolean) {}
+        override fun triggerNativeCrash() {}
+        override fun writeDebugMessage(message: String?) {
+            Log.d("libbox", message.orEmpty())
+        }
+        override fun connectSSHAgent(): Int = -1
+    }
+
+    private class QuietCommandClientHandler : CommandClientHandler {
+        override fun connected() {}
+        override fun disconnected(message: String?) {}
+        override fun setDefaultLogLevel(level: Int) {}
+        override fun clearLogs() {}
+        override fun writeLogs(messageList: LogIterator?) {}
+        override fun writeStatus(message: StatusMessage) {}
+        override fun writeGroups(message: OutboundGroupIterator?) {}
+        override fun writeOutbounds(message: OutboundGroupItemIterator?) {}
+        override fun initializeClashMode(modeList: dev.efah.nextbox.libbox.StringIterator?, currentMode: String?) {}
+        override fun updateClashMode(newMode: String?) {}
+        override fun writeConnectionEvents(events: ConnectionEvents?) {}
+    }
+
+    companion object {
+        @Volatile private var initialized = false
+
+        @Synchronized
+        private fun setupOnce(context: Context) {
+            if (initialized) return
+            val work = File(context.filesDir, "libbox-work").apply { mkdirs() }
+            Libbox.setup(SetupOptions().also {
+                it.basePath = context.filesDir.path
+                it.workingPath = work.path
+                it.tempPath = context.cacheDir.path
+                it.fixAndroidStack = false
+                it.logMaxLines = 1000
+                it.debug = false
+                it.crashReportSource = "AutoSubHub"
+                it.appVersion = "10"
+                it.appMarketingVersion = "0.2.1"
+            })
+            runCatching { Libbox.setLocale("zh-CN") }
+            initialized = true
+        }
+    }
+}
