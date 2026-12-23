@@ -3,10 +3,10 @@ package com.ccvvv.autosubhubclient.runtime
 /**
  * Explicit acceptance pipeline for phone-side node probing.
  * TCP is a coarse precheck; each successful gate admits survivors to the next
- * stage, with a bounded real download-speed verification always last. sing-box delay API is not used.
+ * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
-    enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD, COMPLETE }
+    enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
@@ -16,8 +16,8 @@ object PhoneProbeStagePolicy {
             Stage.TCP -> Stage.SINGBOX_PROXY
             Stage.SINGBOX_PROXY -> Stage.APPLICATIONS
             Stage.APPLICATIONS -> Stage.STREAMING
-            Stage.STREAMING -> Stage.DOWNLOAD
-            Stage.DOWNLOAD -> Stage.COMPLETE
+            Stage.STREAMING -> Stage.NETWORK_QUALITY
+            Stage.NETWORK_QUALITY -> Stage.COMPLETE
             Stage.COMPLETE -> null
         }
     }
@@ -30,7 +30,7 @@ object PhoneProbeStagePolicy {
         Stage.SINGBOX_PROXY -> Stage.TCP
         Stage.APPLICATIONS -> Stage.SINGBOX_PROXY
         Stage.STREAMING -> Stage.APPLICATIONS
-        Stage.DOWNLOAD -> Stage.STREAMING
+        Stage.NETWORK_QUALITY -> Stage.STREAMING
         Stage.COMPLETE -> Stage.DOWNLOAD
     }
 
@@ -54,8 +54,20 @@ object PhoneProbeStagePolicy {
         return confirmedUnlocks < requiredYes
     }
 
-    fun downloadGate(status: String, speedBps: Long?, minimumBps: Long): Gate =
-        if (status == "passed" && speedBps != null && speedBps >= minimumBps) Gate.PASSED else Gate.FAILED
+    fun networkQualityGate(result: JSONObject): Gate {
+        if (result.optString("status") != "measured") return Gate.FAILED
+        if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
+        if (result.optLong("download_capacity_bps", 0L) <= 0L) return Gate.FAILED
+        if (result.optLong("upload_capacity_bps", 0L) <= 0L) return Gate.FAILED
+        if (result.optInt("download_rpm", -1) < 0 || result.optInt("upload_rpm", -1) < 0) return Gate.FAILED
+        val validAccuracy = setOf("Low", "Medium", "High")
+        val accuracyKeys = listOf(
+            "download_capacity_accuracy", "upload_capacity_accuracy",
+            "download_rpm_accuracy", "upload_rpm_accuracy"
+        )
+        if (accuracyKeys.any { result.optString(it) !in validAccuracy }) return Gate.FAILED
+        return Gate.PASSED
+    }
 
     /** Classifies only explicit endpoint-connect failures as definitive node failures. */
     fun classifyTcpFailure(errorType: String?, message: String?): String {
