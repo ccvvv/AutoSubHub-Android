@@ -584,27 +584,17 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             ProbeDiagnostics.record(filesDir, "after_tcp_stage", JSONObject()
                 .put("passed", tcpPassedNames.size).put("total", names.size))
             if (tcpPassedNames.isNotEmpty()) {
-                // TEMPORARY STARTUP ISOLATION: keep the first native service config small
-                // to determine whether the crash is caused by loading a large outbound set.
-                // This diagnostic cap must be removed after the startup failure is isolated.
-                val diagnosticConfigNodeLimit = 20
-                val configNames = tcpPassedNames.take(diagnosticConfigNodeLimit)
-                val diagnosticSkippedNames = tcpPassedNames.drop(diagnosticConfigNodeLimit)
+                // Always load the complete TCP-eligible set for this batch.
+                // Never silently drop candidates for a diagnostic startup limit.
+                val configNames = tcpPassedNames
                 ProbeDiagnostics.record(filesDir, "before_libbox_config_build", JSONObject()
                     .put("tcp_passed", tcpPassedNames.size)
                     .put("config_nodes", configNames.size)
-                    .put("diagnostic_skipped", diagnosticSkippedNames.size)
-                    .put("diagnostic_limit", diagnosticConfigNodeLimit))
+                    .put("diagnostic_skipped", 0))
                 val built = SingBoxBatchConfigBuilder.build(
                     configNames.map { proxyMapsByName.getValue(it) },
                     runtimeWorkers, apiPort, basePort, secret
                 )
-                diagnosticSkippedNames.forEach { name ->
-                    rowsById.getValue(ids.getValue(name))
-                        .put("status", "failed")
-                        .put("failure_stage", "libbox_startup_diagnostic_limit")
-                        .put("singbox_config_error", "临时诊断限制：本轮仅加载前 $diagnosticConfigNodeLimit 个节点")
-                }
                 builtConfig = built
                 ProbeDiagnostics.record(filesDir, "after_libbox_config_build", JSONObject()
                     .put("supported", built.nodeTagsByName.size).put("unsupported", built.unsupported.size)
