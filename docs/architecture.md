@@ -19,6 +19,7 @@ Android UI
        │    │    └─ ...
        │    ├─ application checks
        │    ├─ streaming checks
+       │    ├─ official sing-box Network Quality final gate
        │    └─ receipt + batch checkpoints
        ├─ GitHub read-only candidate adapter
        └─ SSH receipt uploader / remote verification
