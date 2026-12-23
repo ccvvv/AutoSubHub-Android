@@ -27,6 +27,11 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
+import dev.efah.nextbox.libbox.NetworkQualityTestHandler
+import dev.efah.nextbox.libbox.NetworkQualityProgress
+import dev.efah.nextbox.libbox.NetworkQualityResult
 
 /** Native phone probe with sequential sing-box, application, streaming and transfer gates. */
 class PhoneProbeEngine(private val appContext: Context, private val filesDir: File) {
@@ -338,14 +343,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("receipt_candidate_count", tested)
                     .put("candidate_source", "published-subscriptions candidate snapshot")
                     .put("device", "android").put("workers", workers)
-                    .put("min_speed_bps", DownloadSpeedTester.MIN_SPEED_BPS).put("download_speed_gate_enabled", true)
+                    .put("min_speed_bps", DownloadSpeedTester.MIN_SPEED_BPS).put("download_speed_gate_enabled", true).put("network_quality_gate_enabled", true).put("network_quality_max_runtime_seconds", 10).put("network_quality_max_concurrency", 2)
                      .put("download_workers", DOWNLOAD_WORKERS).put("download_concurrency", DOWNLOAD_WORKERS)
                      .put("download_timeout_seconds", 10).put("download_max_bytes", DownloadSpeedTester.MAX_BYTES)
                      .put("download_sources", JSONArray().put("https://speed.cloudflare.com/__down?bytes=10485760")
                          .put("https://cachefly.cachefly.net/100mb.test"))
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_speed"))
+                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_speed").put("singbox_network_quality"))
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -785,6 +790,93 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     stopExecutor(downloadPool) { workerShutdownIncomplete = true }
                 }
             } else onProgress("正在测速:无节点进入下载测速阶段\n＊－－－－－－－－－－ 100%")
+            // Stage 6: sing-box native Network Quality is a mandatory final gate.
+            // Run at most two measurements concurrently to limit bandwidth and memory pressure.
+            val downloadPassedNames = streamingPassedNames.filter {
+                rowsById.getValue(ids.getValue(it)).optString("status") == "passed"
+            }
+            if (downloadPassedNames.isNotEmpty()) {
+                val qualityWorkers = minOf(2, workers, downloadPassedNames.size)
+                val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
+                try {
+                    runBatchStage(downloadPassedNames, "Sing-box网络质量", 100, 100, "network_quality_stage",
+                        stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, selector, _, row, stageTimes ->
+                        val started = System.nanoTime()
+                        val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
+                        val latch = CountDownLatch(1)
+                        val resultRef = AtomicReference<NetworkQualityResult?>(null)
+                        val errorRef = AtomicReference<String?>(null)
+                        val progressRef = AtomicReference<NetworkQualityProgress?>(null)
+                        val session = libboxCore!!.startNetworkQualityTest(
+                            workerSelector = selector,
+                            outboundTag = outboundTag,
+                            serial = true,
+                            maxRuntimeSeconds = 10,
+                            http3 = false,
+                            handler = object : NetworkQualityTestHandler {
+                                override fun onProgress(progress: NetworkQualityProgress) {
+                                    progressRef.set(progress)
+                                }
+                                override fun onResult(result: NetworkQualityResult) {
+                                    resultRef.set(result)
+                                    latch.countDown()
+                                }
+                                override fun onError(message: String) {
+                                    errorRef.set(message)
+                                    latch.countDown()
+                                }
+                            }
+                        )
+                        val completed = try {
+                            latch.await(30, TimeUnit.SECONDS)
+                        } finally {
+                            if (latch.count > 0) runCatching { session.close() }
+                        }
+                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                        val measured = resultRef.get()
+                        val failedReason = errorRef.get()
+                        val passed = completed && measured != null && failedReason == null &&
+                            measured.downloadCapacity > 0 && measured.uploadCapacity > 0 && measured.idleLatencyMs >= 0
+                        val quality = JSONObject()
+                            .put("status", if (passed) "passed" else "failed")
+                            .put("engine", "sing-box-libbox-native-network-quality")
+                            .put("outbound_tag", outboundTag)
+                            .put("elapsed_ms", elapsed)
+                            .put("max_runtime_seconds", 10)
+                            .put("serial", true)
+                            .put("http3", false)
+                        measured?.let {
+                            quality.put("download_capacity_bps", it.downloadCapacity)
+                                .put("upload_capacity_bps", it.uploadCapacity)
+                                .put("download_rpm", it.downloadRPM)
+                                .put("upload_rpm", it.uploadRPM)
+                                .put("idle_latency_ms", it.idleLatencyMs)
+                                .put("download_capacity_accuracy", it.downloadCapacityAccuracy)
+                                .put("upload_capacity_accuracy", it.uploadCapacityAccuracy)
+                                .put("download_rpm_accuracy", it.downloadRPMAccuracy)
+                                .put("upload_rpm_accuracy", it.uploadRPMAccuracy)
+                        }
+                        progressRef.get()?.let {
+                            quality.put("last_phase", it.phase)
+                                .put("last_elapsed_ms", it.elapsedMs)
+                        }
+                        if (!completed) quality.put("error", "network_quality_timeout")
+                        else if (failedReason != null) quality.put("error", failedReason)
+                        else if (measured == null) quality.put("error", "network_quality_empty_result")
+                        else if (!passed) quality.put("error", "network_quality_invalid_capacity")
+                        stageTimes.put("network_quality_total_ms", elapsed)
+                        row.put("network_quality_check", quality)
+                            .put("network_quality_gate", JSONObject()
+                                .put("required", true)
+                                .put("status", if (passed) "passed" else "failed"))
+                        if (passed) row.put("status", "passed")
+                        else row.put("status", "failed").put("failure_stage", "network_quality")
+                    }
+                } finally {
+                    stopExecutor(qualityPool) { workerShutdownIncomplete = true }
+                }
+            } else onProgress("正在测速:无节点进入 Network Quality 阶段\\n＊－－－－－－－－－－ 100%")
+
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
