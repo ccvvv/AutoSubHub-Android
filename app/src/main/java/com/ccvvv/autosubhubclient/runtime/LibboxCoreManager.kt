@@ -29,7 +29,7 @@ import java.io.File
  */
 internal class LibboxCoreManager(
     context: Context,
-    private val platform: PlatformInterface,
+    private val platform: PlatformInterface = LibboxPlatform(context),
 ) {
     private val app = context.applicationContext
     private var server: CommandServer? = null
