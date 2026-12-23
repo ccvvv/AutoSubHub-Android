@@ -31,7 +31,7 @@ object PhoneProbeStagePolicy {
         Stage.APPLICATIONS -> Stage.SINGBOX_PROXY
         Stage.STREAMING -> Stage.APPLICATIONS
         Stage.NETWORK_QUALITY -> Stage.STREAMING
-        Stage.COMPLETE -> Stage.DOWNLOAD
+        Stage.COMPLETE -> Stage.NETWORK_QUALITY
     }
 
     fun applicationGate(statuses: List<String>, requiredPasses: Int = 3): Gate {
