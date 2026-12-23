@@ -42,6 +42,7 @@ internal class LibboxDefaultNetworkMonitor(
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            ProbeDiagnostics.record(app.filesDir, "network_callback_available", org.json.JSONObject().put("network", network.toString()))
             defaultNetwork = network
             LibboxDefaultNetworkMonitorHolder.network = network
             notifyListeners(network)
@@ -53,6 +54,7 @@ internal class LibboxDefaultNetworkMonitor(
             if (network == defaultNetwork) notifyListeners(network)
         }
         override fun onLost(network: Network) {
+            ProbeDiagnostics.record(app.filesDir, "network_callback_lost", org.json.JSONObject().put("network", network.toString()))
             if (network == defaultNetwork) {
                 defaultNetwork = null
                 LibboxDefaultNetworkMonitorHolder.network = null
@@ -62,6 +64,8 @@ internal class LibboxDefaultNetworkMonitor(
     }
 
     @Synchronized fun addListener(listener: InterfaceUpdateListener) {
+        ProbeDiagnostics.record(app.filesDir, "network_monitor_add_listener_enter", org.json.JSONObject()
+            .put("registered", registered).put("listeners", listeners.size))
         listeners.add(listener)
         if (!registered) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -70,10 +74,13 @@ internal class LibboxDefaultNetworkMonitor(
                 connectivity.requestNetwork(request, callback, handler)
             }
             registered = true
+            ProbeDiagnostics.record(app.filesDir, "network_monitor_callback_registered", org.json.JSONObject())
             if (defaultNetwork == null) defaultNetwork = connectivity.activeNetwork
             LibboxDefaultNetworkMonitorHolder.network = defaultNetwork
         }
         notifyOne(listener, defaultNetwork)
+        ProbeDiagnostics.record(app.filesDir, "network_monitor_add_listener_exit", org.json.JSONObject()
+            .put("network_available", defaultNetwork != null))
     }
 
     @Synchronized fun removeListener(listener: InterfaceUpdateListener) {
@@ -131,6 +138,7 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
     override fun raw(): Boolean = true
 
     override fun exchange(ctx: ExchangeContext, message: ByteArray) {
+        ProbeDiagnostics.record(android.app.ActivityThread.currentApplication()?.filesDir ?: return, "local_dns_exchange_enter", org.json.JSONObject().put("message_bytes", message.size))
         val network = currentNetwork() ?: error("no underlying network available")
         val done = CountDownLatch(1)
         val finished = AtomicBoolean(false)
@@ -163,6 +171,7 @@ internal object LibboxLocalDnsTransport : LocalDNSTransport {
     }
 
     override fun lookup(ctx: ExchangeContext, network: String, domain: String) {
+        ProbeDiagnostics.record(android.app.ActivityThread.currentApplication()?.filesDir ?: return, "local_dns_lookup_enter", org.json.JSONObject().put("network", network).put("domain", domain))
         val net = currentNetwork() ?: error("no underlying network available")
         val done = CountDownLatch(1)
         val finished = AtomicBoolean(false)
