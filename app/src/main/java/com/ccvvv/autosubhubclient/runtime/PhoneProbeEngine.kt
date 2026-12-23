@@ -40,6 +40,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         skipTcpPreflight: Boolean = false,
         tcpResults: Map<String, JSONObject> = emptyMap(),
         skipBatchWrapper: Boolean = false,
+        candidateSource: String = "published-subscriptions candidate snapshot",
         onProgress: (String) -> Unit = {}
     ): Outcome {
         require(workers in 1..20)
@@ -257,7 +258,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     onProgress("准备测速：第 $batchNumber/${runtimeRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
                     val runtimeTcpInfo = batchNames.associateWith { tcpInfoByName[it] ?: JSONObject() }
                     val outcome = run(batchBundle, workers, tcpWorkers,
-                        skipTcpPreflight = true, tcpResults = runtimeTcpInfo, skipBatchWrapper = true) { message ->
+                        skipTcpPreflight = true, tcpResults = runtimeTcpInfo, skipBatchWrapper = true,
+                        candidateSource = candidateSource) { message ->
                         val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
                             val local = match.groupValues[1].toInt().coerceIn(0, 100)
                             val global = (((batchIndex * 100) + local) / runtimeRanges.size).coerceIn(0, 100)
@@ -741,7 +743,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("candidate_commits", JSONArray().put(bundle.candidateCommit)).put("candidate_batch_count", 1)
                 .put("candidate_batch_size", BATCH_SIZE)
                 .put("queue_candidate_count", names.size).put("receipt_candidate_count", ordered.size)
-                .put("candidate_source", "published-subscriptions candidate snapshot").put("device", "android")
+                .put("candidate_source", candidateSource).put("device", "android")
                 .put("workers", workers)
                 .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                 .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
