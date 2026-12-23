@@ -76,7 +76,7 @@ internal class LibboxDefaultNetworkMonitor(
         notifyOne(listener, defaultNetwork)
     }
 
-    @Synchronized private fun remove(listener: InterfaceUpdateListener) {
+    @Synchronized fun removeListener(listener: InterfaceUpdateListener) {
         listeners.remove(listener)
         if (listeners.isEmpty() && registered) {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
@@ -91,7 +91,8 @@ internal class LibboxDefaultNetworkMonitor(
     }
 
     private fun notifyListeners(network: Network?) {
-        listeners.toList().forEach { notifyOne(it, network) }
+        val snapshot = synchronized(this) { listeners.toList() }
+        snapshot.forEach { notifyOne(it, network) }
     }
 
     private fun notifyOne(listener: InterfaceUpdateListener, network: Network?) {
