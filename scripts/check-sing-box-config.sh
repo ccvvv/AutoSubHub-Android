@@ -24,3 +24,7 @@ tar -xzf "$TMP/$ARCHIVE" -C "$TMP" "$BINARY_PATH"
 chmod +x "$TMP/$BINARY_PATH"
 "$TMP/$BINARY_PATH" check -c "$CONFIG"
 echo "Generated sing-box batch configuration passed sing-box $VERSION native validation."
+
+# Ensure the pinned official CLI exposes the Network Quality command used by the phone app.
+"$TMP/$BINARY_PATH" tools networkquality --help >/dev/null
+echo "Official sing-box Network Quality CLI command is available."

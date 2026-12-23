@@ -23,7 +23,7 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
                 PhoneProbeStagePolicy.Stage.APPLICATIONS,
                 PhoneProbeStagePolicy.Stage.STREAMING,
-                PhoneProbeStagePolicy.Stage.DOWNLOAD,
+                PhoneProbeStagePolicy.Stage.NETWORK_QUALITY,
                 PhoneProbeStagePolicy.Stage.COMPLETE
             ),
             listOf(
@@ -31,7 +31,7 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.PASSED),
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.PASSED),
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.PASSED),
-                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.DOWNLOAD, PhoneProbeStagePolicy.Gate.PASSED)
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.NETWORK_QUALITY, PhoneProbeStagePolicy.Gate.PASSED)
             )
         )
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
@@ -68,18 +68,18 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
 
-    @Test fun downloadVerificationRequiresAtLeast200KiBPerSecond() {
-        val minimum = 200_000L
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
-            PhoneProbeStagePolicy.downloadGate("passed", minimum, minimum))
+    @Test fun networkQualityStageIsTheFinalPipelineGate() {
+        val valid = org.json.JSONObject()
+            .put("status", "measured").put("idle_latency_ms", 25)
+            .put("download_capacity_bps", 1_000_000).put("upload_capacity_bps", 500_000)
+            .put("download_rpm", 100).put("upload_rpm", 80)
+            .put("download_capacity_accuracy", "Medium").put("upload_capacity_accuracy", "Low")
+            .put("download_rpm_accuracy", "High").put("upload_rpm_accuracy", "Medium")
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(valid))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("passed", minimum - 1L, minimum))
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("passed", null, minimum))
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("timeout", minimum, minimum))
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
-            PhoneProbeStagePolicy.downloadGate("connection_failed", null, minimum))
+            PhoneProbeStagePolicy.networkQualityGate(org.json.JSONObject().put("status", "error")))
+        valid.put("upload_capacity_bps", 0)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {

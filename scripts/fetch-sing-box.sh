@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="1.14.7"
+VERSION="1.14.11"
 ARCHIVE="sing-box-${VERSION}-android-arm64.tar.gz"
 URL="https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/${ARCHIVE}"
-EXPECTED_SHA256="e0d981727db9714441caab2e4d08e70a00a98184bd7b75701270a0b85b34b2e3"
+EXPECTED_SHA256="04aa5868820357d39117ae30ac895651338947fa8d4b1c200206ece192258406"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
