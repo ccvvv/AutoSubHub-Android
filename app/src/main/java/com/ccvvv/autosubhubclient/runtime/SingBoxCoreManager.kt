@@ -25,17 +25,82 @@ class SingBoxCoreManager(
     private var process: Process? = null
 
     val executable: File
-        get() {
-            val target = File(app.filesDir, "sing-box/sing-box-android-arm64")
-            if (!target.isFile || target.length() == 0L) {
-                target.parentFile?.mkdirs()
-                app.assets.open("sing-box-android-arm64").use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+        get() = ensureExecutable()
+
+    /**
+     * Android keeps filesDir across APK updates. Refresh the private executable whenever
+     * its SHA-256 differs from the binary packaged in the newly installed APK.
+     * Stage and validate the replacement before atomically swapping it into place.
+     */
+    private fun ensureExecutable(): File {
+        val target = File(app.filesDir, "sing-box/sing-box-android-arm64")
+        synchronized(executableLock) {
+            val targetPath = target.absolutePath
+            if (verifiedExecutablePath == targetPath && target.isFile && target.canExecute()) {
+                return target
+            }
+
+            target.parentFile?.mkdirs()
+            val packagedDigest = app.assets.open("sing-box-android-arm64").use { input ->
+                sha256(input)
+            }
+            if (!target.isFile || target.length() == 0L || sha256(target) != packagedDigest) {
+                val staged = File(target.parentFile, "sing-box-android-arm64.tmp-${UUID.randomUUID()}")
+                try {
+                    app.assets.open("sing-box-android-arm64").use { input ->
+                        staged.outputStream().buffered().use { output -> input.copyTo(output) }
+                    }
+                    check(staged.isFile && staged.length() > 0L && sha256(staged) == packagedDigest) {
+                        "APK 内置 sing-box 核心复制或 SHA-256 校验失败"
+                    }
+                    check(staged.setExecutable(true, true) || staged.canExecute()) {
+                        "无法设置新 sing-box 核心可执行权限"
+                    }
+                    try {
+                        java.nio.file.Files.move(
+                            staged.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        java.nio.file.Files.move(
+                            staged.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                } finally {
+                    staged.delete()
                 }
             }
-            check(target.setExecutable(true, true) || target.canExecute()) { "无法设置 sing-box 可执行权限" }
+            check(target.isFile && target.length() > 0L && sha256(target) == packagedDigest) {
+                "sing-box 核心更新后校验失败"
+            }
+            check(target.setExecutable(true, true) || target.canExecute()) {
+                "无法设置 sing-box 可执行权限"
+            }
+            verifiedExecutablePath = targetPath
             return target
         }
+    }
+
+    private fun sha256(file: File): String =
+        file.inputStream().buffered().use { sha256(it) }
+
+    private fun sha256(input: java.io.InputStream): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private val executableLock = Any()
+        @Volatile private var verifiedExecutablePath: String? = null
+    }
 
     @Synchronized
     fun start(configJson: String, listenPort: Int) {
