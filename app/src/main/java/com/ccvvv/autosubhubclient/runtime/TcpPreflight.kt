@@ -89,16 +89,18 @@ object TcpPreflight {
         if (!endpoint.applicable) return Result("not_applicable", 0, errorMessage = endpoint.reason)
         val started = System.nanoTime()
         val dnsStarted = System.nanoTime()
-        val addresses = try {
+        val dnsFuture = try {
             dnsExecutor.submit<Array<InetAddress>> { InetAddress.getAllByName(endpoint.host) }
-                .get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .take(MAX_ADDRESSES)
-        } catch (e: java.util.concurrent.TimeoutException) {
-            return Result("inconclusive", elapsed(started), "DnsTimeoutException",
-                "DNS 解析超过 ${DNS_TIMEOUT_MS}ms", elapsed(dnsStarted))
         } catch (e: RejectedExecutionException) {
             return Result("inconclusive", elapsed(started), "DnsCapacityException",
                 "DNS 解析队列已满，稍后重试", elapsed(dnsStarted))
+        }
+        val addresses = try {
+            dnsFuture.get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS).take(MAX_ADDRESSES)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            dnsFuture.cancel(true)
+            return Result("inconclusive", elapsed(started), "DnsTimeoutException",
+                "DNS 解析超过 ${DNS_TIMEOUT_MS}ms", elapsed(dnsStarted))
         } catch (e: Exception) {
             val cause = if (e is ExecutionException) e.cause ?: e else e
             val type = if (cause is UnknownHostException) "UnknownHostException" else cause.javaClass.simpleName
