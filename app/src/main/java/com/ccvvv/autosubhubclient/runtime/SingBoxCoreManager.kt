@@ -234,7 +234,12 @@ class SingBoxCoreManager(
             check(started.exitValue() == 0) {
                 "sing-box Network Quality 执行失败：" + output.takeLast(2500)
             }
-            return NetworkQualityResultParser.parse(output)
+            val binary = executable
+            val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }
+                ?.removePrefix("sing-box version ")?.trim()
+                ?: error("无法从实际执行的 sing-box 二进制识别版本")
+            val binaryDigest = sha256(binary)
+            return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
