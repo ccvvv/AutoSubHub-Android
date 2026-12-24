@@ -30,6 +30,49 @@ class NodeIdentityTest {
     }
 
     @Test
+    fun matchesBackendForNestedUnicodeBooleanNullAndArrayValues() {
+        val proxy = linkedMapOf<String, Any?>(
+            "name" to "节点🌐",
+            "type" to "vless",
+            "server" to "例子.example",
+            "port" to 8443,
+            "uuid" to "abc-123",
+            "tls" to linkedMapOf(
+                "enabled" to true,
+                "server_name" to "xn--fsqu00a.example",
+                "alpn" to listOf("h2", "http/1.1"),
+                "reality" to null
+            ),
+            "udp" to false,
+            "extra" to listOf(1, 2, 3)
+        )
+        assertEquals(
+            "a1d680c748b16d61f8ccfb43db48c1720858aa609103f1aca2e105c6eb40fc30",
+            NodeIdentity.fingerprint(proxy)
+        )
+    }
+
+    @Test
+    fun matchesPythonFloatFormattingIncludingExponentAndNegativeZero() {
+        val scientific = linkedMapOf<String, Any?>(
+            "name" to "float-small", "type" to "vmess", "server" to "float.example",
+            "port" to 443, "ratio" to 1e-7, "limit" to 1e16
+        )
+        assertEquals(
+            "b98c26ce97df0a6db978e6537b4319da277a350c80e5a5a98158ab9b09d4414b",
+            NodeIdentity.fingerprint(scientific)
+        )
+        val fixed = linkedMapOf<String, Any?>(
+            "name" to "float-plain", "type" to "vmess", "server" to "float.example",
+            "port" to 443, "ratio" to 1e-4, "negative_zero" to -0.0
+        )
+        assertEquals(
+            "84fd1f330bb7da93f5de4bc9dc8429595a6a7e0b899e7eed4c988037d436c8e2",
+            NodeIdentity.fingerprint(fixed)
+        )
+    }
+
+    @Test
     fun acceptsCanonicalFullSha256FromManifestWithoutParsingYaml() {
         val manifest = JSONObject()
             .put("unique_candidates", 1)
