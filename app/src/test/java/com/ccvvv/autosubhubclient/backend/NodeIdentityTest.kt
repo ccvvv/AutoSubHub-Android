@@ -125,12 +125,12 @@ class NodeIdentityTest {
         val proxy = linkedMapOf<String, Any?>(
             "name" to "ignored",
             "type" to "ss",
-            "server" to "slash/quote\"backslash\\\\line\\nend\\tcontrol\\u0001",
+            "server" to "slash/quote\"backslash\\line\nend\tcontrol\u0001",
             "port" to 443,
             "unicode" to "😀",
             "extra" to linkedMapOf(
-                "\\uE000" to "private",
-                "\\uD800\\uDC00" to "supplementary"
+                "\uE000" to "private",
+                "\uD800\uDC00" to "supplementary"
             )
         )
         assertEquals(
