@@ -181,9 +181,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     .put("endpoint_reason", endpoint.reason).put("elapsed_ms", result.elapsedMs)
                                     .put("error_type", result.errorType).put("error_message", result.errorMessage)
                                     .put("dns_elapsed_ms", result.dnsElapsedMs)
+                                    .put("dns_queue_wait_ms", result.dnsQueueWaitMs)
+                                    .put("dns_resolve_ms", result.dnsResolveMs)
                                     .put("connect_elapsed_ms", result.connectElapsedMs)
                                     .put("attempt_count", result.attemptCount)
-                                    .put("queue_wait_ms", queueWaitMs))
+                                    .put("queue_wait_ms", queueWaitMs)
+                                    .put("runtime_metrics", JSONObject(TcpPreflight.runtimeMetrics())))
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
                     val byId = tcpBatchRows.associateBy { it.getString("node_id") }
@@ -562,8 +565,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         .put("error_type", tcpResult.errorType)
                         .put("error_message", tcpResult.errorMessage)
                         .put("dns_elapsed_ms", tcpResult.dnsElapsedMs)
+                        .put("dns_queue_wait_ms", tcpResult.dnsQueueWaitMs)
+                        .put("dns_resolve_ms", tcpResult.dnsResolveMs)
                         .put("connect_elapsed_ms", tcpResult.connectElapsedMs)
-                        .put("attempt_count", tcpResult.attemptCount))
+                        .put("attempt_count", tcpResult.attemptCount)
+                        .put("runtime_metrics", JSONObject(TcpPreflight.runtimeMetrics())))
                     if (tcpResult.status == "failed") {
                         row.put("status", "failed").put("failure_stage", "tcp_preflight")
                     } else {
