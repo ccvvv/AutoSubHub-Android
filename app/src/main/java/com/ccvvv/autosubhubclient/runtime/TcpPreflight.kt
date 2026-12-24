@@ -37,7 +37,7 @@ object TcpPreflight {
     // A bounded, daemon DNS pool prevents a stuck platform resolver from creating
     // unbounded threads or blocking the TCP worker pool indefinitely.
     private val dnsExecutor = ThreadPoolExecutor(
-        32, 32, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(512),
+        64, 64, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(512),
         ThreadFactory { task -> Thread(task, "AutoSubHub-DNS").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
