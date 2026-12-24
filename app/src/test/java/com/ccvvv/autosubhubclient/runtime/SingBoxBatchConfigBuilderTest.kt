@@ -88,4 +88,19 @@ class SingBoxBatchConfigBuilderTest {
         assertTrue(built.config == null)
         assertTrue(built.unsupported["chained"].orEmpty().contains("dialer-proxy"))
     }
+
+    @Test fun malformedWebSocketPathIsIsolatedFromSupportedBatchNodes() {
+        val bad = mapOf(
+            "name" to "bad-ws", "type" to "vless", "server" to "example.com",
+            "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+            "network" to "ws", "ws-opts" to mapOf("path" to "/edge%--")
+        )
+        val built = SingBoxBatchConfigBuilder.build(
+            listOf(node("good", 8443), bad), 1, 19090, 20000, "secret"
+        )
+        assertEquals(listOf("good"), built.nodeTagsByName.keys.toList())
+        assertTrue(built.unsupported["bad-ws"].orEmpty().contains("非法百分号转义"))
+        assertEquals(2, built.config!!.getJSONArray("outbounds").length())
+    }
+
 }

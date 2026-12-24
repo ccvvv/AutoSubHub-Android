@@ -276,4 +276,31 @@ class SingBoxConfigConverterTest {
         assertTrue(error?.message.orEmpty().contains("xhttp"))
     }
 
+
+    @Test fun rejectsMalformedWebSocketPercentEscapePerNode() {
+        val error = runCatching {
+            SingBoxConfigConverter.convert(
+                mapOf(
+                    "name" to "bad-ws-path", "type" to "vless", "server" to "example.com",
+                    "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                    "network" to "ws", "ws-opts" to mapOf("path" to "/edge%--")
+                ), 2099
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("WS path"))
+        assertTrue(error?.message.orEmpty().contains("非法百分号转义"))
+    }
+
+    @Test fun preservesValidWebSocketPercentEscapesExactly() {
+        val outbound = SingBoxConfigConverter.convert(
+            mapOf(
+                "name" to "valid-ws-path", "type" to "vless", "server" to "example.com",
+                "port" to 443, "uuid" to "00000000-0000-0000-0000-000000000001",
+                "network" to "ws", "ws-opts" to mapOf("path" to "/edge%2Fv1%20test")
+            ), 2100
+        ).config.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("/edge%2Fv1%20test", outbound.getJSONObject("transport").getString("path"))
+    }
+
 }

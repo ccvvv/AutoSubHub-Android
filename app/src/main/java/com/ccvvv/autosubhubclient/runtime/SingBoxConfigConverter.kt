@@ -194,7 +194,9 @@ object SingBoxConfigConverter {
             "ws" -> {
                 val opts = proxy["ws-opts"] as? Map<*, *> ?: emptyMap<Any, Any>()
                 val headers = opts["headers"] as? Map<*, *>
-                val ws = JSONObject().put("path", opts["path"]?.toString() ?: "/")
+                val wsPath = opts["path"]?.toString() ?: "/"
+                validateUrlPathEscapes(wsPath, "WS path")
+                val ws = JSONObject().put("path", wsPath)
                 headers?.get("Host")?.toString()?.let { ws.put("headers", JSONObject().put("Host", it)) }
                 outbound.put("transport", JSONObject().put("type", "ws").put("path", ws.optString("path"))
                     .put("headers", ws.optJSONObject("headers") ?: JSONObject()))
@@ -228,7 +230,10 @@ object SingBoxConfigConverter {
                     }
                 }
                 val http = JSONObject().put("type", "http")
-                if (!path.isNullOrBlank()) http.put("path", path)
+                if (!path.isNullOrBlank()) {
+                    validateUrlPathEscapes(path, "HTTP transport path")
+                    http.put("path", path)
+                }
                 if (hosts.isNotEmpty()) http.put("host", JSONArray(hosts))
                 if (headers.length() > 0) http.put("headers", headers)
                 outbound.put("transport", http)
@@ -243,6 +248,14 @@ object SingBoxConfigConverter {
                 // Raw without a packet header uses the default TCP stream.
             }
             else -> throw IllegalArgumentException("sing-box 暂不支持传输类型：$network")
+        }
+    }
+
+    /** Reject malformed percent escapes without rewriting valid URL-encoded bytes. */
+    private fun validateUrlPathEscapes(path: String, field: String) {
+        val malformed = Regex("%(?![0-9A-Fa-f]{2})").find(path)
+        require(malformed == null) {
+            "$field 包含非法百分号转义（位置 ${malformed?.range?.first}）；原始值未修改"
         }
     }
 
