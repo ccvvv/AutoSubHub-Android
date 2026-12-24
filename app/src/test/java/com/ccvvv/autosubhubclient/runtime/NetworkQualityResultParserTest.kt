@@ -5,6 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkQualityResultParserTest {
+    private fun parse(output: String) =
+        NetworkQualityResultParser.parse(output, "1.14.11", "a".repeat(64))
+
     private val output = """
         ==== NETWORK QUALITY TEST ====
         ----------------------------------------
@@ -16,7 +19,7 @@ class NetworkQualityResultParserTest {
     """.trimIndent()
 
     @Test fun parsesAllSfaMetricsAndAccuracy() {
-        val result = NetworkQualityResultParser.parse(output)
+        val result = parse(output)
         assertEquals("measured", result.getString("status"))
         assertEquals(24L, result.getLong("idle_latency_ms"))
         assertEquals(18_400_000L, result.getLong("download_capacity_bps"))
@@ -30,14 +33,14 @@ class NetworkQualityResultParserTest {
 
     @Test fun rejectsMissingMetricsInsteadOfPassingAnIncompleteTest() {
         val error = runCatching {
-            NetworkQualityResultParser.parse("Idle Latency: 24 ms")
+            parse("Idle Latency: 24 ms")
         }.exceptionOrNull()
         assertTrue(error is IllegalStateException || error is IllegalArgumentException)
     }
 
     @Test fun acceptsLowAccuracyAsAValidMeasurementButKeepsItsConfidenceLabel() {
         val low = output.replace("Accuracy: High", "Accuracy: Low")
-        val result = NetworkQualityResultParser.parse(low)
+        val result = parse(low)
         assertEquals("Low", result.getString("download_capacity_accuracy"))
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))
