@@ -131,7 +131,7 @@ object TcpPreflight {
             dnsFuture.cancel(true)
             // If the task had not started, remove its cancelled FutureTask immediately
             // so it does not occupy a bounded queue slot until a worker drains it.
-            dnsExecutor.remove(dnsFuture)
+            dnsExecutor.purge()
             return Result("inconclusive", elapsed(started), "DnsTimeoutException",
                 "DNS 总等待超过 ${DNS_TIMEOUT_MS}ms（包含排队与解析）", elapsed(dnsStarted),
                 dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
