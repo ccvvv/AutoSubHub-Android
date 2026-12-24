@@ -85,7 +85,12 @@ object NodeIdentity {
             li += Character.charCount(lc)
             ri += Character.charCount(rc)
         }
-        return (left.length - li).compareTo(right.length - ri)
+        return when {
+            li == left.length && ri == right.length -> 0
+            li == left.length -> -1
+            ri == right.length -> 1
+            else -> 0
+        }
     }
 
     fun validateManifest(manifest: JSONObject): Map<String, String> {
