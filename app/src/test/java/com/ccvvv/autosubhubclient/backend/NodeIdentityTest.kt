@@ -119,4 +119,24 @@ class NodeIdentityTest {
             .put(JSONObject().put("name", "same").put("node_id", "a".repeat(64)))
         NodeIdentity.validateManifest(JSONObject().put("nodes", nodes))
     }
+
+    @Test
+    fun matchesPythonEscapingAndUnicodeCodePointKeyOrdering() {
+        val proxy = linkedMapOf<String, Any?>(
+            "name" to "ignored",
+            "type" to "ss",
+            "server" to "slash/quote\"backslash\\\\line\\nend\\tcontrol\\u0001",
+            "port" to 443,
+            "unicode" to "😀",
+            "extra" to linkedMapOf(
+                "\\uE000" to "private",
+                "\\uD800\\uDC00" to "supplementary"
+            )
+        )
+        assertEquals(
+            "e65768d3924493e24edb028c40d24555ec833eadb32b7a53d8188febfd87a639",
+            NodeIdentity.fingerprint(proxy)
+        )
+    }
+
 }
