@@ -14,6 +14,8 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** Direct TCP reachability preflight. DNS and connect phases have independent bounds. */
 object TcpPreflight {
@@ -25,13 +27,19 @@ object TcpPreflight {
         val errorMessage: String = "",
         val dnsElapsedMs: Long = 0,
         val connectElapsedMs: Long = 0,
-        val attemptCount: Int = 0
+        val attemptCount: Int = 0,
+        val dnsQueueWaitMs: Long = 0,
+        val dnsResolveMs: Long = 0
     )
 
     private const val DNS_TIMEOUT_MS = 5_000L
     private const val CONNECT_TIMEOUT_MS = 2_500
     private const val RETRY_DELAY_MS = 300L
     private const val MAX_ADDRESSES = 4
+    private val dnsActive = AtomicInteger(0)
+    private val dnsRejected = AtomicLong(0)
+    private val dnsTimedOutInFlight = AtomicInteger(0)
+    private val tcpActiveSockets = AtomicInteger(0)
     private val udpOnlyTypes = setOf("hysteria", "hysteria2", "tuic", "wireguard", "snell-udp")
 
     // A bounded, daemon DNS pool prevents a stuck platform resolver from creating
@@ -89,27 +97,51 @@ object TcpPreflight {
         if (!endpoint.applicable) return Result("not_applicable", 0, errorMessage = endpoint.reason)
         val started = System.nanoTime()
         val dnsStarted = System.nanoTime()
+        val submittedAt = System.nanoTime()
+        val queueWait = AtomicLong(-1L)
+        val resolveTime = AtomicLong(-1L)
+        // 0=queued, 1=running, 2=completed, 3=timed out while running.
+        val taskState = AtomicInteger(0)
         val dnsFuture = try {
-            dnsExecutor.submit<Array<InetAddress>> { InetAddress.getAllByName(endpoint.host) }
+            dnsExecutor.submit<Array<InetAddress>> {
+                val previous = taskState.getAndSet(1)
+                if (previous == 3) return@submit emptyArray<InetAddress>()
+                dnsActive.incrementAndGet()
+                queueWait.set(elapsed(submittedAt))
+                val resolveStarted = System.nanoTime()
+                try {
+                    InetAddress.getAllByName(endpoint.host)
+                } finally {
+                    resolveTime.set(elapsed(resolveStarted))
+                    dnsActive.decrementAndGet()
+                    val state = taskState.getAndSet(2)
+                    if (state == 3) dnsTimedOutInFlight.decrementAndGet()
+                }
+            }
         } catch (e: RejectedExecutionException) {
+            dnsRejected.incrementAndGet()
             return Result("inconclusive", elapsed(started), "DnsCapacityException",
-                "DNS 解析队列已满，稍后重试", elapsed(dnsStarted))
+                "DNS 解析队列已满，稍后重试", elapsed(dnsStarted), dnsQueueWaitMs = elapsed(dnsStarted))
         }
         val addresses = try {
             dnsFuture.get(DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS).take(MAX_ADDRESSES)
         } catch (e: java.util.concurrent.TimeoutException) {
+            val previous = taskState.getAndSet(3)
+            if (previous == 1) dnsTimedOutInFlight.incrementAndGet()
             dnsFuture.cancel(true)
             return Result("inconclusive", elapsed(started), "DnsTimeoutException",
-                "DNS 解析超过 ${DNS_TIMEOUT_MS}ms", elapsed(dnsStarted))
+                "DNS 总等待超过 ${DNS_TIMEOUT_MS}ms（包含排队与解析）", elapsed(dnsStarted),
+                dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
         } catch (e: Exception) {
             val cause = if (e is ExecutionException) e.cause ?: e else e
             val type = if (cause is UnknownHostException) "UnknownHostException" else cause.javaClass.simpleName
             return Result("inconclusive", elapsed(started), type,
-                cause.message.orEmpty().take(400), elapsed(dnsStarted))
+                cause.message.orEmpty().take(400), elapsed(dnsStarted),
+                dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
         }
         val dnsMs = elapsed(dnsStarted)
         if (addresses.isEmpty()) return Result("inconclusive", elapsed(started),
-            "UnknownHostException", "DNS 未返回地址", dnsMs)
+            "UnknownHostException", "DNS 未返回地址", dnsMs, dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
 
         var connectMs = 0L
         var attempts = 0
@@ -120,20 +152,22 @@ object TcpPreflight {
             val first = connectOnce(address, endpoint.port, timeoutMs)
             connectMs += elapsed(attemptStarted)
             if (first == null) return Result("passed", elapsed(started), dnsElapsedMs = dnsMs,
-                connectElapsedMs = connectMs, attemptCount = attempts)
+                connectElapsedMs = connectMs, attemptCount = attempts,
+                dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
             lastError = first
             if (first !is SocketTimeoutException) continue
             try { Thread.sleep(RETRY_DELAY_MS) } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return Result("inconclusive", elapsed(started), e.javaClass.simpleName,
-                    "TCP 超时重试被中断", dnsMs, connectMs, attempts)
+                    "TCP 超时重试被中断", dnsMs, connectMs, attempts, queueWait.get().coerceAtLeast(0), resolveTime.get().coerceAtLeast(0))
             }
             attempts++
             val retryStarted = System.nanoTime()
             val retry = connectOnce(address, endpoint.port, timeoutMs)
             connectMs += elapsed(retryStarted)
             if (retry == null) return Result("passed", elapsed(started), dnsElapsedMs = dnsMs,
-                connectElapsedMs = connectMs, attemptCount = attempts)
+                connectElapsedMs = connectMs, attemptCount = attempts,
+                dnsQueueWaitMs = queueWait.get().coerceAtLeast(0), dnsResolveMs = resolveTime.get().coerceAtLeast(0))
             lastError = retry
             if (retry !is SocketTimeoutException) break
         }
@@ -141,13 +175,25 @@ object TcpPreflight {
         val timedOut = error is SocketTimeoutException
         return Result(if (timedOut || error is java.net.ConnectException) "failed" else "inconclusive",
             elapsed(started), error.javaClass.simpleName, error.message.orEmpty().take(500),
-            dnsMs, connectMs, attempts)
+            dnsMs, connectMs, attempts, queueWait.get().coerceAtLeast(0), resolveTime.get().coerceAtLeast(0))
     }
 
-    private fun connectOnce(address: InetAddress, port: Int, timeoutMs: Int): Exception? = try {
-        Socket().use { it.connect(InetSocketAddress(address, port), timeoutMs) }
-        null
-    } catch (e: Exception) { e }
+    fun runtimeMetrics(): Map<String, Int> = mapOf(
+        "dns_active" to dnsActive.get(),
+        "dns_queue_size" to dnsExecutor.queue.size,
+        "dns_rejected_total" to dnsRejected.get().coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+        "dns_timed_out_in_flight" to dnsTimedOutInFlight.get(),
+        "tcp_active_sockets" to tcpActiveSockets.get()
+    )
+
+    private fun connectOnce(address: InetAddress, port: Int, timeoutMs: Int): Exception? {
+        tcpActiveSockets.incrementAndGet()
+        return try {
+            Socket().use { it.connect(InetSocketAddress(address, port), timeoutMs) }
+            null
+        } catch (e: Exception) { e }
+        finally { tcpActiveSockets.decrementAndGet() }
+    }
 
     private fun elapsed(started: Long): Long =
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
