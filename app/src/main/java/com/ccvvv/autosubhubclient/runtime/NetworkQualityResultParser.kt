@@ -18,7 +18,7 @@ internal object NetworkQualityResultParser {
         RegexOption.IGNORE_CASE
     )
 
-    fun parse(output: String): JSONObject {
+    fun parse(output: String, engineVersion: String): JSONObject {
         val idleLatency = idlePattern.find(output)?.groupValues?.get(1)?.toLongOrNull()
             ?: error("Network Quality 缺少有效 Idle Latency")
         require(idleLatency > 0L) { "Network Quality Idle Latency 无效" }
@@ -55,7 +55,7 @@ internal object NetworkQualityResultParser {
             .put("download_rpm_accuracy", downloadRpm.second)
             .put("upload_rpm", uploadRpm.first)
             .put("upload_rpm_accuracy", uploadRpm.second)
-            .put("engine", "sing-box-1.14.11-tools-networkquality")
+            .put("engine", engineVersion.trim() + "-tools-networkquality")
     }
 
     private fun parseBitrate(value: String, unit: String): Long {
