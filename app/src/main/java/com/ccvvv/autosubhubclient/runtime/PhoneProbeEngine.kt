@@ -1253,8 +1253,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
-        private const val DEFAULT_TCP_WORKERS = 48
-        private const val MAX_TCP_WORKERS = 64
+        private const val DEFAULT_TCP_WORKERS = 300
+        private const val MAX_TCP_WORKERS = 300
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
