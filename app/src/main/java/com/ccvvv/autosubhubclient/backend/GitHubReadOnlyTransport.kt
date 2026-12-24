@@ -286,7 +286,13 @@ class GitHubReadOnlyTransport(
     }
 
     private fun request(url: String, accept: String): ByteArray {
-        requestOverride?.let { return it(url, accept) }
+        requestOverride?.let {
+            val bytes = it(url, accept)
+            require(bytes.size <= MAX_RESPONSE_BYTES) {
+                "GitHub response exceeds the ${MAX_RESPONSE_BYTES}-byte safety limit"
+            }
+            return bytes
+        }
         var lastError: IOException? = null
         for (attempt in 0 until REQUEST_ATTEMPTS) {
             val connection = URL(url).openConnection() as HttpURLConnection
@@ -299,6 +305,18 @@ class GitHubReadOnlyTransport(
                 connection.setRequestProperty("User-Agent", "AutoSubHub-Android/0.1")
                 connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 val status = connection.responseCode
+                val contentLength = connection.contentLengthLong
+                val contentEncoding = connection.contentEncoding.orEmpty()
+                // Content-Length can describe the compressed body. Use it for an early
+                // rejection only when the response is not gzip encoded; readBounded()
+                // remains the authoritative post-decompression limit.
+                if (contentLength > MAX_RESPONSE_BYTES &&
+                    !contentEncoding.equals("gzip", ignoreCase = true)
+                ) {
+                    throw IllegalArgumentException(
+                        "GitHub response Content-Length $contentLength exceeds the ${MAX_RESPONSE_BYTES}-byte safety limit"
+                    )
+                }
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.use { readBounded(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
                 if (status !in 200..299) {
@@ -367,7 +385,9 @@ class GitHubReadOnlyTransport(
 
 
     companion object {
-        private const val MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+        // Current published snapshot: ~4.8 MiB YAML + ~16.2 MiB manifest.
+        // 64 MiB leaves substantial growth headroom while keeping every response bounded.
+        private const val MAX_RESPONSE_BYTES = 64 * 1024 * 1024
         private const val REQUEST_ATTEMPTS = 3
         private const val CANDIDATE_SNAPSHOT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 500L
