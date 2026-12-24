@@ -300,7 +300,13 @@ class GitHubReadOnlyTransport(
                 connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.use { readBounded(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
+                if (status in 200..299) {
+                    val declaredLength = connection.getHeaderFieldLong("Content-Length", -1L)
+                    require(declaredLength <= MAX_RESPONSE_BYTES.toLong()) {
+                        "GitHub response declares $declaredLength bytes, above the $MAX_RESPONSE_BYTES-byte safety limit: $url"
+                    }
+                }
+                val body = stream?.use { readBounded(it, MAX_RESPONSE_BYTES, url) } ?: ByteArray(0)
                 if (status !in 200..299) {
                     val detail = String(body, Charsets.UTF_8).take(500)
                     val error = IllegalStateException("GitHub read failed (HTTP $status): $detail")
@@ -322,15 +328,17 @@ class GitHubReadOnlyTransport(
         throw lastError ?: IOException("GitHub request failed")
     }
 
-    private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    private fun readBounded(input: java.io.InputStream, maxBytes: Int, sourceUrl: String): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
-        var total = 0
+        var total = 0L
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            total += count
-            require(total <= maxBytes) { "GitHub response exceeds the $maxBytes-byte safety limit" }
+            total += count.toLong()
+            require(total <= maxBytes.toLong()) {
+                "GitHub response from $sourceUrl exceeded the $maxBytes-byte safety limit after $total bytes"
+            }
             output.write(buffer, 0, count)
         }
         return output.toByteArray()
@@ -367,7 +375,7 @@ class GitHubReadOnlyTransport(
 
 
     companion object {
-        private const val MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+        private const val MAX_RESPONSE_BYTES = 48 * 1024 * 1024
         private const val REQUEST_ATTEMPTS = 3
         private const val CANDIDATE_SNAPSHOT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 500L
