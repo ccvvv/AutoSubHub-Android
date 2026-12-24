@@ -1,11 +1,22 @@
 package com.ccvvv.autosubhubclient.backend
 
+import android.util.JsonReader
+import android.util.JsonToken
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.transport.SshTransport
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory
 import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -44,21 +55,17 @@ class SshReceiptUploader(
         val manifestFile = File(taskDir, "receipt.manifest.json")
         require(candidateFile.isFile && manifestFile.isFile) { "回执缺少候选订阅或 manifest 快照" }
 
-        // Only read the upload payload. Schema, hash, node identity, and result
-        // validation are performed by finalize_phone_receipt.py in the cloud.
-        val receiptBytes = receiptFile.readBytes()
-        val candidateBytes = candidateFile.readBytes()
-        val manifestBytes = manifestFile.readBytes()
-        val receiptId = runCatching {
-            org.json.JSONObject(String(receiptBytes, Charsets.UTF_8)).optString("task_id")
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        // Keep payloads on disk: never materialize the receipt snapshots as ByteArrays.
+        // Full schema/hash/node validation remains in finalize_phone_receipt.py.
+        val receiptId = readReceiptTaskId(receiptFile)
+            ?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
 
         val (owner, repoName) = config.ownerAndRepository
         val sshDir = File(filesDir, "ssh").apply { check(isDirectory || mkdirs()) }
         val keyInfo = SshDeployKeyManager(filesDir).getOrCreate()
         val identity = File(sshDir, "id_rsa")
-        if (!identity.isFile || !identity.readBytes().contentEquals(keyInfo.privateKeyFile.readBytes())) {
-            identity.writeBytes(keyInfo.privateKeyFile.readBytes())
+        if (!identity.isFile || !filesHaveSameContent(identity, keyInfo.privateKeyFile)) {
+            copyFileStreaming(keyInfo.privateKeyFile, identity)
             identity.setReadable(false, false)
             identity.setWritable(false, false)
             check(identity.setReadable(true, true) && identity.setWritable(true, true)) {
@@ -133,9 +140,9 @@ class SshReceiptUploader(
             val remoteExisting = listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
             var acceptedCommitSha: String? = null
             val same = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
-                receiptPath.readBytes().contentEquals(receiptBytes) &&
-                candidatePath.readBytes().contentEquals(candidateBytes) &&
-                manifestPath.readBytes().contentEquals(manifestBytes)
+                filesHaveSameContent(receiptPath, receiptFile) &&
+                filesHaveSameContent(candidatePath, candidateFile) &&
+                filesHaveSameContent(manifestPath, manifestFile)
             val remoteHead = repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
             val localHead = repository.resolve(Constants.HEAD)
             require(localHead == remoteHead || same) {
@@ -165,10 +172,11 @@ class SshReceiptUploader(
                 }
             }
             if (!same) {
-                receiptPath.parentFile?.mkdirs()
-                receiptPath.writeBytes(receiptBytes)
-                candidatePath.writeBytes(candidateBytes)
-                manifestPath.writeBytes(manifestBytes)
+                // Copy each snapshot in bounded chunks through a temporary file.
+                // A failed/interrupted copy cannot leave a partial destination staged.
+                copyFileStreaming(receiptFile, receiptPath)
+                copyFileStreaming(candidateFile, candidatePath)
+                copyFileStreaming(manifestFile, manifestPath)
                 stage = "写入并暂存三份回执文件"
                 git.add().addFilepattern("receipts/latest.json").addFilepattern("receipts/candidate.yaml")
                     .addFilepattern("receipts/manifest.json").call()
@@ -215,3 +223,90 @@ class SshReceiptUploader(
     }
 
 }
+
+
+/**
+ * Read only the task_id field without loading the complete JSON receipt into memory.
+ * Unknown fields are skipped by the streaming parser.
+ */
+private fun readReceiptTaskId(file: File): String? {
+    FileInputStream(file).use { input ->
+        InputStreamReader(input, Charsets.UTF_8).use { reader ->
+            JsonReader(reader).use { json ->
+                if (json.peek() != JsonToken.BEGIN_OBJECT) return null
+                json.beginObject()
+                while (json.hasNext()) {
+                    when (json.nextName()) {
+                        "task_id" -> {
+                            return when (json.peek()) {
+                                JsonToken.STRING, JsonToken.NUMBER -> json.nextString()
+                                JsonToken.NULL -> { json.nextNull(); null }
+                                else -> { json.skipValue(); null }
+                            }
+                        }
+                        else -> json.skipValue()
+                    }
+                }
+                json.endObject()
+            }
+        }
+    }
+    return null
+}
+
+/** Stream-copy using a 64 KiB buffer and replace the destination only after a complete copy. */
+private fun copyFileStreaming(source: File, destination: File) {
+    require(source.isFile) { "源文件不存在：${source.name}" }
+    val parent = destination.parentFile ?: error("目标目录无效")
+    check(parent.isDirectory || parent.mkdirs()) { "无法创建目标目录" }
+    val temporary = File(parent, "${destination.name}.uploading-${UUID.randomUUID()}")
+    try {
+        BufferedInputStream(FileInputStream(source), STREAM_BUFFER_SIZE).use { input ->
+            FileOutputStream(temporary).use { rawOutput ->
+                BufferedOutputStream(rawOutput, STREAM_BUFFER_SIZE).use { output ->
+                    val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                    rawOutput.fd.sync()
+                }
+            }
+        }
+        try {
+            Files.move(
+                temporary.toPath(), destination.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        check(destination.length() == source.length()) { "回执文件复制长度校验失败：${source.name}" }
+        check(filesHaveSameContent(destination, source)) { "回执文件复制校验失败：${source.name}" }
+    } finally {
+        if (temporary.exists()) temporary.delete()
+    }
+}
+
+/** Compare file length and streaming SHA-256; memory use is bounded by the fixed buffer. */
+private fun filesHaveSameContent(first: File, second: File): Boolean {
+    if (!first.isFile || !second.isFile || first.length() != second.length()) return false
+    return sha256File(first).contentEquals(sha256File(second))
+}
+
+private fun sha256File(file: File): ByteArray {
+    val digest = MessageDigest.getInstance("SHA-256")
+    BufferedInputStream(FileInputStream(file), STREAM_BUFFER_SIZE).use { input ->
+        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest()
+}
+
+private const val STREAM_BUFFER_SIZE = 64 * 1024
