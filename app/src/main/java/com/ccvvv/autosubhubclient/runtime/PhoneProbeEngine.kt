@@ -167,7 +167,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val endpoints = TcpPreflight.endpoints(records)
                     val tcpPool = Executors.newFixedThreadPool(minOf(tcpWorkers, targetNames.size))
                     val tcpBatchRows = try {
-                        targetNames.map { name -> tcpPool.submit(Callable {
+                        targetNames.map { name ->
+                            val queuedAt = System.nanoTime()
+                            tcpPool.submit(Callable {
+                            val queueWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - queuedAt)
                             val node = allNodes.getJSONObject(nodeIndexByName.getValue(name))
                             val endpoint = endpoints[name] ?: error("找不到节点 TCP 端点：" + name)
                             val result = TcpPreflight.test(endpoint)
@@ -179,7 +182,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     .put("error_type", result.errorType).put("error_message", result.errorMessage)
                                     .put("dns_elapsed_ms", result.dnsElapsedMs)
                                     .put("connect_elapsed_ms", result.connectElapsedMs)
-                                    .put("attempt_count", result.attemptCount))
+                                    .put("attempt_count", result.attemptCount)
+                                    .put("queue_wait_ms", queueWaitMs))
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
                     val byId = tcpBatchRows.associateBy { it.getString("node_id") }
