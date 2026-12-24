@@ -338,7 +338,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("device", "android").put("workers", workers)
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
-                    .put("network_quality_engine", "sing-box-1.14.11-tools-networkquality")
+                    .put("network_quality_engine", "runtime-detected-per-node")
                 .put("network_quality_serial", false)
                 .put("network_quality_http3", false)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
@@ -481,6 +481,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
                 val activeWorkers = minOf(stageWorkers, stageNames.size)
                 val completion = java.util.concurrent.ExecutorCompletionService<Unit>(stageExecutor)
+                val stageQueuedAt = System.nanoTime()
                 val futures = (0 until activeWorkers).map { worker ->
                     completion.submit(Callable {
                         val selector = builtConfig?.selectorTags?.getOrNull(worker)
@@ -494,6 +495,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val row = rowsById.getValue(ids.getValue(name))
                             val stageTimes = row.getJSONObject("stage_timings_ms")
                             val stageStarted = System.nanoTime()
+                            stageTimes.put("queue_wait_ms", TimeUnit.NANOSECONDS.toMillis(stageStarted - stageQueuedAt))
                             val before = (progressStart + completed.get() * (progressEnd - progressStart) / stageNames.size)
                                 .coerceIn(progressStart, progressEnd)
                             onProgress("正在测速:$stageLabel / $name\n＊－－－－－－－－－－ $before%")
@@ -751,7 +753,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("workers", workers)
                 .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                 .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
-                .put("network_quality_engine", "sing-box-1.14.11-tools-networkquality")
+                .put("network_quality_engine", "runtime-detected-per-node")
                 .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("network_quality"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("confirmed_dead_requires_control_node", true)
