@@ -176,7 +176,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("failure_stage", if (passed) JSONObject.NULL else "tcp_preflight")
                                 .put("tcp_check", JSONObject().put("status", result.status).put("endpoint_applicable", endpoint.applicable)
                                     .put("endpoint_reason", endpoint.reason).put("elapsed_ms", result.elapsedMs)
-                                    .put("error_type", result.errorType).put("error_message", result.errorMessage))
+                                    .put("error_type", result.errorType).put("error_message", result.errorMessage)
+                                    .put("dns_elapsed_ms", result.dnsElapsedMs)
+                                    .put("connect_elapsed_ms", result.connectElapsedMs)
+                                    .put("attempt_count", result.attemptCount))
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
                     val byId = tcpBatchRows.associateBy { it.getString("node_id") }
@@ -551,7 +554,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         .put("endpoint_reason", endpoint.reason)
                         .put("elapsed_ms", tcpResult.elapsedMs)
                         .put("error_type", tcpResult.errorType)
-                        .put("error_message", tcpResult.errorMessage))
+                        .put("error_message", tcpResult.errorMessage)
+                        .put("dns_elapsed_ms", tcpResult.dnsElapsedMs)
+                        .put("connect_elapsed_ms", tcpResult.connectElapsedMs)
+                        .put("attempt_count", tcpResult.attemptCount))
                     if (tcpResult.status == "failed") {
                         row.put("status", "failed").put("failure_stage", "tcp_preflight")
                     } else {
@@ -1241,8 +1247,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
-        private const val DEFAULT_TCP_WORKERS = 300
-        private const val MAX_TCP_WORKERS = 300
+        private const val DEFAULT_TCP_WORKERS = 48
+        private const val MAX_TCP_WORKERS = 64
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
     }
 }
