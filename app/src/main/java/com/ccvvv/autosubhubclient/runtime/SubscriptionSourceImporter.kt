@@ -97,34 +97,55 @@ class SubscriptionSourceImporter(private val workspace: File) {
         }
     }
 
-    private fun download(url: URL): ByteArray {
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept", "application/yaml, text/yaml, text/plain, */*")
-            setRequestProperty("User-Agent", "AutoSubHub-Android/0.2")
-        }
-        try {
-            val status = connection.responseCode
-            require(status in 200..299) { "订阅源下载失败：HTTP $status" }
-            val length = connection.contentLengthLong
-            require(length <= MAX_SOURCE_BYTES) { "订阅文件超过 20 MiB 安全上限" }
-            val output = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    require(output.size() + count <= MAX_SOURCE_BYTES) { "订阅文件超过 20 MiB 安全上限" }
-                    output.write(buffer, 0, count)
-                }
+    private fun download(initialUrl: URL): ByteArray {
+        var current = initialUrl
+        repeat(MAX_REDIRECTS + 1) { redirectCount ->
+            val currentUri = current.toURI()
+            require(current.protocol.equals("https", true) &&
+                !current.host.isNullOrBlank() && current.userInfo == null) {
+                "订阅源重定向地址不安全：只允许 HTTPS"
             }
-            return output.toByteArray().also { require(it.isNotEmpty()) { "订阅源返回空内容" } }
-        } finally {
-            connection.disconnect()
+            val connection = (current.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/yaml, text/yaml, text/plain, */*")
+                setRequestProperty("User-Agent", "AutoSubHub-Android/0.2")
+            }
+            try {
+                val status = connection.responseCode
+                if (status in REDIRECT_CODES) {
+                    require(redirectCount < MAX_REDIRECTS) { "订阅源重定向次数过多" }
+                    val location = connection.getHeaderField("Location")
+                        ?: error("订阅源重定向缺少目标地址")
+                    val next = currentUri.resolve(location).toURL()
+                    require(next.protocol.equals("https", true) &&
+                        !next.host.isNullOrBlank() && next.userInfo == null) {
+                        "订阅源重定向目标必须是 HTTPS，且不能包含用户名/密码"
+                    }
+                    current = next
+                    return@repeat
+                }
+                require(status in 200..299) { "订阅源下载失败：HTTP $status" }
+                val length = connection.contentLengthLong
+                require(length <= MAX_SOURCE_BYTES) { "订阅文件超过 20 MiB 安全上限" }
+                val output = ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(output.size() + count <= MAX_SOURCE_BYTES) { "订阅文件超过 20 MiB 安全上限" }
+                        output.write(buffer, 0, count)
+                    }
+                }
+                return output.toByteArray().also { require(it.isNotEmpty()) { "订阅源返回空内容" } }
+            } finally {
+                connection.disconnect()
+            }
         }
+        error("订阅源重定向次数过多")
     }
 
     private fun parseClash(bytes: ByteArray): Map<*, *> {
@@ -157,5 +178,7 @@ class SubscriptionSourceImporter(private val workspace: File) {
 
     companion object {
         private const val MAX_SOURCE_BYTES = 20 * 1024 * 1024
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }
