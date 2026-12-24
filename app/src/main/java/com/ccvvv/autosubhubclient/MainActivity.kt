@@ -502,7 +502,7 @@ class MainActivity : Activity() {
             "打开 ccvvv/AutoSubHub 仓库 → Settings → Deploy keys → Add deploy key。粘贴上面的公钥；如需 App 推送测速回执，必须勾选 Allow write access。不要上传或分享私钥。")
         addSection(root, "任务状态", "空闲 · 后续接入持久化后台任务")
         val concurrencyLabel = TextView(this).apply {
-            text = "TCP 预检测并发（1～300）"
+            text = "TCP 预检测并发（8～64）"
             textSize = 16f
             setPadding(0, padding, 0, padding / 3)
         }
