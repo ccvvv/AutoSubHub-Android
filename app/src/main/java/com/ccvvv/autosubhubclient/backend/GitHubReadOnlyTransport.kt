@@ -57,8 +57,19 @@ class GitHubReadOnlyTransport(
         var manifest: JSONObject? = null
         var actualHash = ""
         for (attempt in 0 until CANDIDATE_SNAPSHOT_ATTEMPTS) {
-            val yaml = request(rawBranchUrl("candidate/subscription.yaml"), GITHUB_RAW)
-            val manifestData = request(rawBranchUrl("candidate/manifest.json"), GITHUB_RAW)
+            // Candidate YAML and its manifest have independent, evidence-based
+            // limits. The current published snapshot is ~4.8 MiB YAML and ~16.2 MiB
+            // manifest; keep bounded headroom without allowing unbounded reads.
+            val yaml = request(
+                rawBranchUrl("candidate/subscription.yaml"),
+                GITHUB_RAW,
+                MAX_CANDIDATE_YAML_BYTES
+            )
+            val manifestData = request(
+                rawBranchUrl("candidate/manifest.json"),
+                GITHUB_RAW,
+                MAX_CANDIDATE_MANIFEST_BYTES
+            )
             try {
                 require(yaml.isNotEmpty()) { "Candidate subscription file is empty" }
                 val text = String(manifestData, Charsets.UTF_8)
@@ -285,7 +296,11 @@ class GitHubReadOnlyTransport(
         return "https://raw.githubusercontent.com/$owner/$repository/$commit/$encodedPath"
     }
 
-    private fun request(url: String, accept: String): ByteArray {
+    private fun request(
+        url: String,
+        accept: String,
+        maxResponseBytes: Int = MAX_RESPONSE_BYTES
+    ): ByteArray {
         requestOverride?.let { return it(url, accept) }
         var lastError: IOException? = null
         for (attempt in 0 until REQUEST_ATTEMPTS) {
@@ -300,7 +315,7 @@ class GitHubReadOnlyTransport(
                 connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.use { readBounded(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
+                val body = stream?.use { readBounded(it, maxResponseBytes) } ?: ByteArray(0)
                 if (status !in 200..299) {
                     val detail = String(body, Charsets.UTF_8).take(500)
                     val error = IllegalStateException("GitHub read failed (HTTP $status): $detail")
@@ -329,8 +344,10 @@ class GitHubReadOnlyTransport(
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
+            require(count <= maxBytes - total) {
+                "GitHub response exceeds the $maxBytes-byte safety limit"
+            }
             total += count
-            require(total <= maxBytes) { "GitHub response exceeds the $maxBytes-byte safety limit" }
             output.write(buffer, 0, count)
         }
         return output.toByteArray()
@@ -367,7 +384,11 @@ class GitHubReadOnlyTransport(
 
 
     companion object {
+        // General GitHub reads remain capped at 32 MiB. Candidate files use
+        // separate limits based on the currently published snapshot sizes.
         private const val MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+        private const val MAX_CANDIDATE_YAML_BYTES = 16 * 1024 * 1024
+        private const val MAX_CANDIDATE_MANIFEST_BYTES = 48 * 1024 * 1024
         private const val REQUEST_ATTEMPTS = 3
         private const val CANDIDATE_SNAPSHOT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 500L
