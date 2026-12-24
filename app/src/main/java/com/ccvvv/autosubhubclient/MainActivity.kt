@@ -510,7 +510,7 @@ class MainActivity : Activity() {
         val concurrencyInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
-            hint = "默认 300，仅影响 TCP 预检测"
+            hint = "默认 48，建议 16～64，仅影响 TCP 预检测"
             setText(preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY).coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY).toString())
         }
         root.addView(concurrencyInput)
@@ -524,7 +524,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val value = concurrencyInput.text.toString().toIntOrNull()
                 if (value == null || value !in MIN_TCP_PROBE_CONCURRENCY..MAX_TCP_PROBE_CONCURRENCY) {
-                    concurrencyStatus.text = "请输入 1～300 之间的整数"
+                    concurrencyStatus.text = "请输入 8～64 之间的整数"
                     return@setOnClickListener
                 }
                 preferences.edit().putInt(KEY_TCP_PROBE_CONCURRENCY, value).apply()
@@ -828,9 +828,9 @@ class MainActivity : Activity() {
     companion object {
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_TCP_PROBE_CONCURRENCY = "tcp_probe_concurrency"
-        private const val DEFAULT_TCP_PROBE_CONCURRENCY = 300
-        private const val MIN_TCP_PROBE_CONCURRENCY = 1
-        private const val MAX_TCP_PROBE_CONCURRENCY = 300
+        private const val DEFAULT_TCP_PROBE_CONCURRENCY = 48
+        private const val MIN_TCP_PROBE_CONCURRENCY = 8
+        private const val MAX_TCP_PROBE_CONCURRENCY = 64
         private const val DEFAULT_PROBE_CONCURRENCY = 20
     }
 
