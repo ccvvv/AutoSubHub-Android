@@ -8,9 +8,9 @@ import org.junit.Test
 class NetworkQualityRoundPolicyTest {
     @Test fun roundSpecsUseSixThreeOneWorkersAndExpectedLimits() {
         assertEquals(6, NetworkQualityRoundPolicy.spec(1).workers)
-        assertEquals(5_000_000L, NetworkQualityRoundPolicy.spec(1).downloadLimitBps)
+        assertEquals(41_943_040L, NetworkQualityRoundPolicy.spec(1).downloadLimitBps) // 5 MiB/s
         assertEquals(3, NetworkQualityRoundPolicy.spec(2).workers)
-        assertEquals(10_000_000L, NetworkQualityRoundPolicy.spec(2).downloadLimitBps)
+        assertEquals(83_886_080L, NetworkQualityRoundPolicy.spec(2).downloadLimitBps) // 10 MiB/s
         assertEquals(0L, NetworkQualityRoundPolicy.spec(1).uploadLimitBps)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
