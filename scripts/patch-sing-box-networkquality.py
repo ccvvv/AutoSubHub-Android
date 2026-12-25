@@ -208,4 +208,5 @@ replace_once("cmd/sing-box/cmd_tools_networkquality.go",
 
 destination = root / "common/networkquality/bandwidth_limiter.go"
 shutil.copyfile(patch_root / "bandwidth_limiter.go", destination)
+shutil.copyfile(patch_root / "bandwidth_limiter_test.go", root / "common/networkquality/bandwidth_limiter_test.go")
 print("Applied AutoSubHub Network Quality limiter patch to sing-box v1.14.11")
