@@ -109,6 +109,7 @@ class SshReceiptUploader(
         try {
             bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
             createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
+            require(bundleFile!!.length() in 1..MAX_BUNDLE_BYTES) { "ZIP 回执包超过云端 50 MB 接收限制" }
             recordStage("流式压缩三份回执文件")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
@@ -191,6 +192,7 @@ class SshReceiptUploader(
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
                 recordStage("本地写入与提交")
             }
+            var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
@@ -360,4 +362,5 @@ private fun extractBundleReceiptForStatus(bundle: File, directory: File): File {
 }
 
 private const val MAX_RECEIPT_ENTRY_BYTES = 100L * 1024L * 1024L
+private const val MAX_BUNDLE_BYTES = 50L * 1024L * 1024L
 private const val STREAM_BUFFER_SIZE = 64 * 1024
