@@ -19,6 +19,12 @@ internal object NetworkQualityLogFormatter {
         uploadBytes: Long,
         downloadWaitMs: Long,
         uploadWaitMs: Long,
+        downloadWaitCount: Long,
+        uploadWaitCount: Long,
+        downloadSamples: Long,
+        uploadSamples: Long,
+        downloadLimiterElapsedMs: Long,
+        uploadLimiterElapsedMs: Long,
         elapsedMs: Long,
         decision: String,
         reason: String,
@@ -39,6 +45,12 @@ internal object NetworkQualityLogFormatter {
         appendLine("upload_bytes=$uploadBytes")
         appendLine("download_limiter_wait_ms=$downloadWaitMs")
         appendLine("upload_limiter_wait_ms=$uploadWaitMs")
+        appendLine("download_limiter_wait_count=$downloadWaitCount")
+        appendLine("upload_limiter_wait_count=$uploadWaitCount")
+        appendLine("download_limiter_samples=$downloadSamples")
+        appendLine("upload_limiter_samples=$uploadSamples")
+        appendLine("download_limiter_elapsed_ms=$downloadLimiterElapsedMs")
+        appendLine("upload_limiter_elapsed_ms=$uploadLimiterElapsedMs")
         appendLine("elapsed_ms=$elapsedMs")
         appendLine("decision=$decision")
         appendLine("decision_reason=$reason")
