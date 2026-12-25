@@ -6,8 +6,8 @@ package com.ccvvv.autosubhubclient.runtime
  * bitrate that has already been capped by the limiter.
  */
 internal object NetworkQualityRoundPolicy {
-    const val ROUND_1_LIMIT_BPS = 5_000_000L
-    const val ROUND_2_LIMIT_BPS = 10_000_000L
+    const val ROUND_1_LIMIT_BPS = 41_943_040L // 5 MiB/s expressed as bits per second
+    const val ROUND_2_LIMIT_BPS = 83_886_080L // 10 MiB/s expressed as bits per second
 
     data class RoundSpec(
         val round: Int,
