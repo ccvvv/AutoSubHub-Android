@@ -42,6 +42,8 @@ internal class StreamingManifestNodeStore private constructor(
             val offsets = ArrayList<Pair<Long, Int>>()
             val names = ArrayList<String>()
             val ids = ArrayList<String>()
+            val nameSet = HashSet<String>()
+            val idSet = HashSet<String>()
             val metadata = JSONObject()
             RandomAccessFile(data, "rw").use { output ->
                 JsonReader(InputStreamReader(source.inputStream(), Charsets.UTF_8)).use { reader ->
@@ -56,8 +58,8 @@ internal class StreamingManifestNodeStore private constructor(
                                 val name = node.optString("name").trim()
                                 val id = node.optString("node_id").trim()
                                 require(name.isNotEmpty() && id.isNotEmpty()) { "Manifest 节点缺少 name/node_id" }
-                                require(names.none { it == name }) { "Manifest 节点名称重复：$name" }
-                                require(id !in ids) { "Manifest node_id 重复：$id" }
+                                require(nameSet.add(name)) { "Manifest 节点名称重复：$name" }
+                                require(idSet.add(id)) { "Manifest node_id 重复：$id" }
                                 val bytes = node.toString().toByteArray(Charsets.UTF_8)
                                 offsets.add(output.filePointer to bytes.size)
                                 output.write(bytes)
