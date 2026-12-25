@@ -375,7 +375,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val finished = stageIndexes.size - promoted - failed
                         val spec = NetworkQualityRoundPolicy.spec(round)
                         onProgress(NetworkQualityLogFormatter.roundSummary(task, round, spec.downloadLimitBps,
-                            stageIndexes.size, stageCompleted, promoted, finished, failed, 0L))
+                            stageIndexes.size, stageCompleted, promoted, finished, failed,
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStarted)))
                         onProgress(NetworkQualityLogFormatter.globalBarrier(task, round, stageIndexes.size, stageCompleted))
                     }
                     onProgress("阶段完成：${stageKey}；通过 ${stageIndexes.count { index ->
@@ -917,6 +918,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 downloadLimited, uploadLimited,
                                 downloadLimiter.optLong("bytes"), uploadLimiter.optLong("bytes"),
                                 downloadLimiter.optLong("wait_ms"), uploadLimiter.optLong("wait_ms"),
+                                downloadLimiter.optLong("wait_count"), uploadLimiter.optLong("wait_count"),
+                                downloadLimiter.optLong("samples"), uploadLimiter.optLong("samples"),
+                                downloadLimiter.optLong("elapsed_ms"), uploadLimiter.optLong("elapsed_ms"),
                                 elapsed,
                                 if (decision.promote) "promoted" else if (valid) "finished" else "failed",
                                 decision.reason,
