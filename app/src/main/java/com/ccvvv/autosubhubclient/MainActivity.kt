@@ -555,7 +555,6 @@ class MainActivity : Activity() {
             max = 1000
             progress = 0
             isIndeterminate = false
-            progressDrawable = progressDrawable?.mutate()
         }
         val probeTotalLabel = TextView(this).apply {
             text = "阶段累计：等待开始"
@@ -577,6 +576,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, (12 * resources.displayMetrics.density).toInt()
         ))
 
+        var currentProgressStage: String? = null
         fun updateProbeProgress(message: String) {
             probeStatus.text = message
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
@@ -590,7 +590,16 @@ class MainActivity : Activity() {
                 "TCP" -> "TCP 预检测"
                 else -> rawStage
             }
-            if (!stageTitle.isNullOrBlank()) probeStageLabel.text = stageTitle
+            if (!stageTitle.isNullOrBlank()) {
+                if (stageTitle != currentProgressStage) {
+                    currentProgressStage = stageTitle
+                    probeBatchProgress.progress = 0
+                    probeTotalProgress.progress = 0
+                    probeBatchLabel.text = "当前批次：准备开始"
+                    probeTotalLabel.text = "阶段累计：等待节点完成"
+                }
+                probeStageLabel.text = stageTitle
+            }
 
             val batchMeta = Regex("""第\s*(\d+)\s*/\s*(\d+)\s*批""").find(message)
             val batchCounts = Regex("""批次进度\s*(\d+)\s*/\s*(\d+)""").find(message)
