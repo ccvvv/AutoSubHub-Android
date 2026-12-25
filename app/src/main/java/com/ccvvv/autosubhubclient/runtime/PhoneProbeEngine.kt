@@ -55,10 +55,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val originalHash = sha256(bundle.candidateFile)
             memoryDiagnostics.mark("候选文件流式 SHA-256 完成", bundle.candidateCount)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
-            val manifest = JSONObject(bundle.manifestFile.readText())
-            val allNodes = manifest.getJSONArray("nodes")
+            val manifestRoot = File(filesDir, "probe-manifest-work/$originalHash")
+            val manifestStore = try {
+                StreamingManifestNodeStore.parse(bundle.manifestFile, manifestRoot) { count ->
+                    if (count % 500 == 0) memoryDiagnostics.mark("Manifest 节点流式解析", count)
+                }
+            } catch (error: Throwable) {
+                memoryDiagnostics.finish("Manifest 流式解析失败", 0)
+                manifestRoot.deleteRecursively()
+                throw error
+            }
+            val allNodes = manifestStore
             require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
-            memoryDiagnostics.mark("Manifest JSON 解析完成", allNodes.length())
+            memoryDiagnostics.mark("Manifest 流式解析完成", allNodes.length())
             memoryDiagnostics.start(bundle.candidateCount)
             val parseRoot = File(filesDir, "probe-parse-work/$originalHash")
             val proxyStore = try {
@@ -118,14 +127,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
-            val nodeIndexByName = (0 until allNodes.length()).associate {
-                allNodes.getJSONObject(it).getString("name").trim() to it
-            }
+            val nodeIndexByName = allNodes.names.withIndex().associate { it.value to it.index }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
-            val uniqueNodeIds = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+            val uniqueNodeIds = allNodes.nodeIds.toSet()
             require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
             val dependencyByName = proxyStore.dependencyByName
-            val manifestNames = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("name").trim() }
+            val manifestNames = allNodes.names
             require(manifestNames.toSet() == proxyStore.orderedNames.toSet()) { "Manifest 与 YAML 节点身份集合不一致" }
             memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyStore.orderedNames.size)
             try {
@@ -156,12 +163,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val batchCandidate = File(batchRoot, "tcp-candidate-" + batchNumber + ".yaml")
                     val batchManifestFile = File(batchRoot, "tcp-manifest-" + batchNumber + ".json")
                     batchCandidate.writeBytes(batchBytes)
-                    val batchManifest = JSONObject()
-                    val manifestKeys = manifest.keys()
-                    while (manifestKeys.hasNext()) { val key = manifestKeys.next(); if (key != "nodes") batchManifest.put(key, manifest.get(key)) }
-                    val subsetNodes = JSONArray()
-                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
-                    batchManifest.put("nodes", subsetNodes)
+                    val batchManifest = allNodes.subsetManifest(includedIndexes.sorted())
                     batchManifestFile.writeText(batchManifest.toString())
                     val batchNames = (0 until subsetNodes.length()).map { subsetNodes.getJSONObject(it).getString("name").trim() }
                     val records = CandidateProxyValidator.parseAndMatch(String(batchBytes, Charsets.UTF_8), batchNames)
@@ -273,15 +275,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val batchCandidate = File(batchRoot, "${stageKey}-candidate-${batchNumber}.yaml")
                         val batchManifestFile = File(batchRoot, "${stageKey}-manifest-${batchNumber}.json")
                         batchCandidate.writeBytes(batchBytes)
-                        val batchManifest = JSONObject()
-                        val manifestKeys = manifest.keys()
-                        while (manifestKeys.hasNext()) {
-                            val key = manifestKeys.next()
-                            if (key != "nodes") batchManifest.put(key, manifest.get(key))
-                        }
-                        val subsetNodes = JSONArray()
-                        includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
-                        batchManifest.put("nodes", subsetNodes)
+                        val batchManifest = allNodes.subsetManifest(includedIndexes.sorted())
                         batchManifestFile.writeText(batchManifest.toString())
                         val batchBundle = CandidateSubscriptionBundle(
                             bundle.candidateCommit, batchCandidate, batchManifestFile,
@@ -417,7 +411,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val receiptFile = File(taskDir, "receipt.json")
                 atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
                 atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
-                atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
+                atomicCopy(bundle.manifestFile, File(taskDir, "receipt.manifest.json"))
                 onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
@@ -425,6 +419,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 batchRoot.deleteRecursively()
                 proxyStore.close()
                 parseRoot.deleteRecursively()
+                allNodes.close()
+                manifestRoot.deleteRecursively()
                 memoryDiagnostics.finish("大节点解析与分批测速结束", bundle.candidateCount)
             }
         }
