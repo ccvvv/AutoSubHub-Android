@@ -42,6 +42,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Set up Android NDK r28
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
       - name: Restore stable debug signing key
         uses: actions/cache@v4
         with:
@@ -59,7 +71,10 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Download and verify bundled sing-box core
+      - name: Build patched sing-box Android ARM64 core from source
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-sing-box.sh
 
       - name: Verify sing-box asset is present before packaging
@@ -68,6 +83,7 @@ jobs:
           set -euo pipefail
           test -s app/src/main/assets/sing-box-android-arm64
           test -s app/src/main/assets/SING-BOX-LICENSE.txt
+          test -s app/src/main/assets/SING-BOX-BUILD-INFO.txt
           file app/src/main/assets/sing-box-android-arm64
           sha256sum app/src/main/assets/sing-box-android-arm64
 
