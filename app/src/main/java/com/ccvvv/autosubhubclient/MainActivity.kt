@@ -579,23 +579,23 @@ class MainActivity : Activity() {
 
         fun updateProbeProgress(message: String) {
             probeStatus.text = message
-            val stage = Regex("""正在测速[:：]([^/\\n]+)""").find(message)?.groupValues?.get(1)?.trim()
+            val stage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)阶段""").find(message)?.groupValues?.get(1)
             if (!stage.isNullOrBlank()) probeStageLabel.text = stage
-            val percent = Regex("""(\\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+            val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
             if (percent != null) {
                 val target = percent * 10
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
                 else probeTotalProgress.progress = target
                 probeTotalLabel.text = "阶段进度：$percent%"
             }
-            val batch = Regex("""第\\s*(\\d+)\\s*/\\s*(\\d+)\\s*批""").find(message)
+            val batch = Regex("""第\s*(\d+)\s*/\s*(\d+)\s*批""").find(message)
             if (batch != null) {
                 val current = batch.groupValues[1].toIntOrNull() ?: 0
                 val total = batch.groupValues[2].toIntOrNull() ?: 0
                 probeBatchLabel.text = "当前批次：第 $current / $total 批"
             }
-            val counts = Regex("""(\\d+)\\s*/\\s*(\\d+)""").find(message)
+            val counts = Regex("""(\d+)\s*/\s*(\d+)""").find(message)
             if (counts != null && message.contains("批次进度")) {
                 val done = counts.groupValues[1].toIntOrNull() ?: 0
                 val all = counts.groupValues[2].toIntOrNull() ?: 0
