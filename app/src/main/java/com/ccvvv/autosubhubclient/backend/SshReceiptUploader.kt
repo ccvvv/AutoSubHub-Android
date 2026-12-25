@@ -158,7 +158,11 @@ class SshReceiptUploader(
             val manifestPath = File(work, "receipts/manifest.json")
             val bundlePath = File(work, "receipts/bundle.zip")
             val remoteExisting = bundlePath.exists() || listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
-            val sameBundle = bundlePath.isFile && filesHaveSameContent(bundlePath, bundleFile!!)
+            // ZIP entry timestamps can differ between retries even when all receipt bytes are identical.
+            // Compare the three payload entries, not the ZIP container bytes.
+            val sameBundle = bundlePath.isFile && zipBundleHasSameContent(
+                bundlePath, receiptFile, candidateFile, manifestFile
+            )
             val sameLegacy = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
                 filesHaveSameContent(receiptPath, receiptFile) &&
                 filesHaveSameContent(candidatePath, candidateFile) &&
@@ -322,6 +326,47 @@ private fun copyFileStreaming(source: File, destination: File) {
 private fun filesHaveSameContent(first: File, second: File): Boolean {
     if (!first.isFile || !second.isFile || first.length() != second.length()) return false
     return sha256File(first).contentEquals(sha256File(second))
+}
+
+/** Compare the logical receipt payload in a ZIP without extracting it or buffering it in memory. */
+private fun zipBundleHasSameContent(
+    bundle: File,
+    receipt: File,
+    candidate: File,
+    manifest: File
+): Boolean {
+    if (!bundle.isFile) return false
+    val expected = linkedMapOf(
+        "receipt.json" to receipt,
+        "candidate.yaml" to candidate,
+        "manifest.json" to manifest
+    )
+    return try {
+        ZipFile(bundle).use { zip ->
+            val entries = zip.entries().asSequence().toList()
+            if (entries.size != expected.size || entries.any { it.isDirectory || it.name !in expected }) {
+                return@use false
+            }
+            expected.all { (name, source) ->
+                val entry = zip.getEntry(name) ?: return@all false
+                if (!source.isFile || entry.size != source.length()) return@all false
+                val digest = MessageDigest.getInstance("SHA-256")
+                zip.getInputStream(entry).use { input ->
+                    BufferedInputStream(input, STREAM_BUFFER_SIZE).use { buffered ->
+                        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                        while (true) {
+                            val count = buffered.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                }
+                digest.digest().contentEquals(sha256File(source))
+            }
+        }
+    } catch (_: Exception) {
+        false
+    }
 }
 
 private fun sha256File(file: File): ByteArray {
