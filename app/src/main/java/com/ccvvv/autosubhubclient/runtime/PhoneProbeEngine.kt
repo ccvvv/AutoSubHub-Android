@@ -253,7 +253,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                         }
                         if (savedTargetSet == selectedIds && selectedIds.all { savedRowsById.containsKey(it) }) {
-                            savedRowsById.forEach { (id, row) -> stageRowsById[id] = row }
+                            selectedIds.forEach { id -> stageRowsById[id] = savedRowsById.getValue(id) }
                             stageCompleted += indexes.size
                             onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批从断点恢复；批次进度 ${indexes.size}/${indexes.size}；阶段累计 ${stageCompleted}/${stageIndexes.size}")
                             return@forEachIndexed
@@ -329,7 +329,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         for (rowIndex in 0 until batchRows.length()) {
                             val row = batchRows.getJSONObject(rowIndex)
                             allBatchRows.put(row)
-                            stageRowsById[row.getString("node_id")] = row
+                            val rowId = row.getString("node_id")
+                            if (rowId in selectedIds) stageRowsById[rowId] = row
                         }
                         val returnedTargets = selectedIds.count { targetId ->
                             (0 until allBatchRows.length()).any { allBatchRows.getJSONObject(it).optString("node_id") == targetId }
