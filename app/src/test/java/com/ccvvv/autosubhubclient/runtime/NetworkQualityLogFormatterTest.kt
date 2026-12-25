@@ -11,7 +11,7 @@ class NetworkQualityLogFormatterTest {
             nodeName = "Test Node",
             round = 1,
             downloadLimitBps = 41_943_040L,
-            uploadLimitBps = 0L,
+            uploadLimitBps = 8_388_608L,
             downloadBps = 41_943_040L,
             uploadBps = 16_777_216L,
             downloadLimited = true,
@@ -33,7 +33,7 @@ class NetworkQualityLogFormatterTest {
             coreSha256 = "a".repeat(64)
         )
         assertTrue(record.contains("download_limit_mib_s=5.00"))
-        assertTrue(record.contains("upload_limit_mib_s=0.00"))
+        assertTrue(record.contains("upload_limit_mib_s=1.00"))
         assertTrue(record.contains("actual_download_mib_s=5.00"))
         assertTrue(record.contains("actual_upload_mib_s=2.00"))
         assertTrue(record.contains("download_mib=18.00"))
@@ -48,10 +48,10 @@ class NetworkQualityLogFormatterTest {
 
     @Test fun summaryAndStartUseMebibytesPerSecond() {
         val summary = NetworkQualityLogFormatter.roundSummary("task-1", 1, 41_943_040L, 6, 6, 2, 4, 0, 1000)
-        val start = NetworkQualityLogFormatter.roundStart("task-1", 1, 6, 41_943_040L, 6)
+        val start = NetworkQualityLogFormatter.roundStart("task-1", 1, 6, 41_943_040L, 8_388_608L, 6)
         assertTrue(summary.contains("download_limit_mib_s=5.00"))
         assertTrue(start.contains("download_limit_mib_s=5.00"))
-        assertTrue(start.contains("upload_limit_mib_s=0.00"))
+        assertTrue(start.contains("upload_limit_mib_s=1.00"))
     }
 
     @Test fun globalBarrierMarksIncompleteRoundAsFailure() {
