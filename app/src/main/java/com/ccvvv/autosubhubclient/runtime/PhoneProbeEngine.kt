@@ -79,7 +79,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
             } else null
             val reusableCheckpoint = existingCheckpoint != null &&
-                existingCheckpoint.optInt("checkpoint_version", -1) == 2 &&
+                existingCheckpoint.optInt("checkpoint_version", -1) == 3 &&
                 existingCheckpoint.optString("candidate_sha256") == originalHash &&
                 existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
                 existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
@@ -87,7 +87,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
             check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
             val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
-                .put("checkpoint_version", 2)
+                .put("checkpoint_version", 3)
                 .put("candidate_sha256", originalHash)
                 .put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_count", bundle.candidateCount)
@@ -209,110 +209,150 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val node = allNodes.getJSONObject(index)
                     node.getString("name").trim() to (tcpRowsById[node.getString("node_id")]?.optJSONObject("tcp_check") ?: JSONObject())
                 }
-                val runtimeIndexes = (0 until allNodes.length()).filter { index ->
-                    val id = allNodes.getJSONObject(index).getString("node_id")
-                    tcpRowsById[id]?.optString("status") == "tcp_passed"
-                }
-                val runtimeRanges = runtimeIndexes.chunked(BATCH_SIZE)
-                onProgress("全部 TCP 批次已完成；通过 TCP 的 " + runtimeIndexes.size + " 个节点重新分批，开始 sing-box 真实代理阶段")
-                runtimeRanges.forEachIndexed { batchIndex, indexes ->
-                    val batchNumber = batchIndex + 1
-                    val savedBatchFile = File(checkpointRoot, "runtime-batch-$batchNumber.json")
-                    if (savedBatchFile.isFile && runCatching { JSONArray(savedBatchFile.readText()).length() == indexes.size }.getOrDefault(false)) {
-                        val resumedPercent = (batchNumber * 100 / runtimeRanges.size).coerceIn(0, 100)
-                        onProgress("第 $batchNumber/${runtimeRanges.size} 批已从本地断点恢复：$resumedPercent%")
-                        return@forEachIndexed
+                val stageDefinitions = listOf(
+                    Triple("singbox_proxy", "tcp_passed", "singbox_passed"),
+                    Triple("application", "singbox_passed", "application_passed"),
+                    Triple("streaming", "application_passed", "streaming_passed"),
+                    Triple("network_quality", "streaming_passed", "passed")
+                )
+                var stageRowsById = LinkedHashMap<String, JSONObject>().apply { putAll(tcpRowsById) }
+                stageDefinitions.forEach { (stageKey, requiredStatus, passedStatus) ->
+                    val stageIndexes = (0 until allNodes.length()).filter { index ->
+                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        stageRowsById[id]?.optString("status") == requiredStatus
                     }
-                                        val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
-                    val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
-                    // Keep dialer-proxy dependencies beside the nodes that reference them.
-                    // Dependencies may be tested again in their own batch, but only their
-                    // owning batch contributes their row to the final 24k-node receipt.
-                    val includedIndexes = LinkedHashSet<Int>()
-                    val dependencyQueue = java.util.ArrayDeque<String>()
-                    batchNames.forEach { dependencyQueue.addLast(it) }
-                    while (dependencyQueue.isNotEmpty()) {
-                        val name = dependencyQueue.removeFirst()
-                        val index = nodeIndexByName[name] ?: error("节点 $name 引用了不在 manifest 中的 dialer-proxy")
-                        if (includedIndexes.add(index)) {
-                            val dependency = dependencyByName[name].orEmpty()
-                            if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
+                    val stageRanges = stageIndexes.chunked(BATCH_SIZE)
+                    onProgress("阶段开始：§{stageKey}；待测 §{stageIndexes.size} 个节点，分为 §{stageRanges.size} 批")
+                    var stageCompleted = 0
+                    stageRanges.forEachIndexed { batchIndex, indexes ->
+                        val batchNumber = batchIndex + 1
+                        val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
+                        val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+                        val stageFile = File(checkpointRoot, "§{stageKey}-batch-§{batchNumber}.json")
+                        val savedStage = if (stageFile.isFile) runCatching { JSONObject(stageFile.readText()) }.getOrNull() else null
+                        val savedTargets = savedStage?.optJSONArray("target_node_ids")
+                        val savedRows = savedStage?.optJSONArray("results")
+                        val savedTargetSet = savedTargets?.let { array ->
+                            (0 until array.length()).map { array.getString(it) }.toSet()
+                        }.orEmpty()
+                        val savedRowsById = LinkedHashMap<String, JSONObject>()
+                        if (savedRows != null) {
+                            for (i in 0 until savedRows.length()) {
+                                val row = savedRows.getJSONObject(i)
+                                savedRowsById[row.getString("node_id")] = row
+                            }
                         }
-                    }
-                    val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
-                    val selectedProxies = includedNames.map { name ->
-                        proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：$name")
-                    }
-                    val batchYamlRoot = LinkedHashMap<Any?, Any?>()
-                    yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
-                    batchYamlRoot["proxies"] = selectedProxies
-                    val batchYaml = Yaml().dump(batchYamlRoot)
-                    val batchCandidate = File(batchRoot, "candidate-$batchNumber.yaml")
-                    val batchManifestFile = File(batchRoot, "manifest-$batchNumber.json")
-                    val batchBytes = batchYaml.toByteArray(Charsets.UTF_8)
-                    batchCandidate.writeBytes(batchBytes)
-                    // Copy only manifest metadata; never clone the complete 24k-node array per batch.
-                    val batchManifest = JSONObject()
-                    val manifestKeys = manifest.keys()
-                    while (manifestKeys.hasNext()) {
-                        val key = manifestKeys.next()
-                        if (key != "nodes") batchManifest.put(key, manifest.get(key))
-                    }
-                    val subsetNodes = JSONArray()
-                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
-                    batchManifest.put("nodes", subsetNodes)
-                    batchManifestFile.writeText(batchManifest.toString())
-                    val batchBundle = CandidateSubscriptionBundle(
-                        bundle.candidateCommit, batchCandidate, batchManifestFile,
-                        sha256(batchBytes), batchBytes.size, includedIndexes.size
-                    )
-                    onProgress("准备测速：第 $batchNumber/${runtimeRanges.size} 批（${indexes.size} 个目标节点，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
-                    val runtimeTcpInfo = batchNames.associateWith { tcpInfoByName[it] ?: JSONObject() }
-                    val outcome = run(batchBundle, workers, tcpWorkers,
-                        skipTcpPreflight = true, tcpResults = runtimeTcpInfo, skipBatchWrapper = true) { message ->
-                        val mapped = Regex("""(\d{1,3})%""").replace(message) { match ->
-                            val local = match.groupValues[1].toInt().coerceIn(0, 100)
-                            val global = (((batchIndex * 100) + local) / runtimeRanges.size).coerceIn(0, 100)
-                            "$global%"
+                        if (savedTargetSet == selectedIds && selectedIds.all { savedRowsById.containsKey(it) }) {
+                            savedRowsById.forEach { (id, row) -> stageRowsById[id] = row }
+                            stageCompleted += indexes.size
+                            onProgress("阶段 §{stageKey}：第 §{batchNumber}/§{stageRanges.size} 批从断点恢复；阶段累计 §{stageCompleted}/§{stageIndexes.size}")
+                            return@forEachIndexed
                         }
-                        onProgress("第 $batchNumber/${runtimeRanges.size} 批：$mapped")
+
+                        // Keep dialer-proxy dependencies in the batch config, while only
+                        // the owning target IDs count toward this stage's completion total.
+                        val includedIndexes = LinkedHashSet<Int>()
+                        val dependencyQueue = java.util.ArrayDeque<String>()
+                        batchNames.forEach { dependencyQueue.addLast(it) }
+                        while (dependencyQueue.isNotEmpty()) {
+                            val name = dependencyQueue.removeFirst()
+                            val index = nodeIndexByName[name] ?: error("节点 §{name} 引用了不在 manifest 中的 dialer-proxy")
+                            if (includedIndexes.add(index)) {
+                                val dependency = dependencyByName[name].orEmpty()
+                                if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
+                            }
+                        }
+                        val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
+                        val selectedProxies = includedNames.map { name ->
+                            proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：§{name}")
+                        }
+                        val batchYamlRoot = LinkedHashMap<Any?, Any?>()
+                        yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
+                        batchYamlRoot["proxies"] = selectedProxies
+                        val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                        val batchCandidate = File(batchRoot, "§{stageKey}-candidate-§{batchNumber}.yaml")
+                        val batchManifestFile = File(batchRoot, "§{stageKey}-manifest-§{batchNumber}.json")
+                        batchCandidate.writeBytes(batchBytes)
+                        val batchManifest = JSONObject()
+                        val manifestKeys = manifest.keys()
+                        while (manifestKeys.hasNext()) {
+                            val key = manifestKeys.next()
+                            if (key != "nodes") batchManifest.put(key, manifest.get(key))
+                        }
+                        val subsetNodes = JSONArray()
+                        includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
+                        batchManifest.put("nodes", subsetNodes)
+                        batchManifestFile.writeText(batchManifest.toString())
+                        val batchBundle = CandidateSubscriptionBundle(
+                            bundle.candidateCommit, batchCandidate, batchManifestFile,
+                            sha256(batchBytes), batchBytes.size, includedIndexes.size
+                        )
+                        val priorById = includedNames.associate { name ->
+                            val id = allNodes.getJSONObject(nodeIndexByName.getValue(name)).getString("node_id")
+                            id to (stageRowsById[id] ?: tcpRowsById[id] ?: JSONObject().put("node_id", id).put("status", "tcp_passed"))
+                        }
+                        val runtimeTcpInfo = includedNames.associateWith { name ->
+                            priorById[allNodes.getJSONObject(nodeIndexByName.getValue(name)).getString("node_id")]
+                                ?.optJSONObject("tcp_check") ?: JSONObject()
+                        }
+                        onProgress("阶段 §{stageKey}：准备第 §{batchNumber}/§{stageRanges.size} 批（§{indexes.size} 个目标，含 §{includedIndexes.size - indexes.size} 个链式依赖）")
+                        val outcome = run(
+                            batchBundle, workers, tcpWorkers,
+                            skipTcpPreflight = true,
+                            tcpResults = runtimeTcpInfo,
+                            skipBatchWrapper = true,
+                            stageOnly = stageKey,
+                            priorRows = priorById
+                        ) { message ->
+                            val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
+                            val doneInBatch = localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                            val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
+                            val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
+                            onProgress("正在测速:§{stageKey} / §{message.substringBefore('\n').substringAfter(" / ", message)}\n" +
+                                "第 §{batchNumber}/§{stageRanges.size} 批 · 批次进度 §{doneInBatch}/§{indexes.size}\n" +
+                                "阶段累计 §{completedOverall}/§{stageIndexes.size}\n＊－－－－－－－－－－ §{overallPercent}%")
+                        }
+                        val batchReceipt = JSONObject(outcome.receiptFile.readText())
+                        val batchRows = batchReceipt.getJSONArray("results")
+                        val allBatchRows = JSONArray()
+                        for (rowIndex in 0 until batchRows.length()) {
+                            val row = batchRows.getJSONObject(rowIndex)
+                            allBatchRows.put(row)
+                            stageRowsById[row.getString("node_id")] = row
+                        }
+                        val returnedTargets = selectedIds.count { stageRowsById.containsKey(it) }
+                        require(returnedTargets == indexes.size) {
+                            "阶段 §{stageKey} 第 §{batchNumber} 批回执覆盖不完整：§{returnedTargets}/§{indexes.size}"
+                        }
+                        val checkpointEntry = JSONObject()
+                            .put("stage", stageKey)
+                            .put("target_node_ids", JSONArray(indexes.map { allNodes.getJSONObject(it).getString("node_id") }))
+                            .put("results", allBatchRows)
+                        atomicWrite(stageFile, checkpointEntry.toString().toByteArray(Charsets.UTF_8))
+                        checkpoint.put("completed_§{stageKey}_batches", JSONArray((1..stageRanges.size).filter {
+                            File(checkpointRoot, "§{stageKey}-batch-§{it}.json").isFile
+                        }))
+                        atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+                        outcome.receiptFile.parentFile?.deleteRecursively()
+                        batchCandidate.delete()
+                        batchManifestFile.delete()
+                        stageCompleted += indexes.size
+                        onProgress("阶段 §{stageKey}：第 §{batchNumber}/§{stageRanges.size} 批完成；阶段累计 §{stageCompleted}/§{stageIndexes.size}")
                     }
-                    val batchReceipt = JSONObject(outcome.receiptFile.readText())
-                    val batchRows = batchReceipt.getJSONArray("results")
-                    val selectedRows = JSONArray()
-                    for (rowIndex in 0 until batchRows.length()) {
-                        val row = batchRows.getJSONObject(rowIndex)
-                        if (row.optString("node_id") in selectedIds) selectedRows.put(row)
-                    }
-                    require(selectedRows.length() == indexes.size) {
-                        "第 $batchNumber 批回执覆盖不完整：${selectedRows.length()}/${indexes.size}"
-                    }
-                    // Persist each completed batch before releasing its temporary sing-box files.
-                    atomicWrite(savedBatchFile, selectedRows.toString().toByteArray(Charsets.UTF_8))
-                    checkpoint.put("completed_runtime_batches", JSONArray((1..runtimeRanges.size).filter {
-                        File(checkpointRoot, "runtime-batch-$it.json").isFile
-                    }))
-                    atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
-                    outcome.receiptFile.parentFile?.deleteRecursively()
-                    batchCandidate.delete()
-                    batchManifestFile.delete()
-                    onProgress("第 $batchNumber/${runtimeRanges.size} 批已保存：${indexes.size}/${indexes.size}")
-                }
-                val runtimeRowsById = LinkedHashMap<String, JSONObject>()
-                runtimeRanges.forEachIndexed { index, indexes ->
-                    val saved = JSONArray(File(checkpointRoot, "runtime-batch-" + (index + 1) + ".json").readText())
-                    require(saved.length() == indexes.size) { "真实代理阶段断点回执数量不匹配" }
-                    for (i in 0 until saved.length()) {
-                        val row = saved.getJSONObject(i)
-                        runtimeRowsById[row.getString("node_id")] = row
-                    }
+                    require(stageIndexes.all { index ->
+                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        stageRowsById[id] != null
+                    }) { "阶段 §{stageKey} 结果不完整" }
+                    onProgress("阶段完成：§{stageKey}；通过 §{stageIndexes.count { index ->
+                        stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") == passedStatus
+                    }}/§{stageIndexes.size}")
                 }
                 val batchFiles = batchRanges.mapIndexed { index, indexes ->
                     val merged = JSONArray()
                     indexes.forEach { nodeIndex ->
                         val id = allNodes.getJSONObject(nodeIndex).getString("node_id")
                         val row = tcpRowsById[id]?.takeIf { it.optString("status") == "failed" }
-                            ?: runtimeRowsById[id]
+                            ?: stageRowsById[id]
                             ?: error("最终回执缺少节点：" + id)
                         merged.put(row)
                     }
