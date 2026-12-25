@@ -861,7 +861,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         else status == "network_quality_promoted"
                     }
                     val roundTaskId = networkQualityTaskId ?: task
-                    onProgress("[NQ][R$round][START] task_id=$roundTaskId workers=${spec.workers} download_limit_bps=${spec.downloadLimitBps} upload_limit_bps=0 nodes=${eligibleNames.size}")
+                    onProgress(NetworkQualityLogFormatter.roundStart(roundTaskId, round, spec.workers, spec.downloadLimitBps, eligibleNames.size))
                     if (eligibleNames.isEmpty()) {
                         onProgress("[NQ][R$round][SKIP] task_id=$roundTaskId reason=no_eligible_nodes")
                         continue
