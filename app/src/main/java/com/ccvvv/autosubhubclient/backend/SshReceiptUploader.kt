@@ -1,5 +1,6 @@
 package com.ccvvv.autosubhubclient.backend
 
+import android.os.Debug
 import android.util.JsonReader
 import android.util.JsonToken
 import org.eclipse.jgit.api.Git
@@ -30,8 +31,17 @@ import java.util.zip.ZipOutputStream
  */
 class SshReceiptUploader(
     private val config: BackendConfig,
-    private val filesDir: File
+    private val filesDir: File,
+    private val onProgress: (String) -> Unit = {}
 ) {
+    private fun reportProgress(message: String) {
+        val runtime = Runtime.getRuntime()
+        val usedHeap = runtime.totalMemory() - runtime.freeMemory()
+        val mb = 1024L * 1024L
+        val snapshot = "$message | heap=${usedHeap / mb}MB/${runtime.maxMemory() / mb}MB" +
+            " native=${Debug.getNativeHeapAllocatedSize() / mb}MB pss=${Debug.getPss() / 1024}MB"
+        runCatching { onProgress(snapshot) }
+    }
     enum class UploadDisposition { UPLOADED, ALREADY_EXISTS }
 
     data class UploadResult(
@@ -52,6 +62,7 @@ class SshReceiptUploader(
             stageTimings[name] = (now - stageStartedAt) / 1_000_000L
             stageStartedAt = now
         }
+        reportProgress("UPLOAD_START receipt=${receiptFile.name} size=${receiptFile.length()}B")
         config.validate()
         require(receiptFile.isFile) { "本地回执文件不存在" }
         val taskDir = receiptFile.parentFile ?: error("回执目录无效")
@@ -107,10 +118,12 @@ class SshReceiptUploader(
         var bundleFile: File? = null
         var stage = "准备 Git 工作目录"
         try {
+            reportProgress("阶段开始：创建磁盘流式 ZIP")
             bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
             createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
             require(bundleFile!!.length() in 1..MAX_BUNDLE_BYTES) { "ZIP 回执包超过云端 50 MB 接收限制" }
             recordStage("流式压缩三份回执文件")
+            reportProgress("阶段完成：ZIP 已创建 size=${bundleFile!!.length()}B")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
             }
@@ -126,6 +139,7 @@ class SshReceiptUploader(
                 require(git.repository.branch == RECEIPT_BRANCH) { "本地回执分支异常，已停止上传" }
                 require(git.status().call().isClean) { "本地回执工作目录有未提交修改，已停止上传" }
                 stage = "同步远端回执分支"
+                reportProgress("阶段开始：SSH fetch/unshallow")
                 // Do not rely on a possibly missing or stale remote.fetch configuration.
                 // Explicitly update only the authoritative receipt branch tracking ref.
                 git.fetch()
@@ -166,6 +180,7 @@ class SshReceiptUploader(
                     else -> error("手机与云端回执分支存在真实分歧，已保留手机本地提交并停止上传")
                 }
                 recordStage("解除浅克隆并安全同步回执分支")
+                reportProgress("阶段完成：远端分支同步")
             }
             val repository = git.repository
             val receiptPath = File(work, "receipts/latest.json")
@@ -212,6 +227,7 @@ class SshReceiptUploader(
                 }
             }
             if (!same) {
+                reportProgress("阶段开始：复制 ZIP 到 Git 工作目录")
                 copyFileStreaming(bundleFile!!, bundlePath)
                 stage = "写入并暂存 ZIP 回执包"
                 git.add().addFilepattern("receipts/bundle.zip").call()
@@ -220,14 +236,43 @@ class SshReceiptUploader(
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
                 recordStage("本地写入与提交")
+                reportProgress("阶段完成：本地 Git commit=${git.repository.resolve(Constants.HEAD)?.name}")
             }
             var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
+                reportProgress("阶段开始：JGit SSH push；开始生成并发送 Git Pack")
+                var lastProgressAt = System.nanoTime()
+                val pushMonitor = object : org.eclipse.jgit.lib.ProgressMonitor {
+                    private var taskTitle = "Git push"
+                    private var completed = 0
+                    override fun start(totalTasks: Int) {
+                        reportProgress("Git push monitor start tasks=$totalTasks")
+                    }
+                    override fun beginTask(title: String, totalWork: Int) {
+                        taskTitle = title
+                        completed = 0
+                        reportProgress("Git push task begin: $title total=$totalWork")
+                    }
+                    override fun update(completedWork: Int) {
+                        completed += completedWork
+                        val now = System.nanoTime()
+                        if (now - lastProgressAt >= 5_000_000_000L) {
+                            reportProgress("Git push task progress: $taskTitle $completed")
+                            lastProgressAt = now
+                        }
+                    }
+                    override fun endTask() {
+                        reportProgress("Git push task end: $taskTitle completed=$completed")
+                    }
+                    override fun isCancelled(): Boolean = false
+                }
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
+                    .setProgressMonitor(pushMonitor)
                     .setTransportConfigCallback { transport ->
                         if (transport is SshTransport) transport.sshSessionFactory = factory
                     }.call()
+                reportProgress("阶段完成：JGit push 已返回，正在核验 GitHub ref 更新")
                 stage = "解析 GitHub 推送确认结果"
                 val updates = pushResults.flatMap { it.remoteUpdates }
                 val expectedCommit = git.repository.resolve(Constants.HEAD)?.name
@@ -239,6 +284,7 @@ class SshReceiptUploader(
                 }) { "GitHub 未确认远端分支已接受本次回执提交" }
                 acceptedCommitSha = expectedCommit
                 recordStage("SSH 推送")
+                reportProgress("阶段完成：GitHub 接受提交 $expectedCommit")
             // Push acceptance is the upload confirmation. Cloud validation and
             // processing are tracked separately by the existing processed ledger.
             val commitSha = acceptedCommitSha ?: error("无法确认上传提交")
@@ -250,6 +296,7 @@ class SshReceiptUploader(
                 UploadDisposition.UPLOADED
             )
         } catch (error: Exception) {
+            reportProgress("上传异常：阶段=$stage 类型=${error.javaClass.simpleName} 信息=${error.message.orEmpty()}")
             // Preserve the full causal chain in the user-visible log. JGit often wraps
             // the actionable SSH/refspec error in TransportException.
             val causeDetails = generateSequence(error as Throwable?) { it.cause }
@@ -262,6 +309,7 @@ class SshReceiptUploader(
                 error
             )
         } finally {
+            reportProgress("上传流程退出；当前阶段=$stage")
             git?.close()
             factory.close()
             bundleFile?.delete()
