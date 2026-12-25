@@ -26,6 +26,8 @@ internal class StreamingClashProxyStore private constructor(
     val dependencyByName: Map<String, String>,
     val orderedNames: List<String>,
 ) : AutoCloseable {
+    fun containsName(name: String): Boolean = offsets.containsKey(name)
+
     fun readProxy(name: String): Map<*, *> {
         val (offset, length) = offsets[name] ?: error("临时节点文件找不到代理：$name")
         val bytes = ByteArray(length)
