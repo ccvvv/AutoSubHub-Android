@@ -222,13 +222,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         stageRowsById[id]?.optString("status") == requiredStatus
                     }
                     val stageRanges = stageIndexes.chunked(BATCH_SIZE)
-                    onProgress("阶段开始：§{stageKey}；待测 §{stageIndexes.size} 个节点，分为 §{stageRanges.size} 批")
+                    onProgress("阶段开始：${stageKey}；待测 ${stageIndexes.size} 个节点，分为 ${stageRanges.size} 批")
                     var stageCompleted = 0
                     stageRanges.forEachIndexed { batchIndex, indexes ->
                         val batchNumber = batchIndex + 1
                         val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
                         val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
-                        val stageFile = File(checkpointRoot, "§{stageKey}-batch-§{batchNumber}.json")
+                        val stageFile = File(checkpointRoot, "${stageKey}-batch-${batchNumber}.json")
                         val savedStage = if (stageFile.isFile) runCatching { JSONObject(stageFile.readText()) }.getOrNull() else null
                         val savedTargets = savedStage?.optJSONArray("target_node_ids")
                         val savedRows = savedStage?.optJSONArray("results")
@@ -245,7 +245,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         if (savedTargetSet == selectedIds && selectedIds.all { savedRowsById.containsKey(it) }) {
                             savedRowsById.forEach { (id, row) -> stageRowsById[id] = row }
                             stageCompleted += indexes.size
-                            onProgress("阶段 §{stageKey}：第 §{batchNumber}/§{stageRanges.size} 批从断点恢复；阶段累计 §{stageCompleted}/§{stageIndexes.size}")
+                            onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批从断点恢复；阶段累计 ${stageCompleted}/${stageIndexes.size}")
                             return@forEachIndexed
                         }
 
@@ -256,7 +256,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         batchNames.forEach { dependencyQueue.addLast(it) }
                         while (dependencyQueue.isNotEmpty()) {
                             val name = dependencyQueue.removeFirst()
-                            val index = nodeIndexByName[name] ?: error("节点 §{name} 引用了不在 manifest 中的 dialer-proxy")
+                            val index = nodeIndexByName[name] ?: error("节点 ${name} 引用了不在 manifest 中的 dialer-proxy")
                             if (includedIndexes.add(index)) {
                                 val dependency = dependencyByName[name].orEmpty()
                                 if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
@@ -264,14 +264,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         }
                         val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
                         val selectedProxies = includedNames.map { name ->
-                            proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：§{name}")
+                            proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：${name}")
                         }
                         val batchYamlRoot = LinkedHashMap<Any?, Any?>()
                         yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
                         batchYamlRoot["proxies"] = selectedProxies
                         val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
-                        val batchCandidate = File(batchRoot, "§{stageKey}-candidate-§{batchNumber}.yaml")
-                        val batchManifestFile = File(batchRoot, "§{stageKey}-manifest-§{batchNumber}.json")
+                        val batchCandidate = File(batchRoot, "${stageKey}-candidate-${batchNumber}.yaml")
+                        val batchManifestFile = File(batchRoot, "${stageKey}-manifest-${batchNumber}.json")
                         batchCandidate.writeBytes(batchBytes)
                         val batchManifest = JSONObject()
                         val manifestKeys = manifest.keys()
@@ -295,7 +295,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             priorById[allNodes.getJSONObject(nodeIndexByName.getValue(name)).getString("node_id")]
                                 ?.optJSONObject("tcp_check") ?: JSONObject()
                         }
-                        onProgress("阶段 §{stageKey}：准备第 §{batchNumber}/§{stageRanges.size} 批（§{indexes.size} 个目标，含 §{includedIndexes.size - indexes.size} 个链式依赖）")
+                        onProgress("阶段 ${stageKey}：准备第 ${batchNumber}/${stageRanges.size} 批（${indexes.size} 个目标，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
                         val outcome = run(
                             batchBundle, workers, tcpWorkers,
                             skipTcpPreflight = true,
@@ -308,9 +308,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
                             val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
                             val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
-                            onProgress("正在测速:§{stageKey} / §{message.substringBefore('\n').substringAfter(" / ", message)}\n" +
-                                "第 §{batchNumber}/§{stageRanges.size} 批 · 批次进度 §{doneInBatch}/§{indexes.size}\n" +
-                                "阶段累计 §{completedOverall}/§{stageIndexes.size}\n＊－－－－－－－－－－ §{overallPercent}%")
+                            onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
+                                "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
+                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n＊－－－－－－－－－－ ${overallPercent}%")
                         }
                         val batchReceipt = JSONObject(outcome.receiptFile.readText())
                         val batchRows = batchReceipt.getJSONArray("results")
@@ -324,30 +324,30 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             (0 until allBatchRows.length()).any { allBatchRows.getJSONObject(it).optString("node_id") == targetId }
                         }
                         require(returnedTargets == indexes.size) {
-                            "阶段 §{stageKey} 第 §{batchNumber} 批回执覆盖不完整：§{returnedTargets}/§{indexes.size}"
+                            "阶段 ${stageKey} 第 ${batchNumber} 批回执覆盖不完整：${returnedTargets}/${indexes.size}"
                         }
                         val checkpointEntry = JSONObject()
                             .put("stage", stageKey)
                             .put("target_node_ids", JSONArray(indexes.map { allNodes.getJSONObject(it).getString("node_id") }))
                             .put("results", allBatchRows)
                         atomicWrite(stageFile, checkpointEntry.toString().toByteArray(Charsets.UTF_8))
-                        checkpoint.put("completed_§{stageKey}_batches", JSONArray((1..stageRanges.size).filter {
-                            File(checkpointRoot, "§{stageKey}-batch-§{it}.json").isFile
+                        checkpoint.put("completed_${stageKey}_batches", JSONArray((1..stageRanges.size).filter {
+                            File(checkpointRoot, "${stageKey}-batch-${it}.json").isFile
                         }))
                         atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                         outcome.receiptFile.parentFile?.deleteRecursively()
                         batchCandidate.delete()
                         batchManifestFile.delete()
                         stageCompleted += indexes.size
-                        onProgress("阶段 §{stageKey}：第 §{batchNumber}/§{stageRanges.size} 批完成；阶段累计 §{stageCompleted}/§{stageIndexes.size}")
+                        onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批完成；阶段累计 ${stageCompleted}/${stageIndexes.size}")
                     }
                     require(stageIndexes.all { index ->
                         val id = allNodes.getJSONObject(index).getString("node_id")
                         stageRowsById[id] != null
-                    }) { "阶段 §{stageKey} 结果不完整" }
-                    onProgress("阶段完成：§{stageKey}；通过 §{stageIndexes.count { index ->
+                    }) { "阶段 ${stageKey} 结果不完整" }
+                    onProgress("阶段完成：${stageKey}；通过 ${stageIndexes.count { index ->
                         stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") == passedStatus
-                    }}/§{stageIndexes.size}")
+                    }}/${stageIndexes.size}")
                 }
                 val batchFiles = batchRanges.mapIndexed { index, indexes ->
                     val merged = JSONArray()
