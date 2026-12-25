@@ -67,7 +67,7 @@ class SshReceiptUploader(
         // The backend uses the SHA-256 of the exact raw receipt.json bytes as its
         // immutable processed-ledger key. Check it before connecting to the SSH branch.
         val duplicateCheckStartedAt = System.nanoTime()
-        val priorStatus = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptFile)
+        val priorStatus = GitHubReadOnlyTransport(config).inspectProcessedReceipt(receiptFile)
         stageTimings["检查云端已处理回执"] =
             (System.nanoTime() - duplicateCheckStartedAt) / 1_000_000L
         if (priorStatus.status == "processed" && priorStatus.verified) {
@@ -163,7 +163,6 @@ class SshReceiptUploader(
             val candidatePath = File(work, "receipts/candidate.yaml")
             val manifestPath = File(work, "receipts/manifest.json")
             val bundlePath = File(work, "receipts/bundle.zip")
-            val remoteExisting = bundlePath.exists() || listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
             // ZIP entry timestamps can differ between retries even when all receipt bytes are identical.
             // Compare the three payload entries, not the ZIP container bytes.
             val sameBundle = bundlePath.isFile && zipBundleHasSameContent(
@@ -198,7 +197,7 @@ class SshReceiptUploader(
             var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
                 // Recheck the immutable processed ledger immediately before the ref update.
-                val finalDuplicateCheck = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptFile)
+                val finalDuplicateCheck = GitHubReadOnlyTransport(config).inspectProcessedReceipt(receiptFile)
                 if (finalDuplicateCheck.status == "processed" && finalDuplicateCheck.verified) {
                     return UploadResult(
                         finalDuplicateCheck.receiptSha256, receiptId, 0, stageTimings.toMap(),
