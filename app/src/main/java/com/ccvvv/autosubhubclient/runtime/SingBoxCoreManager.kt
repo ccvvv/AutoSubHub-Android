@@ -267,7 +267,7 @@ class SingBoxCoreManager(
                 ?.removePrefix("sing-box version ")?.trim()
                 ?: error("无法从实际执行的 sing-box 二进制识别版本")
             val binaryDigest = sha256(binary)
-            return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            return NetworkQualityResultParser.parse(outputText, actualVersion, binaryDigest)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
