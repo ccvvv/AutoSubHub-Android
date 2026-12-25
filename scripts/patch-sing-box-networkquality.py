@@ -131,13 +131,13 @@ replace_once("common/networkquality/http.go",
 }""")
 
 replace_once("cmd/sing-box/cmd_tools_networkquality.go",
-"""import (
+'''import (
 \t"fmt"
-\t"os\""",
-"""import (
+\t"os"''',
+'''import (
 \t"encoding/json"
 \t"fmt"
-\t"os\""")
+\t"os"''')
 
 replace_once("cmd/sing-box/cmd_tools_networkquality.go",
 """\tcommandNetworkQualityFlagHTTP3      bool
