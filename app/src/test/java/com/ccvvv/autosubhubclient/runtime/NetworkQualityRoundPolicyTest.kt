@@ -11,9 +11,9 @@ class NetworkQualityRoundPolicyTest {
         assertEquals(5_000_000L, NetworkQualityRoundPolicy.spec(1).downloadLimitBps)
         assertEquals(3, NetworkQualityRoundPolicy.spec(2).workers)
         assertEquals(10_000_000L, NetworkQualityRoundPolicy.spec(2).downloadLimitBps)
-        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(1).uploadLimitBps)
-        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps)
-        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
+        assertEquals(0L, NetworkQualityRoundPolicy.spec(1).uploadLimitBps)
+        assertEquals(0L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps)
+        assertEquals(0L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
         assertEquals(1, NetworkQualityRoundPolicy.spec(3).workers)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(3).downloadLimitBps)
     }
