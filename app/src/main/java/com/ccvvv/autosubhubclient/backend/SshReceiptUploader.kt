@@ -161,7 +161,7 @@ class SshReceiptUploader(
                         // Remote is a genuine descendant (for example, cloud cleanup
                         // after processing). Fast-forward only; never rewrite remote.
                         git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD)
-                            .setRef(remoteHead).call()
+                            .setRef(remoteHead.name).call()
                     }
                     else -> error("手机与云端回执分支存在真实分歧，已保留手机本地提交并停止上传")
                 }
