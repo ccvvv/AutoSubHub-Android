@@ -29,6 +29,7 @@ class NetworkQualityResultParserTest {
         assertEquals("High", result.getString("download_capacity_accuracy"))
         assertEquals("Medium", result.getString("upload_capacity_accuracy"))
         assertEquals("Low", result.getString("upload_rpm_accuracy"))
+        assertEquals("1.14.11-tools-networkquality", result.getString("engine"))
     }
 
     @Test fun rejectsMissingMetricsInsteadOfPassingAnIncompleteTest() {
@@ -45,4 +46,13 @@ class NetworkQualityResultParserTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))
     }
+    @Test fun rejectsIncompleteNativeMeasurement() {
+        val incomplete = org.json.JSONObject()
+            .put("status", "incomplete")
+            .put("node_id", "node-123")
+            .put("failure_reason", "process timeout")
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED,
+            PhoneProbeStagePolicy.networkQualityGate(incomplete))
+    }
+
 }

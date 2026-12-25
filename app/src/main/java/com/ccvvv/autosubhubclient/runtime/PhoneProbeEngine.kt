@@ -825,41 +825,66 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 try {
                     runBatchStage(streamingPassedNames, "Network Quality", 75, 100, "network_quality_stage",
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
+                        val nodeId = row.getString("node_id")
+                        val round = 1
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        onProgress("【Network Quality 开始】节点：$name；node_id：$nodeId；轮次：$round/1；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
                         val probeResult = try {
                             singBoxCore!!.networkQuality(
                                 builtConfig!!.config!!.toString(),
                                 outboundTag,
                                 NETWORK_QUALITY_MAX_RUNTIME_SECONDS
                             ) { line ->
-                                onProgress("【Network Quality 引擎】节点：$name\n$line")
+                                onProgress("【Network Quality 引擎】节点：$name；node_id：$nodeId；轮次：$round/1\n$line")
                             }
                         } catch (error: Exception) {
-                            onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
+                            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                            val reason = error.message.orEmpty().take(500).ifBlank { error.javaClass.simpleName }
+                            row.put("network_quality_check", JSONObject()
+                                .put("status", "incomplete")
+                                .put("node_name", name)
+                                .put("node_id", nodeId)
+                                .put("round", round)
+                                .put("elapsed_ms", elapsed)
+                                .put("engine", "sing-box-tools-networkquality")
+                                .put("failure_reason", reason))
+                                .put("network_quality_gate", JSONObject()
+                                    .put("status", "incomplete")
+                                    .put("reason", reason))
+                            onProgress("【Network Quality 未完成】节点：$name；node_id：$nodeId；轮次：$round/1；耗时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；原因：$reason")
                             throw error
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                        val downloadMBps = probeResult.optLong("download_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        probeResult.put("node_name", name)
+                            .put("node_id", nodeId)
+                            .put("round", round)
+                            .put("elapsed_ms", elapsed)
+                            .put("download_capacity_MBps", downloadMBps)
+                            .put("upload_capacity_MBps", uploadMBps)
+                            .put("download_amount_mb", JSONObject.NULL)
+                            .put("download_amount_note", "原生 Network Quality 摘要不提供累计下载字节数")
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
                         stageTimes.put("network_quality_total_ms", elapsed)
                         row.put("network_quality_check", probeResult)
                             .put("network_quality_gate", JSONObject()
-                                .put("status", if (passed) "passed" else "failed"))
+                                .put("status", if (passed) "passed" else "failed")
+                                .put("reason", if (passed) JSONObject.NULL else "原生测速结果字段不完整或无效"))
                         row.put("status", if (passed) "passed" else "failed")
                         if (!passed) row.put("failure_stage", "network_quality")
 
-                        val downloadMBps = probeResult.optLong("download_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
-                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
                         val verdict = if (passed) "通过" else "未通过"
                         onProgress(
-                            "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
+                            "【Network Quality 结果】节点：$name；node_id：$nodeId；轮次：$round/1\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
                                 "下载速度：${speedFormat.format(downloadMBps)} MB/s（${probeResult.optString("download_capacity")}；精度 ${probeResult.optString("download_capacity_accuracy")}）\n" +
                                 "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）\n" +
-                                "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
+                                "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）\n" +
+                                "累计下载量：原生摘要未提供；实际 sing-box 版本：${probeResult.optString("engine")}"
                         )
                     }
                 } finally {
