@@ -192,9 +192,8 @@ class MainActivity : Activity() {
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = runtimeLog.text.toString()
-                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
-                        "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
+                    if (runtimeLog.text.toString() == "运行日志：等待操作") runtimeLog.text = ""
+                    runtimeLog.append("\n[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message")
                     runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
                 }
             }
@@ -772,7 +771,8 @@ class MainActivity : Activity() {
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
-                                progress.startsWith("首个实际领取节点已确认：")) {
+                                progress.startsWith("首个实际领取节点已确认：") ||
+                                progress.startsWith("[NQ]")) {
                                 appendRuntimeLog(progress)
                             }
                             // Keep the on-screen status synchronized with each completed node.
