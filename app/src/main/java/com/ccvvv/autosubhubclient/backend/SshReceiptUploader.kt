@@ -18,6 +18,10 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /**
  * Uploads the three local receipt files to the authoritative data branch over SSH.
@@ -100,8 +104,13 @@ class SshReceiptUploader(
         // A single app-private working copy survives uploads and app restarts.
         val work = File(filesDir, "probe-receipts-work")
         var git: Git? = null
+        var bundleFile: File? = null
         var stage = "准备 Git 工作目录"
         try {
+            bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
+            createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
+            require(bundleFile!!.length() in 1..MAX_BUNDLE_BYTES) { "ZIP 回执包超过云端 50 MB 接收限制" }
+            recordStage("流式压缩三份回执文件")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
             }
@@ -137,21 +146,19 @@ class SshReceiptUploader(
             val receiptPath = File(work, "receipts/latest.json")
             val candidatePath = File(work, "receipts/candidate.yaml")
             val manifestPath = File(work, "receipts/manifest.json")
-            val remoteExisting = listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
-            var acceptedCommitSha: String? = null
-            val same = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
+            val bundlePath = File(work, "receipts/bundle.zip")
+            val remoteExisting = bundlePath.exists() || listOf(receiptPath, candidatePath, manifestPath).any { it.exists() }
+            val sameBundle = bundlePath.isFile && filesHaveSameContent(bundlePath, bundleFile!!)
+            val sameLegacy = receiptPath.isFile && candidatePath.isFile && manifestPath.isFile &&
                 filesHaveSameContent(receiptPath, receiptFile) &&
                 filesHaveSameContent(candidatePath, candidateFile) &&
                 filesHaveSameContent(manifestPath, manifestFile)
+            val same = sameBundle || sameLegacy
             val remoteHead = repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
             val localHead = repository.resolve(Constants.HEAD)
             require(localHead == remoteHead || same) {
                 "本地存在尚未推送的回执，请先重试该回执"
             }
-            // The remote-tracking ref is refreshed by the fetch above. If the
-            // checked-out commit is already that remote head and all three files
-            // match byte-for-byte, this receipt is already on GitHub: do not push.
-            // If localHead is ahead of remoteHead, preserve the push retry path.
             if (same && localHead == remoteHead) {
                 val existingCommit = remoteHead?.name ?: error("无法读取远端回执提交")
                 val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
@@ -161,31 +168,31 @@ class SshReceiptUploader(
                 )
             }
             if (remoteExisting && !same) {
-                // Never replace an unprocessed receipt. The durable ledger is on
-                // published-subscriptions, not on the phone-owned branch.
-                require(receiptPath.isFile && candidatePath.isFile && manifestPath.isFile) {
+                require(bundlePath.isFile || (receiptPath.isFile && candidatePath.isFile && manifestPath.isFile)) {
                     "回执分支存在不完整文件，请先检查"
                 }
-                val status = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptPath)
-                require(status.status == "processed" && status.verified) {
-                    "上一份回执尚未确认云端处理，暂不覆盖"
+                val statusReceipt = if (bundlePath.isFile) extractBundleReceiptForStatus(bundlePath, taskDir) else null
+                try {
+                    val previousReceipt = statusReceipt ?: receiptPath
+                    val status = GitHubReadOnlyTransport(config).inspectLocalReceipt(previousReceipt)
+                    require(status.status == "processed" && status.verified) {
+                        "上一份回执尚未确认云端处理，暂不覆盖"
+                    }
+                } finally {
+                    statusReceipt?.delete()
                 }
             }
             if (!same) {
-                // Copy each snapshot in bounded chunks through a temporary file.
-                // A failed/interrupted copy cannot leave a partial destination staged.
-                copyFileStreaming(receiptFile, receiptPath)
-                copyFileStreaming(candidateFile, candidatePath)
-                copyFileStreaming(manifestFile, manifestPath)
-                stage = "写入并暂存三份回执文件"
-                git.add().addFilepattern("receipts/latest.json").addFilepattern("receipts/candidate.yaml")
-                    .addFilepattern("receipts/manifest.json").call()
+                copyFileStreaming(bundleFile!!, bundlePath)
+                stage = "写入并暂存 ZIP 回执包"
+                git.add().addFilepattern("receipts/bundle.zip").call()
                 stage = "创建本地回执提交"
                 git.commit().setMessage("Upload Android phone probe receipt $receiptId")
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
                 recordStage("本地写入与提交")
             }
+            var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
@@ -218,6 +225,7 @@ class SshReceiptUploader(
         } finally {
             git?.close()
             factory.close()
+            bundleFile?.delete()
             // Keep the working copy and any unpushed commit for retry.
         }
     }
@@ -309,4 +317,50 @@ private fun sha256File(file: File): ByteArray {
     return digest.digest()
 }
 
+/** Build a ZIP on disk using bounded streaming; no receipt file is loaded into memory. */
+private fun createReceiptBundle(destination: File, receipt: File, candidate: File, manifest: File) {
+    ZipOutputStream(BufferedOutputStream(FileOutputStream(destination), STREAM_BUFFER_SIZE)).use { zip ->
+        zip.setLevel(Deflater.BEST_SPEED)
+        listOf("receipt.json" to receipt, "candidate.yaml" to candidate, "manifest.json" to manifest).forEach { (entryName, source) ->
+            require(source.isFile) { "回执文件不存在：${source.name}" }
+            zip.putNextEntry(ZipEntry(entryName))
+            BufferedInputStream(FileInputStream(source), STREAM_BUFFER_SIZE).use { input ->
+                val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                while (true) { val count = input.read(buffer); if (count < 0) break; zip.write(buffer, 0, count) }
+            }
+            zip.closeEntry()
+        }
+        zip.finish()
+    }
+}
+
+/** Extract only the prior receipt JSON to verify cloud processing before replacing a pending bundle. */
+private fun extractBundleReceiptForStatus(bundle: File, directory: File): File {
+    val temporary = File.createTempFile("previous-receipt-", ".json", directory)
+    try {
+        ZipFile(bundle).use { zip ->
+            val entries = zip.entries().asSequence().toList()
+            val expected = setOf("receipt.json", "candidate.yaml", "manifest.json")
+            require(entries.size == 3 && entries.map { it.name }.toSet() == expected) { "远端 ZIP 回执包结构异常" }
+            val entry = zip.getEntry("receipt.json") ?: error("ZIP 回执缺少 receipt.json")
+            require(!entry.isDirectory && entry.size in 1..MAX_RECEIPT_ENTRY_BYTES) { "ZIP 回执文件大小异常" }
+            zip.getInputStream(entry).use { input ->
+                FileOutputStream(temporary).use { output ->
+                    val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer); if (count < 0) break
+                        total += count
+                        require(total <= MAX_RECEIPT_ENTRY_BYTES) { "ZIP 回执文件超过安全大小限制" }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+        }
+        return temporary
+    } catch (error: Exception) { temporary.delete(); throw error }
+}
+
+private const val MAX_RECEIPT_ENTRY_BYTES = 100L * 1024L * 1024L
+private const val MAX_BUNDLE_BYTES = 50L * 1024L * 1024L
 private const val STREAM_BUFFER_SIZE = 64 * 1024
