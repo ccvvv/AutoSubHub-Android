@@ -829,7 +829,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val probeResult = singBoxCore!!.networkQuality(
                             builtConfig!!.config!!.toString(), outboundTag, NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
                             downloadLimitBps = 0L,
-                            uploadLimitBps = NetworkQualityRoundPolicy.UPLOAD_LIMIT_BPS)
+                            uploadLimitBps = 0L)
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
