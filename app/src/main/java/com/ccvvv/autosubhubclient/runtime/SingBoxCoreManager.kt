@@ -206,7 +206,7 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, onOutput: (String) -> Unit = {}): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
@@ -223,16 +223,44 @@ class SingBoxCoreManager(
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
                 "networkquality", "--max-runtime", maxRuntimeSeconds.toString()
-            ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
+            ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
+
+            // Continuously drain CLI output and forward live engine messages to the UI.
+            val output = StringBuilder()
+            val outputLock = Any()
+            var readerFailure: Exception? = null
+            val outputReader = Thread({
+                try {
+                    started.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            synchronized(outputLock) { output.append(line).append('\n') }
+                            if (line.isNotBlank()) runCatching { onOutput(line) }
+                        }
+                    }
+                } catch (error: Exception) {
+                    readerFailure = error
+                }
+            }, "network-quality-output-$suffix").apply {
+                isDaemon = true
+                start()
+            }
+
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
             if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 stopProcess(started)
+                runCatching { started.inputStream.close() }
+                outputReader.join(2_000)
                 throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
             }
-            val output = outputFile.takeIf { it.isFile }?.readText().orEmpty()
+            outputReader.join(5_000)
+            check(!outputReader.isAlive) { "sing-box Network Quality 输出流未能及时关闭" }
+            val outputText = synchronized(outputLock) { output.toString() }
+            outputFile.writeText(outputText)
+            readerFailure?.let { throw IllegalStateException("读取 sing-box Network Quality 实时输出失败", it) }
             check(started.exitValue() == 0) {
-                "sing-box Network Quality 执行失败：" + output.takeLast(2500)
+                "sing-box Network Quality 执行失败：" + outputText.takeLast(2500)
             }
             val binary = executable
             val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }
