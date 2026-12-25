@@ -6,6 +6,8 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.events.AliasEvent
 import org.yaml.snakeyaml.events.DocumentStartEvent
+import org.yaml.snakeyaml.events.DocumentEndEvent
+import org.yaml.snakeyaml.events.StreamEndEvent
 import org.yaml.snakeyaml.events.MappingEndEvent
 import org.yaml.snakeyaml.events.MappingStartEvent
 import org.yaml.snakeyaml.events.ScalarEvent
@@ -49,6 +51,7 @@ internal class StreamingClashProxyStore private constructor(
             val dependencies = LinkedHashMap<String, String>()
             val names = ArrayList<String>()
             val root = LinkedHashMap<Any?, Any?>()
+            var sawProxies = false
             val options = LoaderOptions().apply { maxAliasesForCollections = 50; codePointLimit = 64 * 1024 * 1024; setAllowDuplicateKeys(false) }
             RandomAccessFile(data, "rw").use { output ->
                 source.reader(Charsets.UTF_8).use { reader ->
@@ -64,6 +67,8 @@ internal class StreamingClashProxyStore private constructor(
                         val key = (keyEvent as? ScalarEvent)?.value ?: error("YAML 根节点只支持标量键")
                         val valueStart = next()
                         if (key == "proxies") {
+                            require(!sawProxies) { "候选 YAML proxies 键重复" }
+                            sawProxies = true
                             require(valueStart is SequenceStartEvent) { "候选 YAML proxies 不是序列" }
                             while (true) {
                                 val event = next()
@@ -81,11 +86,13 @@ internal class StreamingClashProxyStore private constructor(
                                 if (names.size % 500 == 0) onCount(names.size)
                             }
                         } else {
+                            require(!root.containsKey(key)) { "候选 YAML 根键重复：$key" }
                             root[key] = readNode(valueStart, ::next)
                         }
                     }
-                    require(names.isNotEmpty()) { "候选 YAML proxies 为空" }
-                    require(events.any { it is org.yaml.snakeyaml.events.DocumentEndEvent }) { "候选 YAML 文档未正常结束" }
+                    require(sawProxies && names.isNotEmpty()) { "候选 YAML proxies 为空或缺失" }
+                    require(next() is DocumentEndEvent) { "候选 YAML 文档未正常结束" }
+                    require(next() is StreamEndEvent && !events.hasNext()) { "候选 YAML 包含多个文档或尾随内容" }
                 }
             }
             onCount(names.size)
