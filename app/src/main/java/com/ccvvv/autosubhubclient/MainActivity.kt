@@ -634,6 +634,13 @@ class MainActivity : Activity() {
                 val target = percent * 10
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
                 else probeTotalProgress.progress = target
+            } else if (batchCounts != null) {
+                val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
+                val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
+                val percent = if (all > 0) done * 100 / all else 100
+                if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
+                else probeTotalProgress.progress = percent * 10
+                probeTotalLabel.text = "阶段累计：$done/$all · $percent%"
             } else {
                 val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                 if (percent != null) {
