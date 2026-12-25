@@ -760,7 +760,8 @@ class MainActivity : Activity() {
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
                                 progress.startsWith("首个实际领取节点已确认：") ||
-                                progress.startsWith("阶段开始：network_quality") ||
+                                progress.startsWith("阶段开始：") ||
+                                progress.startsWith("阶段完成：") ||
                                 progress.startsWith("正在测速:Network Quality") ||
                                 progress.startsWith("【Network Quality")) {
                                 appendRuntimeLog(progress)

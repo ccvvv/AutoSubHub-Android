@@ -4,6 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PhoneProbeStagePolicyTest {
+    @Test fun skippedTcpPreservesEveryPriorStageStatus() {
+        listOf("tcp_passed", "singbox_passed", "application_passed", "streaming_passed", "passed", "failed")
+            .forEach { prior ->
+                assertEquals(prior, PhoneProbeStagePolicy.statusAfterSkippedTcp(prior, true))
+            }
+        assertEquals("tcp_passed", PhoneProbeStagePolicy.statusAfterSkippedTcp("pending", false))
+    }
+
     @Test fun failedStageStopsThePipeline() {
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.TCP, PhoneProbeStagePolicy.Gate.FAILED))
