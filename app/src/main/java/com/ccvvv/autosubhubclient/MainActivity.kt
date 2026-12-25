@@ -579,7 +579,7 @@ class MainActivity : Activity() {
 
         fun updateProbeProgress(message: String) {
             probeStatus.text = message
-            val rawStage = Regex("""正在测速[:：]([^/\\n]+)""").find(message)?.groupValues?.get(1)?.trim()
+            val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)阶段""").find(message)?.groupValues?.get(1)
             val stageTitle = when (rawStage) {
@@ -592,8 +592,8 @@ class MainActivity : Activity() {
             }
             if (!stageTitle.isNullOrBlank()) probeStageLabel.text = stageTitle
 
-            val batchMeta = Regex("""第\\s*(\\d+)\\s*/\\s*(\\d+)\\s*批""").find(message)
-            val batchCounts = Regex("""批次进度\\s*(\\d+)\\s*/\\s*(\\d+)""").find(message)
+            val batchMeta = Regex("""第\s*(\d+)\s*/\s*(\d+)\s*批""").find(message)
+            val batchCounts = Regex("""批次进度\s*(\d+)\s*/\s*(\d+)""").find(message)
             if (batchMeta != null) {
                 val current = batchMeta.groupValues[1].toIntOrNull() ?: 0
                 val total = batchMeta.groupValues[2].toIntOrNull() ?: 0
@@ -616,7 +616,7 @@ class MainActivity : Activity() {
                 else probeBatchProgress.progress = target.coerceIn(0, 1000)
             }
 
-            val stageCounts = Regex("""阶段累计\\s*(\\d+)\\s*/\\s*(\\d+)""").find(message)
+            val stageCounts = Regex("""阶段累计\s*(\d+)\s*/\s*(\d+)""").find(message)
             if (stageCounts != null) {
                 val done = stageCounts.groupValues[1].toIntOrNull() ?: 0
                 val all = stageCounts.groupValues[2].toIntOrNull() ?: 0
@@ -626,7 +626,7 @@ class MainActivity : Activity() {
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
                 else probeTotalProgress.progress = target
             } else {
-                val percent = Regex("""(\\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+                val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                 if (percent != null) {
                     if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
                     else probeTotalProgress.progress = percent * 10
