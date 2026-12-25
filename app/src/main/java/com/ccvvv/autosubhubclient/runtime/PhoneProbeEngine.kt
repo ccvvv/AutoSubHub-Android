@@ -826,7 +826,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 \${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
                         val probeResult = try {
                             singBoxCore!!.networkQuality(
                                 builtConfig!!.config!!.toString(),
@@ -836,7 +836,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 onProgress("【Network Quality 引擎】节点：$name\n$line")
                             }
                         } catch (error: Exception) {
-                            onProgress("【Network Quality 失败】节点：$name；原因：\${error.message.orEmpty().take(500)}")
+                            onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
                             throw error
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -854,11 +854,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
                         val verdict = if (passed) "通过" else "未通过"
                         onProgress(
-                            "【Network Quality 结果】节点：$name\n判定：$verdict；用时：\${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
-                                "空闲延迟：\${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
-                                "下载速度：\${speedFormat.format(downloadMBps)} MB/s（\${probeResult.optString("download_capacity")}；精度 \${probeResult.optString("download_capacity_accuracy")}）\n" +
-                                "上传速度：\${speedFormat.format(uploadMBps)} MB/s（\${probeResult.optString("upload_capacity")}；精度 \${probeResult.optString("upload_capacity_accuracy")}）\n" +
-                                "响应能力：下载 \${probeResult.optInt("download_rpm")} RPM（\${probeResult.optString("download_rpm_accuracy")}）；上传 \${probeResult.optInt("upload_rpm")} RPM（\${probeResult.optString("upload_rpm_accuracy")}）"
+                            "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
+                                "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（${probeResult.optString("download_capacity")}；精度 ${probeResult.optString("download_capacity_accuracy")}）\n" +
+                                "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）\n" +
+                                "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
                         )
                     }
                 } finally {
