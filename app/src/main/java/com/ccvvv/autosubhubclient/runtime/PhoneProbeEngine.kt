@@ -129,8 +129,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
             val nodeIndexByName = allNodes.names.withIndex().associate { it.value to it.index }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
-            val uniqueNodeIds = allNodes.nodeIds.toSet()
-            require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
+            require(allNodes.nodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
             val dependencyByName = proxyStore.dependencyByName
             val manifestNames = allNodes.names
             require(manifestNames.toSet() == proxyStore.orderedNames.toSet()) { "Manifest 与 YAML 节点身份集合不一致" }
@@ -347,7 +346,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val batchFiles = batchRanges.mapIndexed { index, indexes ->
                     val merged = JSONArray()
                     indexes.forEach { nodeIndex ->
-                        val id = allNodes.getJSONObject(nodeIndex).getString("node_id")
+                        val id = allNodes.nodeId(nodeIndex)
                         val row = tcpRowsById[id]?.takeIf { it.optString("status") == "failed" }
                             ?: stageRowsById[id]
                             ?: error("最终回执缺少节点：" + id)
