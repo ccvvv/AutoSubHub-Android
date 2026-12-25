@@ -305,7 +305,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             priorRows = priorById
                         ) { message ->
                             val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
-                            val doneInBatch = localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                            val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
                             val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
                             val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
                             onProgress("正在测速:§{stageKey} / §{message.substringBefore('\n').substringAfter(" / ", message)}\n" +
@@ -320,7 +320,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             allBatchRows.put(row)
                             stageRowsById[row.getString("node_id")] = row
                         }
-                        val returnedTargets = selectedIds.count { stageRowsById.containsKey(it) }
+                        val returnedTargets = selectedIds.count { targetId ->
+                            (0 until allBatchRows.length()).any { allBatchRows.getJSONObject(it).optString("node_id") == targetId }
+                        }
                         require(returnedTargets == indexes.size) {
                             "阶段 §{stageKey} 第 §{batchNumber} 批回执覆盖不完整：§{returnedTargets}/§{indexes.size}"
                         }
@@ -762,7 +764,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val done = streamProgress.incrementAndGet()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n批次进度 $done/${applicationPassedNames.size}\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
