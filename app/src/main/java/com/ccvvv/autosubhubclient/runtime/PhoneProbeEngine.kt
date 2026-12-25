@@ -43,11 +43,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         stageOnly: String? = null,
         priorRows: Map<String, JSONObject> = emptyMap(),
         progressTargetIds: Set<String> = emptySet(),
+        networkQualityRound: Int? = null,
+        networkQualityTaskId: String? = null,
         onProgress: (String) -> Unit = {}
     ): Outcome {
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
-        val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
+        val runtimeWorkers = maxOf(workers, NetworkQualityRoundPolicy.spec(1).workers)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
@@ -80,7 +82,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
             } else null
             val reusableCheckpoint = existingCheckpoint != null &&
-                existingCheckpoint.optInt("checkpoint_version", -1) == 3 &&
+                existingCheckpoint.optInt("checkpoint_version", -1) == 4 &&
                 existingCheckpoint.optString("candidate_sha256") == originalHash &&
                 existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
                 existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
@@ -88,7 +90,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
             check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
             val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
-                .put("checkpoint_version", 3)
+                .put("checkpoint_version", 4)
                 .put("candidate_sha256", originalHash)
                 .put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_count", bundle.candidateCount)
@@ -223,7 +225,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     Triple("singbox_proxy", "tcp_passed", "singbox_passed"),
                     Triple("application", "singbox_passed", "application_passed"),
                     Triple("streaming", "application_passed", "streaming_passed"),
-                    Triple("network_quality", "streaming_passed", "passed")
+                    Triple("network_quality_round_1", "streaming_passed", "passed"),
+                    Triple("network_quality_round_2", "network_quality_promoted", "passed"),
+                    Triple("network_quality_round_3", "network_quality_promoted", "passed")
                 )
                 var stageRowsById = LinkedHashMap<String, JSONObject>().apply { putAll(tcpRowsById) }
                 stageDefinitions.forEach { (stageKey, requiredStatus, passedStatus) ->
@@ -313,7 +317,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             skipBatchWrapper = true,
                             stageOnly = stageKey,
                             priorRows = priorById,
-                            progressTargetIds = selectedIds
+                            progressTargetIds = selectedIds,
+                            networkQualityRound = stageKey.takeIf { it.startsWith("network_quality_round_") }
+                                ?.substringAfterLast("_")?.toIntOrNull(),
+                            networkQualityTaskId = task
                         ) { message ->
                             val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
                             val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
@@ -357,6 +364,20 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val id = allNodes.getJSONObject(index).getString("node_id")
                         stageRowsById[id] != null
                     }) { "阶段 ${stageKey} 结果不完整" }
+                    if (stageKey.startsWith("network_quality_round_")) {
+                        val round = stageKey.substringAfterLast("_").toInt()
+                        val promoted = stageIndexes.count { index ->
+                            stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") == "network_quality_promoted"
+                        }
+                        val failed = stageIndexes.count { index ->
+                            stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") in setOf("failed", "test_error")
+                        }
+                        val finished = stageIndexes.size - promoted - failed
+                        val spec = NetworkQualityRoundPolicy.spec(round)
+                        onProgress(NetworkQualityLogFormatter.roundSummary(task, round, spec.downloadLimitBps,
+                            stageIndexes.size, stageCompleted, promoted, finished, failed, 0L))
+                        onProgress(NetworkQualityLogFormatter.globalBarrier(task, round, stageIndexes.size, stageCompleted))
+                    }
                     onProgress("阶段完成：${stageKey}；通过 ${stageIndexes.count { index ->
                         stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") == passedStatus
                     }}/${stageIndexes.size}")
@@ -813,35 +834,104 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             } else onProgress("正在测速:无节点进入流媒体阶段\n阶段进度 75%")
             }
 
-            val streamingPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
-                setOf("streaming_passed", "passed") }
+            val streamingPassedNames = runtimeNames.filter { name ->
+                val status = rowsById.getValue(ids.getValue(name)).optString("status")
+                status in setOf("streaming_passed", "passed") ||
+                    (stageOnly?.startsWith("network_quality_round_") == true && status == "network_quality_promoted")
+            }
 
-            // Stage 5: official sing-box Network Quality gate, using the exact node outbound.
-            if (stageOnly == null || stageOnly == "network_quality") {
-            if (streamingPassedNames.isNotEmpty()) {
-                val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, streamingPassedNames.size)
-                val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
-                try {
-                    runBatchStage(streamingPassedNames, "Network Quality", 75, 100, "network_quality_stage",
-                        stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
-                        val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
-                        val started = System.nanoTime()
-                        val probeResult = singBoxCore!!.networkQuality(
-                            builtConfig!!.config!!.toString(), outboundTag, NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
-                            downloadLimitBps = 0L,
-                            uploadLimitBps = 0L)
-                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
-                        val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
-                        stageTimes.put("network_quality_total_ms", elapsed)
-                        row.put("network_quality_check", probeResult)
-                            .put("network_quality_gate", JSONObject()
-                                .put("status", if (passed) "passed" else "failed"))
-                        row.put("status", if (passed) "passed" else "failed")
-                        if (!passed) row.put("failure_stage", "network_quality")
+            // Stage 5: three globally ordered rounds of official sing-box Network Quality.
+            if (stageOnly == null || stageOnly.startsWith("network_quality_round_")) {
+                val rounds = networkQualityRound?.let { listOf(it) } ?: listOf(1, 2, 3)
+                for (round in rounds) {
+                    val spec = NetworkQualityRoundPolicy.spec(round)
+                    val eligibleNames = runtimeNames.filter { name ->
+                        val status = rowsById.getValue(ids.getValue(name)).optString("status")
+                        if (round == 1) status == "streaming_passed"
+                        else status == "network_quality_promoted"
                     }
-                } finally {
-                    stopExecutor(qualityPool)
+                    val roundTaskId = networkQualityTaskId ?: task
+                    onProgress("[NQ][R$round][START] task_id=$roundTaskId workers=${spec.workers} download_limit_bps=${spec.downloadLimitBps} upload_limit_bps=0 nodes=${eligibleNames.size}")
+                    if (eligibleNames.isEmpty()) {
+                        onProgress("[NQ][R$round][SKIP] task_id=$roundTaskId reason=no_eligible_nodes")
+                        continue
+                    }
+                    val qualityWorkers = minOf(spec.workers, eligibleNames.size)
+                    val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
+                    val roundStarted = System.nanoTime()
+                    try {
+                        runBatchStage(eligibleNames, "Network Quality R$round", 75, 100,
+                            "network_quality_round_${round}", stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
+                            val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
+                            val started = System.nanoTime()
+                            val probeResult = singBoxCore!!.networkQuality(
+                                builtConfig!!.config!!.toString(), outboundTag, NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
+                                downloadLimitBps = spec.downloadLimitBps,
+                                uploadLimitBps = 0L)
+                            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                            val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
+                            val valid = gate == PhoneProbeStagePolicy.Gate.PASSED
+                            val downloadLimiter = probeResult.optJSONObject("download_limiter") ?: JSONObject()
+                            val uploadLimiter = probeResult.optJSONObject("upload_limiter") ?: JSONObject()
+                            val downloadLimited = downloadLimiter.optBoolean("saturated", false)
+                            val uploadLimited = uploadLimiter.optBoolean("saturated", false)
+                            val decision = NetworkQualityRoundPolicy.decide(
+                                round, if (valid) "measured" else "failed", downloadLimited, uploadLimited)
+                            val finalStatus = when {
+                                !valid -> "failed"
+                                decision.promote -> "network_quality_promoted"
+                                else -> "passed"
+                            }
+                            stageTimes.put("network_quality_round_${round}_ms", elapsed)
+                            row.put("network_quality_check", probeResult)
+                                .put("network_quality_gate", JSONObject()
+                                    .put("status", if (valid) "passed" else "failed")
+                                    .put("round", round)
+                                    .put("download_limited", downloadLimited)
+                                    .put("decision", if (decision.promote) "promoted" else if (valid) "finished" else "failed")
+                                    .put("decision_reason", decision.reason))
+                            val roundResults = row.optJSONArray("network_quality_rounds") ?: JSONArray()
+                            roundResults.put(JSONObject()
+                                .put("round", round)
+                                .put("download_limit_bps", spec.downloadLimitBps)
+                                .put("upload_limit_bps", 0L)
+                                .put("download_capacity_bps", probeResult.optLong("download_capacity_bps"))
+                                .put("upload_capacity_bps", probeResult.optLong("upload_capacity_bps"))
+                                .put("download_limiter", downloadLimiter)
+                                .put("upload_limiter", uploadLimiter)
+                                .put("elapsed_ms", elapsed)
+                                .put("decision", if (decision.promote) "promoted" else if (valid) "finished" else "failed")
+                                .put("decision_reason", decision.reason))
+                            row.put("network_quality_rounds", roundResults)
+                            row.put("status", finalStatus)
+                            if (!valid) row.put("failure_stage", "network_quality")
+                            else if (finalStatus == "passed") row.remove("failure_stage")
+                            onProgress(NetworkQualityLogFormatter.nodeResult(
+                                roundTaskId, ids.getValue(name), name, round,
+                                spec.downloadLimitBps, 0L,
+                                probeResult.optLong("download_capacity_bps"),
+                                probeResult.optLong("upload_capacity_bps"),
+                                downloadLimited, uploadLimited,
+                                downloadLimiter.optLong("bytes"), uploadLimiter.optLong("bytes"),
+                                downloadLimiter.optLong("wait_ms"), uploadLimiter.optLong("wait_ms"),
+                                elapsed,
+                                if (decision.promote) "promoted" else if (valid) "finished" else "failed",
+                                decision.reason,
+                                probeResult.optString("engine"),
+                                probeResult.optString("engine_binary_sha256")))
+                        }
+                    } finally {
+                        stopExecutor(qualityPool)
+                    }
+                    val roundElapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - roundStarted)
+                    val promoted = eligibleNames.count { rowsById.getValue(ids.getValue(it)).optString("status") == "network_quality_promoted" }
+                    val failed = eligibleNames.count { rowsById.getValue(ids.getValue(it)).optString("status") in setOf("failed", "test_error") }
+                    val finished = eligibleNames.size - promoted - failed
+                    onProgress(NetworkQualityLogFormatter.roundSummary(
+                        roundTaskId, round, spec.downloadLimitBps, eligibleNames.size,
+                        eligibleNames.size, promoted, finished, failed, roundElapsed))
+                    onProgress(NetworkQualityLogFormatter.globalBarrier(
+                        roundTaskId, round, eligibleNames.size, eligibleNames.size))
                 }
             } else onProgress("正在测速:无节点进入 Network Quality 阶段\n阶段进度 100%")
             }
