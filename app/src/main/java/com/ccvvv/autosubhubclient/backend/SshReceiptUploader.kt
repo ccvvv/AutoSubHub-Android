@@ -135,22 +135,37 @@ class SshReceiptUploader(
                             "+refs/heads/$RECEIPT_BRANCH:refs/remotes/origin/$RECEIPT_BRANCH"
                         )
                     )
+                    // The working copy was originally cloned with depth=1. Fetch the
+                    // complete reachable history before ancestry checks; otherwise a
+                    // normal remote advance can look like unrelated history.
+                    .setUnshallow(true)
                     .setTransportConfigCallback(callback)
                     .call()
                 val remoteHead = git.repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
                     ?: error("远端回执分支不存在")
                 val localHead = git.repository.resolve(Constants.HEAD)
                     ?: error("本地回执分支没有提交")
-                val walk = org.eclipse.jgit.revwalk.RevWalk(git.repository)
-                val remoteIsAncestor = walk.use {
-                    it.isMergedInto(it.parseCommit(remoteHead), it.parseCommit(localHead))
+                val (remoteIsAncestor, localIsAncestor) =
+                    org.eclipse.jgit.revwalk.RevWalk(git.repository).use { walk ->
+                        val remoteCommit = walk.parseCommit(remoteHead)
+                        val localCommit = walk.parseCommit(localHead)
+                        walk.isMergedInto(remoteCommit, localCommit) to
+                            walk.isMergedInto(localCommit, remoteCommit)
+                    }
+                when {
+                    remoteIsAncestor -> {
+                        // Local HEAD is equal to or ahead of the remote. Keep the
+                        // phone-side commit intact; it may still be waiting to push.
+                    }
+                    localIsAncestor -> {
+                        // Remote is a genuine descendant (for example, cloud cleanup
+                        // after processing). Fast-forward only; never rewrite remote.
+                        git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD)
+                            .setRef(remoteHead.name).call()
+                    }
+                    else -> error("手机与云端回执分支存在真实分歧，已保留手机本地提交并停止上传")
                 }
-                if (!remoteIsAncestor) {
-                    val merge = git.merge().include(remoteHead)
-                        .setFastForward(org.eclipse.jgit.api.MergeCommand.FastForwardMode.FF_ONLY).call()
-                    require(merge.mergeStatus.isSuccessful) { "回执分支发生分歧，已停止上传" }
-                }
-                recordStage("同步本地 Git 工作目录")
+                recordStage("解除浅克隆并安全同步回执分支")
             }
             val repository = git.repository
             val receiptPath = File(work, "receipts/latest.json")
