@@ -861,7 +861,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         else status == "network_quality_promoted"
                     }
                     val roundTaskId = networkQualityTaskId ?: task
-                    onProgress(NetworkQualityLogFormatter.roundStart(roundTaskId, round, spec.workers, spec.downloadLimitBps, eligibleNames.size))
+                    onProgress(NetworkQualityLogFormatter.roundStart(roundTaskId, round, spec.workers, spec.downloadLimitBps, spec.uploadLimitBps, eligibleNames.size))
                     if (eligibleNames.isEmpty()) {
                         onProgress("[NQ][R$round][SKIP] task_id=$roundTaskId reason=no_eligible_nodes")
                         continue
@@ -877,7 +877,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val probeResult = singBoxCore!!.networkQuality(
                                 builtConfig!!.config!!.toString(), outboundTag, NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
                                 downloadLimitBps = spec.downloadLimitBps,
-                                uploadLimitBps = 0L)
+                                uploadLimitBps = spec.uploadLimitBps)
                             val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                             val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                             val valid = gate == PhoneProbeStagePolicy.Gate.PASSED
@@ -904,7 +904,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             roundResults.put(JSONObject()
                                 .put("round", round)
                                 .put("download_limit_bps", spec.downloadLimitBps)
-                                .put("upload_limit_bps", 0L)
+                                .put("upload_limit_bps", spec.uploadLimitBps)
                                 .put("download_capacity_bps", probeResult.optLong("download_capacity_bps"))
                                 .put("upload_capacity_bps", probeResult.optLong("upload_capacity_bps"))
                                 .put("download_limiter", downloadLimiter)
@@ -918,7 +918,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             else if (finalStatus == "passed") row.remove("failure_stage")
                             onProgress(NetworkQualityLogFormatter.nodeResult(
                                 roundTaskId, ids.getValue(name), name, round,
-                                spec.downloadLimitBps, 0L,
+                                spec.downloadLimitBps, spec.uploadLimitBps,
                                 probeResult.optLong("download_capacity_bps"),
                                 probeResult.optLong("upload_capacity_bps"),
                                 downloadLimited, uploadLimited,
