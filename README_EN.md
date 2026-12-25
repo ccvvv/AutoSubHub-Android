@@ -45,6 +45,12 @@ This app is the phone-testing and receipt-upload companion to the [AutoSubHub cl
 
 The candidate subscription is not the final usable-node list, and a phone-test receipt is not a subscription file.
 
+## AI-Assisted Development
+
+AI tools are used to assist with development, code analysis, troubleshooting, documentation, and maintenance.
+
+They help improve development efficiency, support technical analysis, and explore implementation improvements. Architecture decisions, technical choices, review of code changes, and real-device validation remain the responsibility of the project maintainer.
+
 ## Verification and CI
 
 CI runs Kotlin unit tests, validates generated batch configurations with the official sing-box CLI, builds the APK, checks the bundled core asset, and verifies the APK signing certificate.
