@@ -668,10 +668,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 )
                 builtConfig = built
                 built.unsupported.forEach { (name, reason) ->
-                    rowsById.getValue(ids.getValue(name))
-                        .put("status", "failed")
-                        .put("failure_stage", "singbox_config")
-                        .put("singbox_config_error", reason)
+                    val row = rowsById.getValue(ids.getValue(name))
+                    if (row.optString("status") != "failed") {
+                        row.put("status", "failed")
+                            .put("failure_stage", "singbox_config")
+                            .put("singbox_config_error", reason)
+                    }
                 }
                 if (built.config != null) {
                     singBoxCore = SingBoxCoreManager(appContext, "probe-$task")
