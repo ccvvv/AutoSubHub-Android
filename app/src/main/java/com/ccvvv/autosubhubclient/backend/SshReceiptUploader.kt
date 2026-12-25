@@ -265,6 +265,9 @@ class SshReceiptUploader(
                         reportProgress("Git push task end: $taskTitle completed=$completed")
                     }
                     override fun isCancelled(): Boolean = false
+                    override fun showDuration(enabled: Boolean) {
+                        reportProgress("Git push duration reporting enabled=$enabled")
+                    }
                 }
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
@@ -309,7 +312,6 @@ class SshReceiptUploader(
                 error
             )
         } finally {
-            reportProgress("上传流程退出；当前阶段=$stage")
             git?.close()
             factory.close()
             bundleFile?.delete()
