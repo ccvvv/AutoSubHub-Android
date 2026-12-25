@@ -2,8 +2,16 @@ package com.ccvvv.autosubhubclient.runtime
 
 import java.util.Locale
 
-/** Human-readable audit records routed through the existing MainActivity runtime log. */
+/** Human-readable audit records use MiB and MiB/s; core APIs still accept bits/second. */
 internal object NetworkQualityLogFormatter {
+    private const val BYTES_PER_MIB = 1024.0 * 1024.0
+
+    private fun mibPerSecondFromBitsPerSecond(value: Long): String =
+        String.format(Locale.US, "%.2f", value / 8.0 / BYTES_PER_MIB)
+
+    private fun mib(value: Long): String =
+        String.format(Locale.US, "%.2f", value / BYTES_PER_MIB)
+
     fun nodeResult(
         taskId: String,
         nodeId: String,
@@ -35,14 +43,14 @@ internal object NetworkQualityLogFormatter {
         appendLine("task_id=$taskId")
         appendLine("node_id=$nodeId")
         appendLine("node_name=$nodeName")
-        appendLine("download_limit_bps=$downloadLimitBps")
-        appendLine("upload_limit_bps=$uploadLimitBps")
-        appendLine("actual_download_bps=$downloadBps")
-        appendLine("actual_upload_bps=$uploadBps")
+        appendLine("download_limit_mib_s=${mibPerSecondFromBitsPerSecond(downloadLimitBps)}")
+        appendLine("upload_limit_mib_s=${mibPerSecondFromBitsPerSecond(uploadLimitBps)}")
+        appendLine("actual_download_mib_s=${mibPerSecondFromBitsPerSecond(downloadBps)}")
+        appendLine("actual_upload_mib_s=${mibPerSecondFromBitsPerSecond(uploadBps)}")
         appendLine("download_limited=$downloadLimited")
         appendLine("upload_limited=$uploadLimited")
-        appendLine("download_bytes=$downloadBytes")
-        appendLine("upload_bytes=$uploadBytes")
+        appendLine("download_mib=${mib(downloadBytes)}")
+        appendLine("upload_mib=${mib(uploadBytes)}")
         appendLine("download_limiter_wait_ms=$downloadWaitMs")
         appendLine("upload_limiter_wait_ms=$uploadWaitMs")
         appendLine("download_limiter_wait_count=$downloadWaitCount")
@@ -71,7 +79,7 @@ internal object NetworkQualityLogFormatter {
     ): String = buildString {
         appendLine("[NQ][R$round][SUMMARY]")
         appendLine("task_id=$taskId")
-        appendLine("limit_bps=$limitBps")
+        appendLine("download_limit_mib_s=${mibPerSecondFromBitsPerSecond(limitBps)}")
         appendLine("total=$total")
         appendLine("completed=$completed")
         appendLine("promoted=$promoted")
@@ -87,7 +95,7 @@ internal object NetworkQualityLogFormatter {
     fun roundStart(taskId: String, round: Int, workers: Int, limitBps: Long, nodeCount: Int): String =
         String.format(
             Locale.US,
-            "[NQ][R%d][START] task_id=%s workers=%d download_limit_bps=%d upload_limit_bps=%d nodes=%d",
-            round, taskId, workers, limitBps, limitBps, nodeCount
+            "[NQ][R%d][START] task_id=%s workers=%d download_limit_mib_s=%s upload_limit_mib_s=0.00 nodes=%d",
+            round, taskId, workers, mibPerSecondFromBitsPerSecond(limitBps), nodeCount
         )
 }
