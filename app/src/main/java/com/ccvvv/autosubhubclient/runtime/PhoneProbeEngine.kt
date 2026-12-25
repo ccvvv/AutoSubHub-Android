@@ -675,8 +675,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             } else {
                 names.forEach { name ->
                     val row = rowsById.getValue(ids.getValue(name))
-                    row.put("status", "tcp_passed")
-                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                    // Stage-only invocations must preserve the preceding stage status
+                    // supplied through priorRows; only seed rows without prior state.
+                    if (priorRows[ids.getValue(name)] == null) row.put("status", "tcp_passed")
+                    tcpResults[name]?.let { if (!row.has("tcp_check")) row.put("tcp_check", it) }
                 }
             }
             val tcpPassedNames = names.filter { name ->
@@ -847,7 +849,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val spec = NetworkQualityRoundPolicy.spec(round)
                     val eligibleNames = runtimeNames.filter { name ->
                         val status = rowsById.getValue(ids.getValue(name)).optString("status")
-                        if (round == 1) status == "streaming_passed"
+                        val isTarget = progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds
+                        isTarget && if (round == 1) status == "streaming_passed"
                         else status == "network_quality_promoted"
                     }
                     val roundTaskId = networkQualityTaskId ?: task
@@ -1441,7 +1444,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         .digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
-        private const val NETWORK_QUALITY_WORKERS = 2
+        private const val NETWORK_QUALITY_WORKERS = 6
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
