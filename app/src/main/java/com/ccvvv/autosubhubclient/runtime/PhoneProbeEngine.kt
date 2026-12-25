@@ -130,13 +130,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             try {
                 // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
+                var tcpStageCompleted = 0
                 batchRanges.forEachIndexed { batchIndex, indexes ->
                     val batchNumber = batchIndex + 1
                     val tcpFile = File(checkpointRoot, "tcp-batch-$batchNumber.json")
                     val savedTcp = if (tcpFile.isFile) runCatching { JSONArray(tcpFile.readText()) }.getOrNull() else null
                     if (savedTcp != null && savedTcp.length() == indexes.size) {
                         for (i in 0 until savedTcp.length()) { val row = savedTcp.getJSONObject(i); tcpRowsById[row.getString("node_id")] = row }
-                        onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复")
+                        tcpStageCompleted += indexes.size
+                        onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
                         return@forEachIndexed
                     }
                     val targetNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
@@ -168,6 +170,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val records = CandidateProxyValidator.parseAndMatch(String(batchBytes, Charsets.UTF_8), batchNames)
                     val endpoints = TcpPreflight.endpoints(records)
                     val tcpPool = Executors.newFixedThreadPool(minOf(tcpWorkers, targetNames.size))
+                    val tcpBatchCompleted = java.util.concurrent.atomic.AtomicInteger(0)
                     val tcpBatchRows = try {
                         targetNames.map { name ->
                             val queuedAt = System.nanoTime()
@@ -177,7 +180,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val endpoint = endpoints[name] ?: error("找不到节点 TCP 端点：" + name)
                             val result = TcpPreflight.test(endpoint)
                             val passed = result.status != "failed"
-                            JSONObject().put("node_id", node.getString("node_id")).put("status", if (passed) "tcp_passed" else "failed")
+                            val tcpRow = JSONObject().put("node_id", node.getString("node_id")).put("status", if (passed) "tcp_passed" else "failed")
                                 .put("failure_stage", if (passed) JSONObject.NULL else "tcp_preflight")
                                 .put("tcp_check", JSONObject().put("status", result.status).put("endpoint_applicable", endpoint.applicable)
                                     .put("endpoint_reason", endpoint.reason).put("elapsed_ms", result.elapsedMs)
@@ -189,6 +192,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     .put("attempt_count", result.attemptCount)
                                     .put("queue_wait_ms", queueWaitMs)
                                     .put("runtime_metrics", JSONObject(TcpPreflight.runtimeMetrics())))
+                            val done = tcpBatchCompleted.incrementAndGet()
+                            val stageDone = (tcpStageCompleted + done).coerceAtMost(allNodes.length())
+                            val percent = stageDone * 100 / allNodes.length()
+                            onProgress("正在测速:TCP / $name\\n第 $batchNumber/§{batchRanges.size} 批 · 批次进度 $done/§{indexes.size}\\n阶段累计 $stageDone/§{allNodes.length()}\\n＊－－－－－－－－－－ $percent%")
+                            tcpRow
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
                     val byId = tcpBatchRows.associateBy { it.getString("node_id") }
@@ -199,8 +207,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         ordered.put(row); tcpRowsById[id] = row
                     }
                     atomicWrite(tcpFile, ordered.toString().toByteArray(Charsets.UTF_8))
+                    tcpStageCompleted += indexes.size
                     batchCandidate.delete(); batchManifestFile.delete()
-                    onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批完成（" + indexes.size + " 个目标）")
+                    onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批完成；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
                 }
                 require(tcpRowsById.size == bundle.candidateCount) { "全局 TCP 阶段回执不完整：" + tcpRowsById.size + "/" + bundle.candidateCount }
                 checkpoint.put("completed_tcp_batches", JSONArray((1..batchRanges.size).toList()))
