@@ -21,8 +21,6 @@ import javax.net.ssl.SSLException
 import java.net.URL
 import android.util.Log
 import android.content.Context
-import android.os.Debug
-import android.os.SystemClock
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -55,6 +53,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val originalHash = sha256(bundle.candidateFile)
             memoryDiagnostics.mark("候选文件流式 SHA-256 完成", bundle.candidateCount)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
+            memoryDiagnostics.start(bundle.candidateCount)
             val manifestRoot = File(filesDir, "probe-manifest-work/$originalHash")
             val manifestStore = try {
                 StreamingManifestNodeStore.parse(bundle.manifestFile, manifestRoot) { count ->
@@ -66,9 +65,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 throw error
             }
             val allNodes = manifestStore
-            require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
+            if (allNodes.length() != bundle.candidateCount) {
+                allNodes.close()
+                manifestRoot.deleteRecursively()
+                memoryDiagnostics.finish("Manifest 节点数量不匹配", allNodes.length())
+                error("候选节点数量与 manifest 不一致")
+            }
             memoryDiagnostics.mark("Manifest 流式解析完成", allNodes.length())
-            memoryDiagnostics.start(bundle.candidateCount)
             val parseRoot = File(filesDir, "probe-parse-work/$originalHash")
             val proxyStore = try {
                 StreamingClashProxyStore.parse(bundle.candidateFile, parseRoot) { count ->
@@ -134,10 +137,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             batchWorkRoot = batchRoot
             val nodeIndexByName = allNodes.names.withIndex().associate { it.value to it.index }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
-            require(allNodes.nodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
             val dependencyByName = proxyStore.dependencyByName
             val manifestNames = allNodes.names
-            require(manifestNames.toSet() == proxyStore.orderedNames.toSet()) { "Manifest 与 YAML 节点身份集合不一致" }
+            require(manifestNames.all { proxyStore.containsName(it) }) { "Manifest 与 YAML 节点身份集合不一致" }
             memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyStore.orderedNames.size)
                 // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
