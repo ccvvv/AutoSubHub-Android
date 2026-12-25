@@ -582,7 +582,7 @@ class MainActivity : Activity() {
             probeStatus.text = message
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
-                ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\\s*阶段""").find(message)?.groupValues?.get(1)
+                ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\s*阶段""").find(message)?.groupValues?.get(1)
             val stageTitle = when (rawStage) {
                 "singbox_proxy" -> "实际代理测试"
                 "application" -> "应用站点验证（9 选 3）"
