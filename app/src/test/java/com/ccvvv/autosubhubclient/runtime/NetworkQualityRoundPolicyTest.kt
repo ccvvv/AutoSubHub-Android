@@ -10,7 +10,10 @@ class NetworkQualityRoundPolicyTest {
         assertEquals(6, NetworkQualityRoundPolicy.spec(1).workers)
         assertEquals(5_000_000L, NetworkQualityRoundPolicy.spec(1).downloadLimitBps)
         assertEquals(3, NetworkQualityRoundPolicy.spec(2).workers)
-        assertEquals(10_000_000L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps)
+        assertEquals(10_000_000L, NetworkQualityRoundPolicy.spec(2).downloadLimitBps)
+        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(1).uploadLimitBps)
+        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps)
+        assertEquals(1_024L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
         assertEquals(1, NetworkQualityRoundPolicy.spec(3).workers)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(3).downloadLimitBps)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
@@ -22,11 +25,18 @@ class NetworkQualityRoundPolicyTest {
         assertTrue(NetworkQualityRoundPolicy.decide(2, "measured", true, true).promote)
     }
 
-    @Test fun onlyWhenNeitherDirectionReachesTheLimitDoesTheNodeFinishEarly() {
+    @Test fun uploadSaturationNeverPromotes() {
+        val decision = NetworkQualityRoundPolicy.decide(1, "measured", false, true)
+        assertFalse(decision.promote)
+        assertTrue(decision.finished)
+        assertEquals("download_below_limit", decision.reason)
+    }
+
+    @Test fun onlyWhenDownloadDoesNotReachTheLimitDoesTheNodeFinishEarly() {
         val decision = NetworkQualityRoundPolicy.decide(1, "measured", false, false)
         assertFalse(decision.promote)
         assertTrue(decision.finished)
-        assertEquals("neither_direction_reached_limit", decision.reason)
+        assertEquals("download_below_limit", decision.reason)
     }
 
     @Test fun failedMeasurementNeverPromotes() {

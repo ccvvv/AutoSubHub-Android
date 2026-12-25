@@ -8,6 +8,7 @@ package com.ccvvv.autosubhubclient.runtime
 internal object NetworkQualityRoundPolicy {
     const val ROUND_1_LIMIT_BPS = 5_000_000L
     const val ROUND_2_LIMIT_BPS = 10_000_000L
+    const val UPLOAD_LIMIT_BPS = 1_024L
 
     data class RoundSpec(
         val round: Int,
@@ -23,9 +24,9 @@ internal object NetworkQualityRoundPolicy {
     )
 
     fun spec(round: Int): RoundSpec = when (round) {
-        1 -> RoundSpec(1, 6, ROUND_1_LIMIT_BPS, ROUND_1_LIMIT_BPS)
-        2 -> RoundSpec(2, 3, ROUND_2_LIMIT_BPS, ROUND_2_LIMIT_BPS)
-        3 -> RoundSpec(3, 1, 0L, 0L)
+        1 -> RoundSpec(1, 6, ROUND_1_LIMIT_BPS, UPLOAD_LIMIT_BPS)
+        2 -> RoundSpec(2, 3, ROUND_2_LIMIT_BPS, UPLOAD_LIMIT_BPS)
+        3 -> RoundSpec(3, 1, 0L, UPLOAD_LIMIT_BPS)
         else -> throw IllegalArgumentException("Network Quality 轮次无效：$round")
     }
 
@@ -33,7 +34,7 @@ internal object NetworkQualityRoundPolicy {
         round: Int,
         status: String,
         downloadLimited: Boolean,
-        uploadLimited: Boolean
+        @Suppress("UNUSED_PARAMETER") uploadLimited: Boolean
     ): Decision {
         require(round in 1..3) { "Network Quality 轮次无效：$round" }
         if (status != "measured") {
@@ -42,15 +43,10 @@ internal object NetworkQualityRoundPolicy {
         if (round == 3) {
             return Decision(promote = false, finished = true, reason = "final_round_completed")
         }
-        if (downloadLimited || uploadLimited) {
-            val reason = when {
-                downloadLimited && uploadLimited -> "download_and_upload_limit_reached"
-                downloadLimited -> "download_limit_reached"
-                else -> "upload_limit_reached"
-            }
-            return Decision(promote = true, finished = false, reason = reason)
+        if (downloadLimited) {
+            return Decision(promote = true, finished = false, reason = "download_limit_reached")
         }
-        return Decision(promote = false, finished = true, reason = "neither_direction_reached_limit")
+        return Decision(promote = false, finished = true, reason = "download_below_limit")
     }
 
     fun nextRound(round: Int): Int? = when (round) {
