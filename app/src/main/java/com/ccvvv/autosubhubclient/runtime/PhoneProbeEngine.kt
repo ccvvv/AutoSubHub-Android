@@ -255,7 +255,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         if (savedTargetSet == selectedIds && selectedIds.all { savedRowsById.containsKey(it) }) {
                             selectedIds.forEach { id -> stageRowsById[id] = savedRowsById.getValue(id) }
                             stageCompleted += indexes.size
-                            onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批从断点恢复；批次进度 ${indexes.size}/${indexes.size}；阶段累计 ${stageCompleted}/${stageIndexes.size}")
+                            onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批从断点恢复；批次进度 ${indexes.size}/${indexes.size}；阶段累计 ${stageCompleted}/${stageIndexes.size}；阶段累计 ${stageIndexes.size}/${stageIndexes.size}")
                             return@forEachIndexed
                         }
 
