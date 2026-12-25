@@ -627,8 +627,9 @@ class MainActivity : Activity() {
             } else if (batchCounts != null) {
                 val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
                 val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
-                probeBatchLabel.text = "当前批次：$done/$all"
-                val target = if (all > 0) done * 1000 / all else 0
+                val displayedDone = if (all > 0) maxOf(done, probeBatchProgress.progress * all / 1000) else done
+                probeBatchLabel.text = "当前批次：$displayedDone/$all"
+                val target = if (all > 0) displayedDone * 1000 / all else 0
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeBatchProgress.setProgress(target.coerceIn(0, 1000), true)
                 else probeBatchProgress.progress = target.coerceIn(0, 1000)
             }
@@ -646,10 +647,11 @@ class MainActivity : Activity() {
             } else if (batchCounts != null) {
                 val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
                 val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
-                val percent = if (all > 0) done * 100 / all else 100
+                val displayedDone = if (all > 0) maxOf(done, probeTotalProgress.progress * all / 1000) else done
+                val percent = if (all > 0) displayedDone * 100 / all else 100
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
                 else probeTotalProgress.progress = percent * 10
-                probeTotalLabel.text = "阶段累计：$done/$all · $percent%"
+                probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
             } else {
                 val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                 if (percent != null) {
