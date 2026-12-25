@@ -16,6 +16,7 @@ test -s "$ANDROID_HOME/licenses/android-sdk-license"
 test -s "$ANDROID_NDK_HOME/source.properties"
 
 echo "Building patched sing-box $TAG for Android ARM64"
+PYTHONPYCACHEPREFIX="$TMP/pycache" python3 -m py_compile "$ROOT/scripts/patch-sing-box-networkquality.py"
 git clone --filter=blob:none --depth 1 --branch "$TAG" https://github.com/SagerNet/sing-box.git "$TMP/sing-box"
 UPSTREAM_COMMIT="$(git -C "$TMP/sing-box" rev-parse HEAD)"
 python3 "$ROOT/scripts/patch-sing-box-networkquality.py" "$TMP/sing-box"
