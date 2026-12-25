@@ -40,6 +40,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         skipTcpPreflight: Boolean = false,
         tcpResults: Map<String, JSONObject> = emptyMap(),
         skipBatchWrapper: Boolean = false,
+        stageOnly: String? = null,
+        priorRows: Map<String, JSONObject> = emptyMap(),
         onProgress: (String) -> Unit = {}
     ): Outcome {
         require(workers in 1..20)
@@ -462,10 +464,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         .put("live_verified", false))
                     .put("status", "pending")
                     .put("stage_timings_ms", JSONObject())
-                if (skipTcpPreflight) {
-                    row.put("status", "tcp_passed")
-                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                priorRows[id]?.let { saved ->
+                    val keys = saved.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        row.put(key, saved.get(key))
+                    }
                 }
+                if (skipTcpPreflight) {
+                    if (priorRows[id] == null) row.put("status", "tcp_passed")
+                    tcpResults[name]?.let { if (!row.has("tcp_check")) row.put("tcp_check", it) }
+                }
+                if (row.optJSONObject("stage_timings_ms") == null) row.put("stage_timings_ms", JSONObject())
                 rowsById[id] = row
                 results.add(row)
             }
@@ -588,7 +598,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     tcpResults[name]?.let { row.put("tcp_check", it) }
                 }
             }
-            val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }
+            val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
+                setOf("tcp_passed", "singbox_passed", "application_passed", "streaming_passed", "passed") }
             if (tcpPassedNames.isNotEmpty()) {
                 val built = SingBoxBatchConfigBuilder.build(
                     tcpPassedNames.map { proxyMapsByName.getValue(it) },
@@ -611,7 +622,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val runtimeNames = tcpPassedNames.filter { builtConfig?.nodeTagsByName?.containsKey(it) == true }
 
             // Stage 2: prove a real request through the selected sing-box outbound.
-            runBatchStage(runtimeNames, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
+            if (stageOnly == null || stageOnly == "singbox_proxy") {
+            runBatchStage(runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "tcp_passed" }, "Sing-box实际代理", 20, 35, "singbox_proxy_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
                 val runtimeSelection = selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 row.put("runtime_selection", runtimeSelection)
@@ -621,8 +633,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 if (proxyCheck.optString("status") == "passed") row.put("status", "singbox_passed")
                 else row.put("status", "failed").put("failure_stage", "singbox_proxy")
             }
+            }
 
-            val singBoxPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "singbox_passed" }
+            val singBoxPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
+                setOf("singbox_passed", "application_passed", "streaming_passed", "passed") }
 
             // Stage 3: application checks; only sing-box request survivors enter this stage.
             val appTargets = linkedMapOf(
@@ -636,7 +650,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 "reddit" to "https://www.reddit.com/",
                 "x" to "https://x.com/"
             )
-            runBatchStage(singBoxPassedNames, "应用站点", 35, 55, "application_stage") { name, selector, proxy, row, stageTimes ->
+            if (stageOnly == null || stageOnly == "application") {
+            runBatchStage(singBoxPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "singbox_passed" }, "应用站点", 35, 55, "application_stage") { name, selector, proxy, row, stageTimes ->
                 val stageStart = System.nanoTime()
                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                 val apps = JSONObject()
@@ -656,11 +671,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 if (appGate == PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "application_passed")
                 else row.put("status", "failed").put("failure_stage", "application_checks")
             }
+            }
 
-            val applicationPassedNames = singBoxPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "application_passed" }
+            val applicationPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
+                setOf("application_passed", "streaming_passed", "passed") }
 
             // Stage 4: streaming checks; only application survivors enter this stage.
             val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, applicationPassedNames.size)
+            if (stageOnly == null || stageOnly == "streaming") {
             if (applicationPassedNames.isNotEmpty()) {
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
@@ -721,10 +739,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     }
                 } finally { stopExecutor(streamPool) }
             } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 75%")
+            }
 
-            val streamingPassedNames = applicationPassedNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed" }
+            val streamingPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
+                setOf("streaming_passed", "passed") }
 
             // Stage 5: official sing-box Network Quality gate, using the exact node outbound.
+            if (stageOnly == null || stageOnly == "network_quality") {
             if (streamingPassedNames.isNotEmpty()) {
                 val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, streamingPassedNames.size)
                 val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
@@ -749,6 +770,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     stopExecutor(qualityPool)
                 }
             } else onProgress("正在测速:无节点进入 Network Quality 阶段\n＊－－－－－－－－－－ 100%")
+            }
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
