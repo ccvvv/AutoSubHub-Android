@@ -126,7 +126,17 @@ class SshReceiptUploader(
                 require(git.repository.branch == RECEIPT_BRANCH) { "本地回执分支异常，已停止上传" }
                 require(git.status().call().isClean) { "本地回执工作目录有未提交修改，已停止上传" }
                 stage = "同步远端回执分支"
-                git.fetch().setRemote("origin").setTransportConfigCallback(callback).call()
+                // Do not rely on a possibly missing or stale remote.fetch configuration.
+                // Explicitly update only the authoritative receipt branch tracking ref.
+                git.fetch()
+                    .setRemote("origin")
+                    .setRefSpecs(
+                        org.eclipse.jgit.transport.RefSpec(
+                            "+refs/heads/$RECEIPT_BRANCH:refs/remotes/origin/$RECEIPT_BRANCH"
+                        )
+                    )
+                    .setTransportConfigCallback(callback)
+                    .call()
                 val remoteHead = git.repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
                     ?: error("远端回执分支不存在")
                 val localHead = git.repository.resolve(Constants.HEAD)
@@ -221,7 +231,17 @@ class SshReceiptUploader(
                 UploadDisposition.UPLOADED
             )
         } catch (error: Exception) {
-            throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
+            // Preserve the full causal chain in the user-visible log. JGit often wraps
+            // the actionable SSH/refspec error in TransportException.
+            val causeDetails = generateSequence(error as Throwable?) { it.cause }
+                .take(6)
+                .joinToString(" <- ") {
+                    "${it.javaClass.simpleName}: ${it.message.orEmpty()}"
+                }
+            throw IllegalStateException(
+                "SSH 上传失败阶段：$stage；异常链：$causeDetails",
+                error
+            )
         } finally {
             git?.close()
             factory.close()
