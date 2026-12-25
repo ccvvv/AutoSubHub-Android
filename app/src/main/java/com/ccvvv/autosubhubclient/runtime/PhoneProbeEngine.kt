@@ -77,8 +77,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             } catch (error: Throwable) {
                 memoryDiagnostics.finish("YAML 流式解析失败", 0)
                 parseRoot.deleteRecursively()
+                allNodes.close()
+                manifestRoot.deleteRecursively()
                 throw error
             }
+            var batchWorkRoot: File? = null
+            try {
             memoryDiagnostics.mark("YAML 流式解析完成", proxyStore.orderedNames.size)
             require(proxyStore.orderedNames.size == bundle.candidateCount) { "候选 YAML 节点数量与任务数量不一致" }
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
@@ -127,6 +131,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
+            batchWorkRoot = batchRoot
             val nodeIndexByName = allNodes.names.withIndex().associate { it.value to it.index }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
             require(allNodes.nodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
@@ -134,7 +139,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val manifestNames = allNodes.names
             require(manifestNames.toSet() == proxyStore.orderedNames.toSet()) { "Manifest 与 YAML 节点身份集合不一致" }
             memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyStore.orderedNames.size)
-            try {
                 // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
                 var tcpStageCompleted = 0
@@ -414,7 +418,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
             } finally {
-                batchRoot.deleteRecursively()
+                batchWorkRoot?.deleteRecursively()
                 proxyStore.close()
                 parseRoot.deleteRecursively()
                 allNodes.close()
