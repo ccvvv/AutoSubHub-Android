@@ -799,6 +799,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
                                         .put("status", "failed").put("failure_stage", "streaming")
                                 }
+                                val done = streamProgress.incrementAndGet()
+                                val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
+                                val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
+                                onProgress("正在测速:流媒体 / $name（异常结束）\\n批次进度 $progressDone/$streamTargetTotal\\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     }
