@@ -52,7 +52,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val memoryDiagnostics = ProbeMemoryDiagnostics { line -> onProgress(line) }
-            memoryDiagnostics.start(bundle.candidateCount)
             val originalHash = sha256(bundle.candidateFile)
             memoryDiagnostics.mark("候选文件流式 SHA-256 完成", bundle.candidateCount)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
@@ -60,13 +59,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val allNodes = manifest.getJSONArray("nodes")
             require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
             memoryDiagnostics.mark("Manifest JSON 解析完成", allNodes.length())
+            memoryDiagnostics.start(bundle.candidateCount)
             val parseRoot = File(filesDir, "probe-parse-work/$originalHash")
-            val proxyStore = StreamingClashProxyStore.parse(bundle.candidateFile, parseRoot) { count ->
-                if (count % 500 == 0) memoryDiagnostics.mark("YAML 事件解析并暂存", count)
+            val proxyStore = try {
+                StreamingClashProxyStore.parse(bundle.candidateFile, parseRoot) { count ->
+                    if (count % 500 == 0) memoryDiagnostics.mark("YAML 事件解析并暂存", count)
+                }
+            } catch (error: Throwable) {
+                memoryDiagnostics.finish("YAML 流式解析失败", 0)
+                parseRoot.deleteRecursively()
+                throw error
             }
             memoryDiagnostics.mark("YAML 流式解析完成", proxyStore.orderedNames.size)
             require(proxyStore.orderedNames.size == bundle.candidateCount) { "候选 YAML 节点数量与任务数量不一致" }
-            }
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
             val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
             val checkpointFile = File(checkpointRoot, "checkpoint.json")
