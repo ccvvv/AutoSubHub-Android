@@ -107,7 +107,7 @@ class SshReceiptUploader(
         var stage = "准备 Git 工作目录"
         try {
             bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
-            createReceiptBundle(bundleFile, receiptFile, candidateFile, manifestFile)
+            createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
             recordStage("流式压缩三份回执文件")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
