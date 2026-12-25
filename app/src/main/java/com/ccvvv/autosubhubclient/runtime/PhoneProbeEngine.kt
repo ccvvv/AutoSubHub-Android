@@ -323,13 +323,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 ?.substringAfterLast("_")?.toIntOrNull(),
                             networkQualityTaskId = task
                         ) { message ->
-                            val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
-                            val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
-                            val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
-                            val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
-                            onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
-                                "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
-                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            if (message.startsWith("[NQ]")) {
+                                // Keep complete structured audit records intact in the existing log.
+                                onProgress(message)
+                            } else {
+                                val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
+                                val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
+                                val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
+                                val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
+                                onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
+                                    "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
+                                    "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            }
                         }
                         val batchReceipt = JSONObject(outcome.receiptFile.readText())
                         val batchRows = batchReceipt.getJSONArray("results")
