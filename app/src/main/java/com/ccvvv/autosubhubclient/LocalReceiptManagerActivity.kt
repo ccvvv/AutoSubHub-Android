@@ -95,8 +95,11 @@ class LocalReceiptManagerActivity : Activity() {
                                 val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
                                     "${it.key}：${it.value}ms"
                                 }
-                                if (uploadResult.disposition == SshReceiptUploader.UploadDisposition.ALREADY_EXISTS) {
-                                    recordUploadLog("回执已存在，无需重复上传：${uploadResult.receiptId}\n远端提交：${uploadResult.commit}\n本次未执行 SSH push\n检查耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：请通过「核验 GitHub 状态」单独确认")
+                                if (uploadResult.disposition == SshReceiptUploader.UploadDisposition.ALREADY_PROCESSED) {
+                                    recordUploadLog("查重命中：云端已处理相同回执，跳过上传：${uploadResult.receiptId}\n回执 SHA-256：${uploadResult.commit}\n本次未执行 SSH push\n检查耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary")
+                                    Toast.makeText(this@LocalReceiptManagerActivity, "云端已处理相同回执，已跳过上传。", Toast.LENGTH_LONG).show()
+                                } else if (uploadResult.disposition == SshReceiptUploader.UploadDisposition.ALREADY_EXISTS) {
+                                    recordUploadLog("回执已存在于远端待处理队列，无需重复上传：${uploadResult.receiptId}\n远端提交：${uploadResult.commit}\n本次未执行 SSH push\n检查耗时：${uploadResult.totalMs}ms（${uploadResult.totalMs / 1000.0}s）\n$timingSummary\n云端处理状态：等待云端处理")
                                     Toast.makeText(
                                         this@LocalReceiptManagerActivity,
                                         "回执已存在，无需重复上传。未执行 SSH push。",

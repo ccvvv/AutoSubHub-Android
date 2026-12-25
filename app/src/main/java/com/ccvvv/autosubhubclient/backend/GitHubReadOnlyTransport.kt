@@ -212,6 +212,51 @@ class GitHubReadOnlyTransport(
         return CandidateSubscriptionBundle(candidateCommit, yamlFile, manifestFile, hash, yaml.size, count)
     }
 
+    /**
+     * Checks only the immutable processed ledger using a streaming file digest.
+     * This avoids loading a potentially large receipt.json into a ByteArray just to
+     * determine whether the exact raw file has already been processed.
+     */
+    fun inspectProcessedReceipt(receiptFile: File): RemoteReceiptStatus {
+        require(receiptFile.isFile) { "本地回执文件不存在" }
+        require(receiptFile.length() > 0L) { "本地回执为空" }
+        val digest = sha256FileStreaming(receiptFile)
+        val (owner, repository) = config.ownerAndRepository
+        val url = "https://raw.githubusercontent.com/$owner/$repository/${config.dataBranch}/receipts/processed/$digest.json"
+        val processed = requestOptional(url, GITHUB_RAW)
+        if (processed == null) {
+            return RemoteReceiptStatus(
+                "unverified", false, digest, null,
+                "No immutable processed record exists for this exact receipt SHA-256"
+            )
+        }
+        val record = JSONObject(String(processed, Charsets.UTF_8))
+        val verified = record.optInt("schema_version") == 1 &&
+            record.optString("status") == "processed" &&
+            record.optString("receipt_sha256").equals(digest, true)
+        return RemoteReceiptStatus(
+            if (verified) "processed" else "unverified",
+            verified,
+            digest,
+            record.optString("candidate_commit").takeIf { it.isNotBlank() },
+            if (verified) "GitHub durable processed record matches exact local receipt SHA"
+            else "Processed record does not match exact local receipt SHA"
+        )
+    }
+
+    private fun sha256FileStreaming(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        java.io.BufferedInputStream(java.io.FileInputStream(file), 64 * 1024).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun inspectLocalReceipt(receiptFile: File): RemoteReceiptStatus {
         require(receiptFile.isFile) { "本地回执文件不存在" }
         val localBytes = receiptFile.readBytes()
