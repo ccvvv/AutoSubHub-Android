@@ -743,6 +743,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (applicationPassedNames.isNotEmpty()) {
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
+                val streamTargetNames = applicationPassedNames.filter { progressTargetIds.isEmpty() || ids.getValue(it) in progressTargetIds }.toSet()
+                val streamTargetProgress = java.util.concurrent.atomic.AtomicInteger(0)
+                val streamTargetTotal = if (progressTargetIds.isEmpty()) applicationPassedNames.size else progressTargetIds.size
                 try {
                     applicationPassedNames.chunked(streamWorkers).forEach { batch ->
                         val streamJobs = batch.mapIndexed { worker, name ->
@@ -781,9 +784,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     else row.put("status", "failed").put("failure_stage", "streaming").put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
                                 }
                                 val done = streamProgress.incrementAndGet()
+                                val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n批次进度 $done/${applicationPassedNames.size}\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n批次进度 $progressDone/$streamTargetTotal\n＊－－－－－－－－－－ $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
