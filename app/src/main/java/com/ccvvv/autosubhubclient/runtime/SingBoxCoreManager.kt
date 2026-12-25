@@ -206,7 +206,7 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, downloadLimitBps: Long = 0L, uploadLimitBps: Long = 0L): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
@@ -222,7 +222,11 @@ class SingBoxCoreManager(
                 "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
-                "networkquality", "--max-runtime", maxRuntimeSeconds.toString()
+                "networkquality", "--max-runtime", maxRuntimeSeconds.toString(),
+                *buildList {
+                    if (downloadLimitBps > 0L) add("--download-limit-bps=" + downloadLimitBps)
+                    if (uploadLimitBps > 0L) add("--upload-limit-bps=" + uploadLimitBps)
+                }.toTypedArray()
             ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
             qualityProcess = started
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
