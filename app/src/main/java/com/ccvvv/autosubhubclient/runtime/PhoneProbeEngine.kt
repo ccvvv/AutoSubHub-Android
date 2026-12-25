@@ -195,7 +195,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val done = tcpBatchCompleted.incrementAndGet()
                             val stageDone = (tcpStageCompleted + done).coerceAtMost(allNodes.length())
                             val percent = stageDone * 100 / allNodes.length()
-                            onProgress("正在测速:TCP / $name\\n第 $batchNumber/§{batchRanges.size} 批 · 批次进度 $done/§{indexes.size}\\n阶段累计 $stageDone/§{allNodes.length()}\\n＊－－－－－－－－－－ $percent%")
+                            onProgress("正在测速:TCP / $name\n第 $batchNumber/${batchRanges.size} 批 · 批次进度 $done/${indexes.size}\n阶段累计 $stageDone/${allNodes.length()}\n＊－－－－－－－－－－ $percent%")
                             tcpRow
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
