@@ -577,6 +577,7 @@ class MainActivity : Activity() {
         ))
 
         var currentProgressStage: String? = null
+        var currentProgressBatch: String? = null
         fun updateProbeProgress(message: String) {
             probeStatus.text = message
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
@@ -593,6 +594,7 @@ class MainActivity : Activity() {
             if (!stageTitle.isNullOrBlank()) {
                 if (stageTitle != currentProgressStage) {
                     currentProgressStage = stageTitle
+                    currentProgressBatch = null
                     probeBatchProgress.progress = 0
                     probeTotalProgress.progress = 0
                     probeBatchLabel.text = "当前批次：准备开始"
@@ -606,11 +608,17 @@ class MainActivity : Activity() {
             if (batchMeta != null) {
                 val current = batchMeta.groupValues[1].toIntOrNull() ?: 0
                 val total = batchMeta.groupValues[2].toIntOrNull() ?: 0
+                val batchKey = "$current/$total"
+                if (batchKey != currentProgressBatch) {
+                    currentProgressBatch = batchKey
+                    probeBatchProgress.progress = 0
+                }
                 if (batchCounts != null) {
                     val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
                     val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
-                    probeBatchLabel.text = "第 $current/$total 批 · $done/$all"
-                    val target = if (all > 0) done * 1000 / all else 0
+                    val displayedDone = if (all > 0) maxOf(done, probeBatchProgress.progress * all / 1000) else done
+                    probeBatchLabel.text = "第 $current/$total 批 · $displayedDone/$all"
+                    val target = if (all > 0) displayedDone * 1000 / all else 0
                     if (android.os.Build.VERSION.SDK_INT >= 24) probeBatchProgress.setProgress(target.coerceIn(0, 1000), true)
                     else probeBatchProgress.progress = target.coerceIn(0, 1000)
                 } else {
@@ -629,8 +637,9 @@ class MainActivity : Activity() {
             if (stageCounts != null) {
                 val done = stageCounts.groupValues[1].toIntOrNull() ?: 0
                 val all = stageCounts.groupValues[2].toIntOrNull() ?: 0
-                val percent = if (all > 0) done * 100 / all else 100
-                probeTotalLabel.text = "阶段累计：$done/$all · $percent%"
+                val displayedDone = if (all > 0) maxOf(done, probeTotalProgress.progress * all / 1000) else done
+                val percent = if (all > 0) displayedDone * 100 / all else 100
+                probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
                 val target = percent * 10
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
                 else probeTotalProgress.progress = target
