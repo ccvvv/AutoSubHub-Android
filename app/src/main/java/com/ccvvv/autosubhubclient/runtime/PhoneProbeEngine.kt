@@ -640,8 +640,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     tcpResults[name]?.let { row.put("tcp_check", it) }
                 }
             }
-            val tcpPassedNames = names.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
-                setOf("tcp_passed", "singbox_passed", "application_passed", "streaming_passed", "passed") }
+            val tcpPassedNames = names.filter { name ->
+                val row = rowsById.getValue(ids.getValue(name))
+                row.optJSONObject("tcp_check")?.optString("status") != "failed"
+            }
             if (tcpPassedNames.isNotEmpty()) {
                 val built = SingBoxBatchConfigBuilder.build(
                     tcpPassedNames.map { proxyMapsByName.getValue(it) },
