@@ -170,7 +170,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     batchCandidate.writeBytes(batchBytes)
                     val batchManifest = allNodes.subsetManifest(includedIndexes.sorted())
                     batchManifestFile.writeText(batchManifest.toString())
-                    val batchNames = (0 until subsetNodes.length()).map { subsetNodes.getJSONObject(it).getString("name").trim() }
+                    val batchNames = includedIndexes.sorted().map { allNodes.nodeName(it) }
                     val records = CandidateProxyValidator.parseAndMatch(String(batchBytes, Charsets.UTF_8), batchNames)
                     val endpoints = TcpPreflight.endpoints(records)
                     val tcpPool = Executors.newFixedThreadPool(minOf(tcpWorkers, targetNames.size))
