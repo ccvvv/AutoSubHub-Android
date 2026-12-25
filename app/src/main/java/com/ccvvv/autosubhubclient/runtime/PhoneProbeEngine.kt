@@ -50,7 +50,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, NetworkQualityRoundPolicy.spec(1).workers)
-        if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
+        if (NetworkQualityBatchPlan.shouldBatch(bundle.candidateCount, BATCH_SIZE) && !skipBatchWrapper) {
             val originalBytes = bundle.candidateFile.readBytes()
             val originalHash = sha256(originalBytes)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
@@ -75,7 +75,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     "候选 YAML 节点名称为空或规范化后重复：$canonicalName"
                 }
             }
-            val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
+            val batchRanges = NetworkQualityBatchPlan.chunks((0 until allNodes.length()).toList(), BATCH_SIZE)
             val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
             val checkpointFile = File(checkpointRoot, "checkpoint.json")
             val existingCheckpoint = if (checkpointFile.isFile) {
@@ -235,7 +235,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val id = allNodes.getJSONObject(index).getString("node_id")
                         stageRowsById[id]?.optString("status") == requiredStatus
                     }
-                    val stageRanges = stageIndexes.chunked(BATCH_SIZE)
+                    val stageRanges = NetworkQualityBatchPlan.chunks(stageIndexes, BATCH_SIZE)
                     onProgress("阶段开始：${stageKey}；待测 ${stageIndexes.size} 个节点，分为 ${stageRanges.size} 批")
                     var stageCompleted = 0
                     val stageStarted = System.nanoTime()
@@ -940,11 +940,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val promoted = eligibleNames.count { rowsById.getValue(ids.getValue(it)).optString("status") == "network_quality_promoted" }
                     val failed = eligibleNames.count { rowsById.getValue(ids.getValue(it)).optString("status") in setOf("failed", "test_error") }
                     val finished = eligibleNames.size - promoted - failed
-                    onProgress(NetworkQualityLogFormatter.roundSummary(
-                        roundTaskId, round, spec.downloadLimitBps, eligibleNames.size,
-                        eligibleNames.size, promoted, finished, failed, roundElapsed))
-                    onProgress(NetworkQualityLogFormatter.globalBarrier(
-                        roundTaskId, round, eligibleNames.size, eligibleNames.size))
+                    // For >1000-node tasks, each inner run is only one batch.
+                    // The outer scheduler emits the single authoritative global summary/barrier.
+                    if (networkQualityRound == null) {
+                        onProgress(NetworkQualityLogFormatter.roundSummary(
+                            roundTaskId, round, spec.downloadLimitBps, eligibleNames.size,
+                            eligibleNames.size, promoted, finished, failed, roundElapsed))
+                        onProgress(NetworkQualityLogFormatter.globalBarrier(
+                            roundTaskId, round, eligibleNames.size, eligibleNames.size))
+                    }
                 }
             } else onProgress("正在测速:无节点进入 Network Quality 阶段\n阶段进度 100%")
             }
