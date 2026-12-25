@@ -243,7 +243,31 @@ class SingBoxCoreManager(
                 ?.removePrefix("sing-box version ")?.trim()
                 ?: error("无法从实际执行的 sing-box 二进制识别版本")
             val binaryDigest = sha256(binary)
-            return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            val parsed = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+
+            // Fail closed: a capped round must never infer "not saturated" from
+            // missing, disabled, or mismatched limiter telemetry.
+            fun verifyLimiter(direction: String, expectedLimitBps: Long) {
+                val stats = parsed.optJSONObject(direction + "_limiter")
+                    ?: error("Network Quality 缺少 ${direction} limiter 统计")
+                val enabled = stats.optBoolean("enabled", false)
+                if (expectedLimitBps > 0L) {
+                    check(enabled) { "Network Quality ${direction} 限速器未启用，拒绝判定晋级" }
+                    check(stats.optLong("limit_bps", -1L) == expectedLimitBps) {
+                        "Network Quality ${direction} 限速值与本轮配额不一致"
+                    }
+                    check(stats.has("bytes") && stats.has("wait_ms") &&
+                        stats.has("wait_count") && stats.has("samples") &&
+                        stats.has("elapsed_ms") && stats.has("saturated")) {
+                        "Network Quality ${direction} limiter 统计字段不完整，拒绝判定晋级"
+                    }
+                } else {
+                    check(!enabled) { "Network Quality 最终轮意外启用了 ${direction} 限速器" }
+                }
+            }
+            verifyLimiter("download", downloadLimitBps)
+            verifyLimiter("upload", uploadLimitBps)
+            return parsed
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
