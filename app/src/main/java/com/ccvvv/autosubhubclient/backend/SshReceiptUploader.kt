@@ -18,6 +18,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -317,6 +318,7 @@ private fun sha256File(file: File): ByteArray {
 /** Build a ZIP on disk using bounded streaming; no receipt file is loaded into memory. */
 private fun createReceiptBundle(destination: File, receipt: File, candidate: File, manifest: File) {
     ZipOutputStream(BufferedOutputStream(FileOutputStream(destination), STREAM_BUFFER_SIZE)).use { zip ->
+        zip.setLevel(Deflater.BEST_SPEED)
         listOf("receipt.json" to receipt, "candidate.yaml" to candidate, "manifest.json" to manifest).forEach { (entryName, source) ->
             require(source.isFile) { "回执文件不存在：${source.name}" }
             zip.putNextEntry(ZipEntry(entryName))
