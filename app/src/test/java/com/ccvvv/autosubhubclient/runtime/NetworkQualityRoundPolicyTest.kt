@@ -16,12 +16,11 @@ class NetworkQualityRoundPolicyTest {
         assertEquals(1_024L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
         assertEquals(1, NetworkQualityRoundPolicy.spec(3).workers)
         assertEquals(0L, NetworkQualityRoundPolicy.spec(3).downloadLimitBps)
-        assertEquals(0L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps)
     }
 
-    @Test fun eitherDirectionReachingTheLimitPromotes() {
+    @Test fun onlyDownloadLimitReachingPromotes() {
         assertTrue(NetworkQualityRoundPolicy.decide(1, "measured", true, false).promote)
-        assertTrue(NetworkQualityRoundPolicy.decide(1, "measured", false, true).promote)
+        assertFalse(NetworkQualityRoundPolicy.decide(1, "measured", false, true).promote)
         assertTrue(NetworkQualityRoundPolicy.decide(2, "measured", true, true).promote)
     }
 
