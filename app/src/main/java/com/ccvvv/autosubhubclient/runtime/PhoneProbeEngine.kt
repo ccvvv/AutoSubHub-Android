@@ -951,7 +951,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     }
                 }
             } else onProgress("正在测速:无节点进入 Network Quality 阶段\n阶段进度 100%")
-            }
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
