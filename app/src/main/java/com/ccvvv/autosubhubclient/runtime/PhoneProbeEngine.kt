@@ -139,7 +139,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     if (savedTcp != null && savedTcp.length() == indexes.size) {
                         for (i in 0 until savedTcp.length()) { val row = savedTcp.getJSONObject(i); tcpRowsById[row.getString("node_id")] = row }
                         tcpStageCompleted += indexes.size
-                        onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
+                        onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复；批次进度 " + indexes.size + "/" + indexes.size + "；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
                         return@forEachIndexed
                     }
                     val targetNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
@@ -210,7 +210,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     atomicWrite(tcpFile, ordered.toString().toByteArray(Charsets.UTF_8))
                     tcpStageCompleted += indexes.size
                     batchCandidate.delete(); batchManifestFile.delete()
-                    onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批完成；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
+                    onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批完成；批次进度 " + indexes.size + "/" + indexes.size + "；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
                 }
                 require(tcpRowsById.size == bundle.candidateCount) { "全局 TCP 阶段回执不完整：" + tcpRowsById.size + "/" + bundle.candidateCount }
                 checkpoint.put("completed_tcp_batches", JSONArray((1..batchRanges.size).toList()))
