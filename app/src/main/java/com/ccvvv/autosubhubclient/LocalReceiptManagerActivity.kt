@@ -22,6 +22,19 @@ class LocalReceiptManagerActivity : Activity() {
     private lateinit var list: LinearLayout
     private var pendingExportDir: File? = null
     private val uploadLogs = StringBuilder()
+    private val uploadDiagnosticFile get() = File(filesDir, "receipt-upload-diagnostic.log")
+    private val diagnosticView by lazy {
+        TextView(this).apply {
+            textSize = 12f
+            setPadding(0, 12, 0, 12)
+        }
+    }
+
+    private fun appendPersistentDiagnostic(message: String) {
+        synchronized(uploadDiagnosticLock) {
+            uploadDiagnosticFile.appendText("${System.currentTimeMillis()} $message\n", Charsets.UTF_8)
+        }
+    }
 
     private fun recordUploadLog(message: String) {
         uploadLogs.append(message).append('\n')
@@ -37,6 +50,15 @@ class LocalReceiptManagerActivity : Activity() {
             textSize = 14f
         })
         root.addView(Button(this).apply { text = "刷新列表"; setOnClickListener { render() } })
+        root.addView(Button(this).apply {
+            text = "查看上次上传诊断"
+            setOnClickListener {
+                diagnosticView.text = if (uploadDiagnosticFile.isFile) {
+                    uploadDiagnosticFile.readText(Charsets.UTF_8).takeLast(20000)
+                } else "暂无持久化上传诊断记录。"
+            }
+        })
+        root.addView(diagnosticView)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -90,7 +112,9 @@ class LocalReceiptManagerActivity : Activity() {
                         try {
                             val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
                                 .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
-                            val uploadResult = SshReceiptUploader(config, filesDir).upload(receipt)
+                            val uploadResult = SshReceiptUploader(config, filesDir) { message ->
+                                appendPersistentDiagnostic(message)
+                            }.upload(receipt)
                             runOnUiThread {
                                 val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
                                     "${it.key}：${it.value}ms"
@@ -189,11 +213,14 @@ class LocalReceiptManagerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        executor.shutdownNow()
+        // Do not interrupt an in-flight SSH push merely because this screen is destroyed.
+        // This is not an automatic retry/resume mechanism; the current operation is allowed to finish.
+        executor.shutdown()
         super.onDestroy()
     }
 
     companion object {
         private const val REQUEST_EXPORT_RECEIPT = 4107
+        private val uploadDiagnosticLock = Any()
     }
 }
