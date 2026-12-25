@@ -541,6 +541,18 @@ class MainActivity : Activity() {
         }
         root.addView(probeStatus)
 
+        val probeNodeLabel = TextView(this).apply {
+            text = "当前节点：—"
+            textSize = 13f
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+            setPadding(0, padding / 4, 0, padding / 4)
+        }
+        root.addView(probeNodeLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (28 * resources.displayMetrics.density).toInt()
+        ))
+
         val probeStageLabel = TextView(this).apply {
             text = "等待测速任务"
             textSize = 15f
@@ -579,7 +591,14 @@ class MainActivity : Activity() {
         var currentProgressStage: String? = null
         var currentProgressBatch: String? = null
         fun updateProbeProgress(message: String) {
-            probeStatus.text = message
+            val progressLines = message.lines()
+            val currentLine = progressLines.firstOrNull().orEmpty()
+            val currentNode = currentLine.substringAfter("正在测速:", currentLine)
+                .substringAfter(" / ", currentLine.substringAfter("正在测速:", currentLine))
+                .substringBefore("（").trim()
+            probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
+            probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
+                .ifBlank { "测速正在进行…" }
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\s*阶段""").find(message)?.groupValues?.get(1)
