@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import android.text.InputType
@@ -539,6 +540,70 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。严格分阶段执行：① TCP 预检测；② Sing-box 实际代理验证；③ 应用站点（9 个，至少 3 个通过）；④ 流媒体（6 项，至少 1 项通过）；⑤ 官方 sing-box Network Quality 检测（最后执行，测量延迟、下载/上传容量及响应能力）。每阶段只测试上一阶段通过的节点。应用站点、流媒体、Network Quality 为三个独立阶段。"
         }
         root.addView(probeStatus)
+
+        val probeStageLabel = TextView(this).apply {
+            text = "等待测速任务"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, padding / 3, 0, padding / 4)
+        }
+        val probeBatchLabel = TextView(this).apply {
+            text = "当前批次：—"
+            textSize = 12f
+        }
+        val probeBatchProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = false
+            progressDrawable = progressDrawable?.mutate()
+        }
+        val probeTotalLabel = TextView(this).apply {
+            text = "阶段累计：等待开始"
+            textSize = 12f
+            setPadding(0, padding / 4, 0, padding / 4)
+        }
+        val probeTotalProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = false
+        }
+        root.addView(probeStageLabel)
+        root.addView(probeBatchLabel)
+        root.addView(probeBatchProgress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (10 * resources.displayMetrics.density).toInt()
+        ))
+        root.addView(probeTotalLabel)
+        root.addView(probeTotalProgress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (12 * resources.displayMetrics.density).toInt()
+        ))
+
+        fun updateProbeProgress(message: String) {
+            probeStatus.text = message
+            val stage = Regex("""正在测速[:：]([^/\\n]+)""").find(message)?.groupValues?.get(1)?.trim()
+                ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)阶段""").find(message)?.groupValues?.get(1)
+            if (!stage.isNullOrBlank()) probeStageLabel.text = stage
+            val percent = Regex("""(\\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+            if (percent != null) {
+                val target = percent * 10
+                if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
+                else probeTotalProgress.progress = target
+                probeTotalLabel.text = "阶段进度：$percent%"
+            }
+            val batch = Regex("""第\\s*(\\d+)\\s*/\\s*(\\d+)\\s*批""").find(message)
+            if (batch != null) {
+                val current = batch.groupValues[1].toIntOrNull() ?: 0
+                val total = batch.groupValues[2].toIntOrNull() ?: 0
+                probeBatchLabel.text = "当前批次：第 $current / $total 批"
+            }
+            val counts = Regex("""(\\d+)\\s*/\\s*(\\d+)""").find(message)
+            if (counts != null && message.contains("批次进度")) {
+                val done = counts.groupValues[1].toIntOrNull() ?: 0
+                val all = counts.groupValues[2].toIntOrNull() ?: 0
+                probeBatchLabel.text = "当前批次：$done / $all"
+                probeBatchProgress.progress = if (all > 0) (done * 1000 / all).coerceIn(0, 1000) else 0
+            }
+        }
+
         val resetProbeButton = Button(this).apply {
             text = "初始化测速环境"
             setOnClickListener {
@@ -627,7 +692,7 @@ class MainActivity : Activity() {
                             val shouldDisplay = true
                             if (shouldDisplay) {
                                 runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                    if (!isFinishing && !isDestroyed) updateProbeProgress(progress)
                                 }
                             }
                         }
