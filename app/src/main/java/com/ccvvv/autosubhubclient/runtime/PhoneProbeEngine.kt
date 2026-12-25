@@ -528,7 +528,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
                                 val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n批次进度 $done/${stageNames.size}\n＊－－－－－－－－－－ $percent%")
                             }
                         }
                     })
