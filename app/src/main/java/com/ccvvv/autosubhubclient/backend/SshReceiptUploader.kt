@@ -32,7 +32,7 @@ class SshReceiptUploader(
     private val config: BackendConfig,
     private val filesDir: File
 ) {
-    enum class UploadDisposition { UPLOADED, ALREADY_EXISTS }
+    enum class UploadDisposition { UPLOADED, ALREADY_EXISTS, ALREADY_PROCESSED }
 
     data class UploadResult(
         val commit: String,
@@ -63,6 +63,20 @@ class SshReceiptUploader(
         // Full schema/hash/node validation remains in finalize_phone_receipt.py.
         val receiptId = readReceiptTaskId(receiptFile)
             ?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+
+        // The backend uses the SHA-256 of the exact raw receipt.json bytes as its
+        // immutable processed-ledger key. Check it before connecting to the SSH branch.
+        val duplicateCheckStartedAt = System.nanoTime()
+        val priorStatus = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptFile)
+        stageTimings["检查云端已处理回执"] =
+            (System.nanoTime() - duplicateCheckStartedAt) / 1_000_000L
+        if (priorStatus.status == "processed" && priorStatus.verified) {
+            return UploadResult(
+                priorStatus.receiptSha256, receiptId, 0, stageTimings.toMap(),
+                (System.nanoTime() - totalStartedAt) / 1_000_000L,
+                UploadDisposition.ALREADY_PROCESSED
+            )
+        }
 
         val (owner, repoName) = config.ownerAndRepository
         val sshDir = File(filesDir, "ssh").apply { check(isDirectory || mkdirs()) }
@@ -125,9 +139,10 @@ class SshReceiptUploader(
                 git = Git.open(work)
                 require(git.repository.branch == RECEIPT_BRANCH) { "本地回执分支异常，已停止上传" }
                 require(git.status().call().isClean) { "本地回执工作目录有未提交修改，已停止上传" }
-                stage = "同步远端回执分支"
-                // Do not rely on a possibly missing or stale remote.fetch configuration.
-                // Explicitly update only the authoritative receipt branch tracking ref.
+                stage = "同步远端回执分支（准备本地覆盖）"
+                // The standalone receipt files under the task directory remain authoritative.
+                // Reset only this local Git worktree to the current remote tip; no remote
+                // backup ref/archive is created, and the phone's receipt files are untouched.
                 git.fetch()
                     .setRemote("origin")
                     .setRefSpecs(
@@ -135,37 +150,13 @@ class SshReceiptUploader(
                             "+refs/heads/$RECEIPT_BRANCH:refs/remotes/origin/$RECEIPT_BRANCH"
                         )
                     )
-                    // The working copy was originally cloned with depth=1. Fetch the
-                    // complete reachable history before ancestry checks; otherwise a
-                    // normal remote advance can look like unrelated history.
-                    .setUnshallow(true)
                     .setTransportConfigCallback(callback)
                     .call()
                 val remoteHead = git.repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
                     ?: error("远端回执分支不存在")
-                val localHead = git.repository.resolve(Constants.HEAD)
-                    ?: error("本地回执分支没有提交")
-                val (remoteIsAncestor, localIsAncestor) =
-                    org.eclipse.jgit.revwalk.RevWalk(git.repository).use { walk ->
-                        val remoteCommit = walk.parseCommit(remoteHead)
-                        val localCommit = walk.parseCommit(localHead)
-                        walk.isMergedInto(remoteCommit, localCommit) to
-                            walk.isMergedInto(localCommit, remoteCommit)
-                    }
-                when {
-                    remoteIsAncestor -> {
-                        // Local HEAD is equal to or ahead of the remote. Keep the
-                        // phone-side commit intact; it may still be waiting to push.
-                    }
-                    localIsAncestor -> {
-                        // Remote is a genuine descendant (for example, cloud cleanup
-                        // after processing). Fast-forward only; never rewrite remote.
-                        git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD)
-                            .setRef(remoteHead.name).call()
-                    }
-                    else -> error("手机与云端回执分支存在真实分歧，已保留手机本地提交并停止上传")
-                }
-                recordStage("解除浅克隆并安全同步回执分支")
+                git.reset().setMode(org.eclipse.jgit.api.ResetCommand.ResetType.HARD)
+                    .setRef(remoteHead.name).call()
+                recordStage("同步远端分支并准备本地覆盖")
             }
             val repository = git.repository
             val receiptPath = File(work, "receipts/latest.json")
@@ -184,33 +175,16 @@ class SshReceiptUploader(
                 filesHaveSameContent(manifestPath, manifestFile)
             val same = sameBundle || sameLegacy
             val remoteHead = repository.resolve("refs/remotes/origin/$RECEIPT_BRANCH")
-            val localHead = repository.resolve(Constants.HEAD)
-            require(localHead == remoteHead || same) {
-                "本地存在尚未推送的回执，请先重试该回执"
-            }
-            if (same && localHead == remoteHead) {
-                val existingCommit = remoteHead?.name ?: error("无法读取远端回执提交")
+                ?: error("远端回执分支不存在")
+            if (same) {
                 val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
                 return UploadResult(
-                    existingCommit, receiptId, 0, stageTimings.toMap(), totalMs,
+                    remoteHead.name, receiptId, 0, stageTimings.toMap(), totalMs,
                     UploadDisposition.ALREADY_EXISTS
                 )
             }
-            if (remoteExisting && !same) {
-                require(bundlePath.isFile || (receiptPath.isFile && candidatePath.isFile && manifestPath.isFile)) {
-                    "回执分支存在不完整文件，请先检查"
-                }
-                val statusReceipt = if (bundlePath.isFile) extractBundleReceiptForStatus(bundlePath, taskDir) else null
-                try {
-                    val previousReceipt = statusReceipt ?: receiptPath
-                    val status = GitHubReadOnlyTransport(config).inspectLocalReceipt(previousReceipt)
-                    require(status.status == "processed" && status.verified) {
-                        "上一份回执尚未确认云端处理，暂不覆盖"
-                    }
-                } finally {
-                    statusReceipt?.delete()
-                }
-            }
+            // A different pending payload is intentionally replaceable. The immutable
+            // processed ledger above, not the current single-slot queue, decides duplicates.
             if (!same) {
                 copyFileStreaming(bundleFile!!, bundlePath)
                 stage = "写入并暂存 ZIP 回执包"
@@ -223,8 +197,18 @@ class SshReceiptUploader(
             }
             var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
+                // Recheck the immutable processed ledger immediately before the ref update.
+                val finalDuplicateCheck = GitHubReadOnlyTransport(config).inspectLocalReceipt(receiptFile)
+                if (finalDuplicateCheck.status == "processed" && finalDuplicateCheck.verified) {
+                    return UploadResult(
+                        finalDuplicateCheck.receiptSha256, receiptId, 0, stageTimings.toMap(),
+                        (System.nanoTime() - totalStartedAt) / 1_000_000L,
+                        UploadDisposition.ALREADY_PROCESSED
+                    )
+                }
                 val pushResults = git.push().setRemote("origin")
-                    .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
+                    // '+' force-updates this exact branch only; no other ref is included.
+                    .setRefSpecs(org.eclipse.jgit.transport.RefSpec("+refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
                     .setTransportConfigCallback { transport ->
                         if (transport is SshTransport) transport.sshSessionFactory = factory
                     }.call()
