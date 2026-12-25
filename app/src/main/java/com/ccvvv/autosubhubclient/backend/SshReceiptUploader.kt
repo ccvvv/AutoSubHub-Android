@@ -103,10 +103,11 @@ class SshReceiptUploader(
         // A single app-private working copy survives uploads and app restarts.
         val work = File(filesDir, "probe-receipts-work")
         var git: Git? = null
+        var bundleFile: File? = null
         var stage = "准备 Git 工作目录"
         try {
-            var bundleFile: File? = File.createTempFile("receipt-bundle-", ".zip", taskDir)
-            createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
+            bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
+            createReceiptBundle(bundleFile, receiptFile, candidateFile, manifestFile)
             recordStage("流式压缩三份回执文件")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
