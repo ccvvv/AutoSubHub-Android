@@ -105,7 +105,7 @@ class StreamingClashProxyStoreTest {
     }
 
     private fun withTempDir(block: (File) -> Unit) {
-        val dir = createTempDir(prefix = "streaming-proxy-store-test-")
+        val dir = java.nio.file.Files.createTempDirectory("streaming-proxy-store-test-").toFile()
         try {
             block(dir)
         } finally {
