@@ -127,7 +127,7 @@ internal class StreamingClashProxyStore private constructor(
                 val explicitTag = event.tag
                 val tag = if (!explicitTag.isNullOrBlank() && explicitTag != "!") Tag(explicitTag)
                     else resolver.resolve(NodeId.scalar, event.value, event.implicit.canOmitTagInPlainScalar())
-                if (tag == Tag.MERGE || tag == Tag.VALUE) return event.value
+                if (tag == Tag.MERGE) return event.value
                 val node = ScalarNode(tag, event.value, event.startMark, event.endMark,
                     event.scalarStyle ?: DumperOptions.ScalarStyle.PLAIN)
                 val constructor = yamlConstructors[tag] ?: yamlConstructors[null]
