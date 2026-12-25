@@ -645,10 +645,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
     
             } else {
+                // This invocation is executing one later stage of the global pipeline.
+                // Preserve the prior gate status (singbox_passed/application_passed/
+                // streaming_passed/passed); resetting it to tcp_passed prevents the
+                // next stage's survivor filter from seeing these nodes.
                 names.forEach { name ->
-                    val row = rowsById.getValue(ids.getValue(name))
-                    row.put("status", "tcp_passed")
-                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                    val id = ids.getValue(name)
+                    val row = rowsById.getValue(id)
+                    row.put("status", PhoneProbeStagePolicy.statusAfterSkippedTcp(
+                        row.optString("status", "pending"),
+                        priorRows.containsKey(id)
+                    ))
+                    tcpResults[name]?.let { if (!row.has("tcp_check")) row.put("tcp_check", it) }
                 }
             }
             val tcpPassedNames = names.filter { name ->
