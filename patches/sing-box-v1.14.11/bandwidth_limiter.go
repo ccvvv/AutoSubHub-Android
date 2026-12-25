@@ -30,7 +30,8 @@ type LimiterStats struct {
 type bandwidthLimiter struct {
 	limitBPS  int64
 	limiter   *rate.Limiter
-	started   time.Time
+	firstSampleNS atomic.Int64
+	lastSampleNS  atomic.Int64
 	bytes     atomic.Int64
 	waitNS    atomic.Int64
 	waitCount         atomic.Int64
@@ -46,7 +47,6 @@ func newBandwidthLimiter(limitBPS int64) *bandwidthLimiter {
 	return &bandwidthLimiter{
 		limitBPS: limitBPS,
 		limiter:  rate.NewLimiter(bytesPerSecond, limiterChunkBytes),
-		started:  time.Now(),
 	}
 }
 
@@ -65,6 +65,16 @@ func (l *bandwidthLimiter) wait(ctx context.Context, size int) error {
 		l.waitCount.Add(1)
 	}
 	l.samples.Add(1)
+	if err == nil {
+		now := time.Now().UnixNano()
+		l.firstSampleNS.CompareAndSwap(0, now)
+		for previous := l.lastSampleNS.Load(); now > previous; previous = l.lastSampleNS.Load() {
+			if l.lastSampleNS.CompareAndSwap(previous, now) {
+				break
+			}
+		}
+	}
+	// Token balance is diagnostic telemetry only; it is not saturation proof.
 	if l.limiter.Tokens() <= float64(limiterChunkBytes)/4 {
 		l.saturationSamples.Add(1)
 	}
@@ -81,7 +91,12 @@ func (l *bandwidthLimiter) snapshot() LimiterStats {
 	if l == nil {
 		return LimiterStats{}
 	}
-	elapsed := time.Since(l.started)
+	elapsed := time.Duration(0)
+	firstSample := l.firstSampleNS.Load()
+	lastSample := l.lastSampleNS.Load()
+	if firstSample > 0 && lastSample >= firstSample {
+		elapsed = time.Duration(lastSample - firstSample)
+	}
 	wait := time.Duration(l.waitNS.Load())
 	samples := l.samples.Load()
 	saturationSamples := l.saturationSamples.Load()
@@ -94,9 +109,19 @@ func (l *bandwidthLimiter) snapshot() LimiterStats {
 		Samples:           samples,
 		SaturationSamples: saturationSamples,
 		ElapsedMs:         elapsed.Milliseconds(),
-		Saturated: (samples >= 10 && saturationSamples*100 >= samples*70) ||
-			(wait >= 250*time.Millisecond && wait >= elapsed/10),
+		Saturated: limiterSaturated(l.limitBPS, l.bytes.Load(), elapsed, samples),
 	}
+}
+
+// limiterSaturated requires a sustained transfer window and delivered payload
+// close to the configured cap. Token-bucket balance alone is not evidence:
+// it can be low during bursts even when the network is slower than the limit.
+func limiterSaturated(limitBPS, transferredBytes int64, active time.Duration, samples int64) bool {
+	if limitBPS <= 0 || transferredBytes <= 0 || samples < 10 || active < time.Second {
+		return false
+	}
+	observedBPS := float64(transferredBytes) * 8 / active.Seconds()
+	return observedBPS >= float64(limitBPS)*0.90
 }
 
 type limitedConn struct {
