@@ -53,32 +53,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val memoryDiagnostics = ProbeMemoryDiagnostics { line -> onProgress(line) }
             memoryDiagnostics.start(bundle.candidateCount)
-            val originalBytes = bundle.candidateFile.readBytes()
-            val originalHash = sha256(originalBytes)
-            memoryDiagnostics.mark("候选文件读取与 SHA-256 完成", bundle.candidateCount)
+            val originalHash = sha256(bundle.candidateFile)
+            memoryDiagnostics.mark("候选文件流式 SHA-256 完成", bundle.candidateCount)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
             val manifest = JSONObject(bundle.manifestFile.readText())
             val allNodes = manifest.getJSONArray("nodes")
             require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
             memoryDiagnostics.mark("Manifest JSON 解析完成", allNodes.length())
-            val yamlOptions = LoaderOptions().apply {
-                maxAliasesForCollections = 50
-                codePointLimit = 64 * 1024 * 1024
-                setAllowDuplicateKeys(false)
+            val parseRoot = File(filesDir, "probe-parse-work/$originalHash")
+            val proxyStore = StreamingClashProxyStore.parse(bundle.candidateFile, parseRoot) { count ->
+                if (count % 500 == 0) memoryDiagnostics.mark("YAML 事件解析并暂存", count)
             }
-            val yamlRoot = Yaml(SafeConstructor(yamlOptions)).load<Any?>(String(originalBytes, Charsets.UTF_8)) as? Map<*, *>
-                ?: error("候选 YAML 根节点不是映射")
-            val originalProxies = yamlRoot["proxies"] as? List<*>
-                ?: error("候选 YAML 缺少 proxies 列表")
-            memoryDiagnostics.mark("YAML 节点对象树解析完成", originalProxies.size)
-            val proxyByName = LinkedHashMap<String, Any?>()
-            originalProxies.forEachIndexed { index, item ->
-                val proxy = item as? Map<*, *> ?: error("proxies[$index] 不是映射")
-                val rawName = proxy["name"]?.toString().orEmpty()
-                val canonicalName = rawName.trim()
-                require(canonicalName.isNotEmpty() && proxyByName.put(canonicalName, item) == null) {
-                    "候选 YAML 节点名称为空或规范化后重复：$canonicalName"
-                }
+            memoryDiagnostics.mark("YAML 流式解析完成", proxyStore.orderedNames.size)
+            require(proxyStore.orderedNames.size == bundle.candidateCount) { "候选 YAML 节点数量与任务数量不一致" }
             }
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
             val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
@@ -132,11 +119,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
             val uniqueNodeIds = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
             require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
-            val dependencyByName = proxyByName.mapValues { (_, value) ->
-                (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
-            }
-            memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyByName.size)
-            memoryDiagnostics.finish("前置解析阶段完成", proxyByName.size)
+            val dependencyByName = proxyStore.dependencyByName
+            val manifestNames = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("name").trim() }
+            require(manifestNames.toSet() == proxyStore.orderedNames.toSet()) { "Manifest 与 YAML 节点身份集合不一致" }
+            memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyStore.orderedNames.size)
             try {
                 // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
@@ -161,11 +147,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         if (includedIndexes.add(index)) { val dep = dependencyByName[name].orEmpty(); if (dep.isNotBlank()) dependencyQueue.addLast(dep) }
                     }
                     val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
-                    val selectedProxies = includedNames.map { name -> proxyByName[name] ?: error("候选 YAML 找不到节点：" + name) }
-                    val batchYamlRoot = LinkedHashMap<Any?, Any?>()
-                    yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
-                    batchYamlRoot["proxies"] = selectedProxies
-                    val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                    val batchBytes = proxyStore.dumpBatchYaml(includedNames)
                     val batchCandidate = File(batchRoot, "tcp-candidate-" + batchNumber + ".yaml")
                     val batchManifestFile = File(batchRoot, "tcp-manifest-" + batchNumber + ".json")
                     batchCandidate.writeBytes(batchBytes)
@@ -282,13 +264,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                         }
                         val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
-                        val selectedProxies = includedNames.map { name ->
-                            proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：${name}")
-                        }
-                        val batchYamlRoot = LinkedHashMap<Any?, Any?>()
-                        yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
-                        batchYamlRoot["proxies"] = selectedProxies
-                        val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                        val batchBytes = proxyStore.dumpBatchYaml(includedNames)
                         val batchCandidate = File(batchRoot, "${stageKey}-candidate-${batchNumber}.yaml")
                         val batchManifestFile = File(batchRoot, "${stageKey}-manifest-${batchNumber}.json")
                         batchCandidate.writeBytes(batchBytes)
@@ -435,13 +411,16 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
                 atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
-                atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
+                atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
                 atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
                 onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
             } finally {
                 batchRoot.deleteRecursively()
+                proxyStore.close()
+                parseRoot.deleteRecursively()
+                memoryDiagnostics.finish("大节点解析与分批测速结束", bundle.candidateCount)
             }
         }
         val candidateBytes = bundle.candidateFile.readBytes()
@@ -1379,6 +1358,25 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it) }
+    
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun atomicCopy(source: File, target: File) {
+        target.parentFile?.let { check(it.mkdirs() || it.isDirectory) }
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        source.inputStream().buffered().use { input ->
+            tmp.outputStream().buffered().use { output -> input.copyTo(output) }
+        }
+        java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
 
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 2
