@@ -176,6 +176,19 @@ class MainActivity : Activity() {
             )
         }
         root.addView(runtimeLogScroll)
+        root.addView(Button(this).apply {
+            text = "复制全部运行日志"
+            setOnClickListener {
+                val completeLog = runtimeLog.text?.toString().orEmpty()
+                if (completeLog.isBlank() || completeLog == "运行日志：等待操作") {
+                    Toast.makeText(this@MainActivity, "当前没有可复制的运行日志", Toast.LENGTH_SHORT).show()
+                } else {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("AutoSubHub 完整运行日志", completeLog))
+                    Toast.makeText(this@MainActivity, "已复制全部运行日志（${completeLog.length} 字符）", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
