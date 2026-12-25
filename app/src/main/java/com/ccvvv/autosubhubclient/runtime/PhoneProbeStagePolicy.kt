@@ -12,6 +12,10 @@ object PhoneProbeStagePolicy {
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
+    /** Keep an earlier gate result when a later stage invocation skips TCP. */
+    fun statusAfterSkippedTcp(currentStatus: String, hasPriorStageResult: Boolean): String =
+        if (hasPriorStageResult) currentStatus else "tcp_passed"
+
     fun nextStage(stage: Stage, gate: Gate): Stage? {
         if (gate != Gate.PASSED && !(stage == Stage.TCP && gate == Gate.NOT_APPLICABLE)) return null
         return when (stage) {
