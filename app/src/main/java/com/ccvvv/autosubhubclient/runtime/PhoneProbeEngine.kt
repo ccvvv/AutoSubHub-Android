@@ -238,6 +238,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val stageRanges = stageIndexes.chunked(BATCH_SIZE)
                     onProgress("阶段开始：${stageKey}；待测 ${stageIndexes.size} 个节点，分为 ${stageRanges.size} 批")
                     var stageCompleted = 0
+                    val stageStarted = System.nanoTime()
                     stageRanges.forEachIndexed { batchIndex, indexes ->
                         val batchNumber = batchIndex + 1
                         val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
