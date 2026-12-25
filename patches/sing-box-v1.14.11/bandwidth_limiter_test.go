@@ -41,3 +41,20 @@ func TestUnlimitedDirectionHasDisabledStats(t *testing.T) {
 		t.Fatalf("unexpected unlimited stats: %+v", stats)
 	}
 }
+
+
+func TestLimiterSaturationRequiresSustainedNearCapDelivery(t *testing.T) {
+	active := 10 * time.Second
+	if !limiterSaturated(5_000_000, 6_000_000, active, 100) {
+		t.Fatal("expected a sustained transfer near the 5 Mbps cap to be saturated")
+	}
+	if limiterSaturated(5_000_000, 4_000_000, active, 100) {
+		t.Fatal("a naturally slower transfer must not be classified as saturated")
+	}
+	if limiterSaturated(5_000_000, 6_000_000, 500*time.Millisecond, 100) {
+		t.Fatal("a short burst must not be classified as sustained saturation")
+	}
+	if limiterSaturated(5_000_000, 6_000_000, active, 9) {
+		t.Fatal("insufficient samples must not be classified as saturation")
+	}
+}
