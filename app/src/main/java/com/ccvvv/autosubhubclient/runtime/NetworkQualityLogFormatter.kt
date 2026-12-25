@@ -92,10 +92,10 @@ internal object NetworkQualityLogFormatter {
         "[NQ][GLOBAL_BARRIER] task_id=$taskId completed_round=$completedRound expected=$expected completed=$completed result=" +
             if (expected == completed) "PASS" else "FAIL"
 
-    fun roundStart(taskId: String, round: Int, workers: Int, limitBps: Long, nodeCount: Int): String =
+    fun roundStart(taskId: String, round: Int, workers: Int, downloadLimitBps: Long, uploadLimitBps: Long, nodeCount: Int): String =
         String.format(
             Locale.US,
-            "[NQ][R%d][START] task_id=%s workers=%d download_limit_mib_s=%s upload_limit_mib_s=0.00 nodes=%d",
-            round, taskId, workers, mibPerSecondFromBitsPerSecond(limitBps), nodeCount
+            "[NQ][R%d][START] task_id=%s workers=%d download_limit_mib_s=%s upload_limit_mib_s=%s nodes=%d",
+            round, taskId, workers, mibPerSecondFromBitsPerSecond(downloadLimitBps), mibPerSecondFromBitsPerSecond(uploadLimitBps), nodeCount
         )
 }
