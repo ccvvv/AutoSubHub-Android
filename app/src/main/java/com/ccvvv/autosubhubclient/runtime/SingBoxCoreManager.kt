@@ -184,20 +184,29 @@ class SingBoxCoreManager(
     }
 
     fun version(): String {
-        val output = File(baseDir, "version.log")
+        // Network Quality workers call this concurrently. A shared version.log would
+        // let concurrent ProcessBuilder redirects truncate or interleave each other's output.
+        val output = File(baseDir, "version-${UUID.randomUUID()}.log")
         val binary = executable
-        val versionProcess = ProcessBuilder(
-            "/system/bin/linker64", binary.absolutePath, "version"
-        ).directory(baseDir).redirectErrorStream(true).redirectOutput(output).start()
-        if (!versionProcess.waitFor(10, TimeUnit.SECONDS)) {
-            stopProcess(versionProcess)
-            throw IllegalStateException("sing-box version 命令超时")
+        var versionProcess: Process? = null
+        try {
+            val started = ProcessBuilder(
+                "/system/bin/linker64", binary.absolutePath, "version"
+            ).directory(baseDir).redirectErrorStream(true).redirectOutput(output).start()
+            versionProcess = started
+            if (!started.waitFor(10, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box version 命令超时")
+            }
+            val text = output.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+            check(started.exitValue() == 0 && text.isNotBlank()) {
+                "sing-box 核心验证失败：${text.take(1500)}"
+            }
+            return text
+        } finally {
+            versionProcess?.let { if (it.isAlive) stopProcess(it) }
+            output.delete()
         }
-        val text = output.takeIf { it.isFile }?.readText()?.trim().orEmpty()
-        check(versionProcess.exitValue() == 0 && text.isNotBlank()) {
-            "sing-box 核心验证失败：${text.take(1500)}"
-        }
-        return text
     }
 
 
