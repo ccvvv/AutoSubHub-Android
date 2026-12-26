@@ -858,13 +858,25 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
                         onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        val qualityRuntimeConfig = NetworkQualityRuntimeConfig(
+                            maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
+                            idleLatencyTimeoutSeconds = NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS,
+                            noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
+                            lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
+                            lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
+                            concurrency = NETWORK_QUALITY_WORKERS,
+                            skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
+                            downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
+                            downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
+                            dnsPreflightTimeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs
+                        )
                         val workerIndex = builtConfig!!.selectorTags.indexOf(selector)
                         check(workerIndex >= 0) { "Network Quality 找不到当前 worker selector：$selector" }
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val dnsResult = runCatching {
                             NetworkQualityDnsPreflight.resolve(
                                 builtConfig!!.inboundPorts[workerIndex],
-                                NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS
+                                qualityRuntimeConfig.dnsPreflightTimeoutMs
                             )
                         }
                         val probeResult = if (dnsResult.isSuccess) {
@@ -884,7 +896,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                         skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
                                         downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                                         downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                                        dnsPreflightTimeoutMs = NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS
+                                        dnsPreflightTimeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs
                                     )
                                 ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                             } catch (error: Exception) {
@@ -896,7 +908,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             onProgress("【Network Quality】节点：$name；DNS 预检失败：mensura.cdn-apple.com；$reason")
                             JSONObject().put("status", "dns_error")
                                 .put("dns_preflight", "failed")
-                                .put("dns_preflight_timeout_ms", NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS)
+                                .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
                                 .put("dns_preflight_error", reason)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
