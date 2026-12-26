@@ -224,7 +224,7 @@ class SingBoxCoreManager(
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(runtimeConfig.maxRuntimeSeconds in 5..60)
         require(runtimeConfig.idleLatencyTimeoutSeconds in 1..60)
-        require(runtimeConfig.noDownloadSeconds == 3) { "保留原有 3 秒无下载判定语义" }
+        require(runtimeConfig.noDownloadSeconds in 1..10) { "下载无数据超时配置无效" }
         require(runtimeConfig.lowSpeedThresholdBps > 0L && runtimeConfig.lowSpeedDurationSeconds > 0)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
@@ -291,6 +291,7 @@ class SingBoxCoreManager(
                     .put("upload_capacity", "not_tested").put("upload_capacity_accuracy", "Low")
                     .put("upload_rpm", 0).put("upload_rpm_accuracy", "Low")
                     .put("download_stability_samples", samples.size)
+                    .put("download_samples_bps", org.json.JSONArray(samples))
                     .put("process_elapsed_ms", elapsedMs)
                     .put("native_output", synchronized(captured) { captured.joinToString("\n").takeLast(12000) })
             }
