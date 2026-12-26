@@ -73,8 +73,6 @@ jobs:
           path: sing-box
 
       - name: Build patched sing-box Android ARM64 core
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: bash scripts/build-sing-box-android.sh sing-box
 
       - name: Verify sing-box asset is present before packaging
