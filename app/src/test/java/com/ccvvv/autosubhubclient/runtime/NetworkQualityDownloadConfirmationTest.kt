@@ -25,12 +25,21 @@ class NetworkQualityDownloadConfirmationTest {
         assertTrue(state.onSample(1_000_000.0, 4_500L).confirmed)
     }
 
-    @Test fun failsWhenNoValidSampleAppearsByThreeSeconds() {
+    @Test fun initialNoDownloadDeadlineHasSchedulingGrace() {
         val state = subject()
-        assertFalse(state.evaluateTimeout(2_999L).failed)
-        val result = state.evaluateTimeout(3_000L)
+        assertFalse(state.evaluateTimeout(3_000L).failed)
+        assertFalse(state.evaluateTimeout(3_500L).failed)
+        val result = state.evaluateTimeout(3_501L)
         assertTrue(result.failed)
         assertEquals("no_valid_download_sample", result.reason)
+    }
+
+    @Test fun delayedSampleCanStartConfirmationDuringGrace() {
+        val state = subject()
+        assertFalse(state.evaluateTimeout(3_400L).failed)
+        state.onSample(11_250_000.0, 3_400L)
+        assertFalse(state.evaluateTimeout(5_399L).failed)
+        assertTrue(state.onSample(11_250_000.0, 5_400L).confirmed)
     }
 
     @Test fun firstSampleAtThreeSecondBoundaryGetsConfirmationWindow() {
