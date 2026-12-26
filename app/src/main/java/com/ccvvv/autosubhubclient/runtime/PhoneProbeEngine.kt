@@ -845,7 +845,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
                                 .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
-                                .put("request_count", measured.requestCount)
+                                .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
