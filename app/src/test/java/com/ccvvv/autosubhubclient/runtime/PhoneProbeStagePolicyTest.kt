@@ -181,6 +181,21 @@ class PhoneProbeStagePolicyTest {
             "UnknownHostException", "no such host"))
     }
 
+    @Test fun eachStageRequiresDownloadPrefilterBeforeNetworkQuality() {
+        assertEquals(PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER,
+            PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.PASSED))
+        assertEquals(PhoneProbeStagePolicy.Stage.NETWORK_QUALITY,
+            PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.PASSED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.FAILED))
+    }
+
+    @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
+        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+        assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+        assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
+    }
+
     @Test fun streamingWorkersNeverExceedTwenty() {
         assertEquals(20, PhoneProbeStagePolicy.streamingWorkers(200, 80))
         assertEquals(7, PhoneProbeStagePolicy.streamingWorkers(7, 80))
