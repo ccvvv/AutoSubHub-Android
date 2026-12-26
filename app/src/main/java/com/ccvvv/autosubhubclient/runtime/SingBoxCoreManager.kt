@@ -263,7 +263,9 @@ class SingBoxCoreManager(
             var lastProgressLine = ""
             var idleLatencyMs = 0L
             var lastHeartbeatAt = startedAt
-            val samples = ArrayList<Double>(6)\n            val sampleTimes = ArrayList<Long>(6)\n            var lastAcceptedSampleAt = 0L
+            val samples = ArrayList<Double>(6)
+            val sampleTimes = ArrayList<Long>(6)
+            var lastAcceptedSampleAt = 0L
             var earlyResult: JSONObject? = null
             val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""")
