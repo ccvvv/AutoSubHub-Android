@@ -74,7 +74,12 @@ internal object DownloadPrefilter {
     }
 
     fun probe(proxy: Proxy): Result {
-        val target = resolveDownloadUrl(proxy)
+        val target = try {
+            resolveDownloadUrl(proxy)
+        } catch (failure: Exception) {
+            return Result("prefilter_error", 0L, 0L, 0.0,
+                failure.javaClass.simpleName + ": " + failure.message.orEmpty())
+        }
         return measure { remainingMs, remainingBytes ->
             downloadOnce(target, proxy, remainingMs, remainingBytes)
         }
@@ -92,12 +97,16 @@ internal object DownloadPrefilter {
             check(connection.responseCode in 200..299) { "Apple download HTTP ${connection.responseCode}" }
             val buffer = ByteArray(16 * 1024)
             var received = 0L
-            connection.inputStream.use { input ->
-                while (received < remainingBytes) {
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                    if (count < 0) break
-                    if (count > 0) received += count
+            try {
+                connection.inputStream.use { input ->
+                    while (received < remainingBytes) {
+                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
+                        if (count < 0) break
+                        if (count > 0) received += count
+                    }
                 }
+            } catch (_: java.net.SocketTimeoutException) {
+                // Preserve bytes already received when the three-second window expires mid-response.
             }
             return received
         } finally {
