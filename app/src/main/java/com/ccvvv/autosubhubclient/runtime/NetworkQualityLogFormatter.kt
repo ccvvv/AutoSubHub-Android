@@ -6,11 +6,11 @@ import java.util.Locale
 internal object NetworkQualityLogFormatter {
     private const val BYTES_PER_MB = 1_000_000.0
 
-    private fun mibPerSecondFromBitsPerSecond(value: Long): String =
+    private fun mbPerSecondFromBitsPerSecond(value: Long): String =
         String.format(Locale.US, "%.2f", value / 8.0 / BYTES_PER_MB)
 
-    private fun mib(value: Long): String =
-        String.format(Locale.US, "%.2f", value / BYTES_PER_MIB)
+    private fun mb(value: Long): String =
+        String.format(Locale.US, "%.2f", value / BYTES_PER_MB)
 
     fun nodeResult(
         taskId: String,
@@ -43,14 +43,14 @@ internal object NetworkQualityLogFormatter {
         appendLine("task_id=$taskId")
         appendLine("node_id=$nodeId")
         appendLine("node_name=$nodeName")
-        appendLine("download_limit_mb_s=${mibPerSecondFromBitsPerSecond(downloadLimitBps)}")
+        appendLine("download_limit_mb_s=${mbPerSecondFromBitsPerSecond(downloadLimitBps)}")
         appendLine("upload_limit_mb_s=${mibPerSecondFromBitsPerSecond(uploadLimitBps)}")
         appendLine("actual_download_mb_s=${mibPerSecondFromBitsPerSecond(downloadBps)}")
         appendLine("actual_upload_mb_s=${mibPerSecondFromBitsPerSecond(uploadBps)}")
         appendLine("download_limited=$downloadLimited")
         appendLine("upload_limited=$uploadLimited")
-        appendLine("download_mb=${mib(downloadBytes)}")
-        appendLine("upload_mb=${mib(uploadBytes)}")
+        appendLine("download_mb=${mb(downloadBytes)}")
+        appendLine("upload_mb=${mb(uploadBytes)}")
         appendLine("download_limiter_wait_ms=$downloadWaitMs")
         appendLine("upload_limiter_wait_ms=$uploadWaitMs")
         appendLine("download_limiter_wait_count=$downloadWaitCount")
@@ -79,7 +79,7 @@ internal object NetworkQualityLogFormatter {
     ): String = buildString {
         appendLine("[NQ][R$round][SUMMARY]")
         appendLine("task_id=$taskId")
-        appendLine("download_limit_mib_s=${mibPerSecondFromBitsPerSecond(limitBps)}")
+        appendLine("download_limit_mb_s=${mibPerSecondFromBitsPerSecond(limitBps)}")
         appendLine("total=$total")
         appendLine("completed=$completed")
         appendLine("promoted=$promoted")
@@ -95,7 +95,7 @@ internal object NetworkQualityLogFormatter {
     fun roundStart(taskId: String, round: Int, workers: Int, downloadLimitBps: Long, uploadLimitBps: Long, nodeCount: Int): String =
         String.format(
             Locale.US,
-            "[NQ][R%d][START] task_id=%s workers=%d download_limit_mib_s=%s upload_limit_mib_s=%s nodes=%d",
+            "[NQ][R%d][START] task_id=%s workers=%d download_limit_mib_s=%s upload_limit_mb_s=%s nodes=%d",
             round, taskId, workers, mibPerSecondFromBitsPerSecond(downloadLimitBps), mibPerSecondFromBitsPerSecond(uploadLimitBps), nodeCount
         )
 }
