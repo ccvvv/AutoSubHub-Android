@@ -31,6 +31,7 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.Stage.SINGBOX_PROXY,
                 PhoneProbeStagePolicy.Stage.APPLICATIONS,
                 PhoneProbeStagePolicy.Stage.STREAMING,
+                PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER,
                 PhoneProbeStagePolicy.Stage.NETWORK_QUALITY,
                 PhoneProbeStagePolicy.Stage.COMPLETE
             ),
@@ -39,6 +40,7 @@ class PhoneProbeStagePolicyTest {
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.SINGBOX_PROXY, PhoneProbeStagePolicy.Gate.PASSED),
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.PASSED),
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.PASSED),
+                PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.PASSED),
                 PhoneProbeStagePolicy.nextStage(PhoneProbeStagePolicy.Stage.NETWORK_QUALITY, PhoneProbeStagePolicy.Gate.PASSED)
             )
         )
@@ -48,6 +50,8 @@ class PhoneProbeStagePolicyTest {
             PhoneProbeStagePolicy.Stage.APPLICATIONS, PhoneProbeStagePolicy.Gate.FAILED))
         assertEquals(null, PhoneProbeStagePolicy.nextStage(
             PhoneProbeStagePolicy.Stage.STREAMING, PhoneProbeStagePolicy.Gate.FAILED))
+        assertEquals(null, PhoneProbeStagePolicy.nextStage(
+            PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
     @Test fun applicationGateRequiresAtLeastThreeOfNine() {
