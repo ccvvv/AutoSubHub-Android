@@ -182,19 +182,48 @@ class MainActivity : Activity() {
             }
         }
         root.addView(runtimeLog)
-        runtimeLogAppender = { message ->
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
+        val logHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val pendingLogLines = mutableListOf<String>()
+        val pendingLogLock = Any()
+        val logFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val logFlush = object : Runnable {
+            override fun run() {
+                val batch = synchronized(pendingLogLock) {
+                    val copy = pendingLogLines.toList()
+                    pendingLogLines.clear()
+                    copy
+                }
+                if (batch.isNotEmpty() && !isFinishing && !isDestroyed) {
                     val wasAtBottom = runtimeLog.layout?.let {
                         runtimeLog.scrollY + runtimeLog.height >= it.height - runtimeLog.paddingBottom - (24 * resources.displayMetrics.density).toInt()
                     } ?: true
                     val existing = runtimeLog.text.toString()
-                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
-                        "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
+                    val prefix = if (existing == "运行日志：等待操作") "" else "$existing\n"
+                    runtimeLog.text = prefix + batch.joinToString("\n")
+                    // Bound the live TextView size so long 35k-node runs do not
+                    // repeatedly rebuild an unbounded Spannable/string.
+                    val lines = runtimeLog.text.lines()
+                    if (lines.size > 1200) {
+                        runtimeLog.text = lines.takeLast(1200).joinToString("\n")
+                    }
                     if (wasAtBottom) runtimeLog.post {
                         runtimeLog.layout?.let { runtimeLog.scrollTo(0, it.height) }
                     }
                 }
+                logFlushScheduled.set(false)
+                val hasMore = synchronized(pendingLogLock) { pendingLogLines.isNotEmpty() }
+                if (hasMore && logFlushScheduled.compareAndSet(false, true)) {
+                    logHandler.postDelayed(this, 750L)
+                }
+            }
+        }
+        runtimeLogAppender = { message ->
+            val timestamp = "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}]"
+            synchronized(pendingLogLock) {
+                pendingLogLines.add("$timestamp $message")
+            }
+            if (logFlushScheduled.compareAndSet(false, true)) {
+                logHandler.postDelayed(logFlush, 750L)
             }
         }
         fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
