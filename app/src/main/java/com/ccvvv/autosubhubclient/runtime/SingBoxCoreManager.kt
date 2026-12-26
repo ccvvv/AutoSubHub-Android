@@ -518,7 +518,7 @@ class SingBoxCoreManager(
         return kotlin.math.sqrt(variance) / mean * 100.0
     }
 
-    private fun isStableDownload(samples: List<Double>): Boolean {
+    private fun isStableDownload(samples: List<Double>, maxVariationPct: Double = 5.0): Boolean {
         if (samples.size < 6) return false
         val mean = samples.average()
         if (mean <= 0.0) return false
@@ -528,7 +528,7 @@ class SingBoxCoreManager(
         val firstHalfAverage = samples.take(3).average()
         val secondHalfAverage = samples.takeLast(3).average()
         val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
-        return coefficientOfVariation <= 0.05 && rangeRatio <= 0.10 && !upwardTrend
+        return coefficientOfVariation <= maxVariationPct / 100.0 && rangeRatio <= 0.10 && !upwardTrend
     }
 
     private fun formatProgressBitrate(bps: Long): String = when {
