@@ -302,9 +302,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageOnly = stageKey,
                             priorRows = priorById,
                             progressTargetIds = selectedIds
+                        val batchCompletedProgress = java.util.concurrent.atomic.AtomicInteger(0)
                         ) { message ->
+                            // Progress callbacks also carry ordinary per-node Network Quality
+                            // logs. Those messages have no counter and must never reset it.
+                            // Keep the highest reported completion count for this batch.
                             val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
-                            val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
+                            val reportedDoneInBatch = localDone?.groupValues?.get(1)?.toIntOrNull()
+                            if (reportedDoneInBatch != null) {
+                                batchCompletedProgress.updateAndGet { previous ->
+                                    maxOf(previous, reportedDoneInBatch.coerceIn(0, indexes.size))
+                                }
+                            }
+                            val doneInBatch = batchCompletedProgress.get().coerceIn(0, indexes.size)
                             val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
                             val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
                             onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
