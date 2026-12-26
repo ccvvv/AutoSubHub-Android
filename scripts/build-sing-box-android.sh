@@ -28,7 +28,7 @@ mkdir -p "$ROOT/app/src/main/assets"
   CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" "$GO_BIN" build \
     -trimpath \
     -tags "$TAGS" \
-    -ldflags "-s -w -buildid=" \
+    -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.11 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid=" \
     -o "$ROOT/app/src/main/assets/sing-box-android-arm64" \
     ./cmd/sing-box
 )
