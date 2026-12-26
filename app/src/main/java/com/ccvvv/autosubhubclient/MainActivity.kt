@@ -609,24 +609,6 @@ class MainActivity : Activity() {
 
         var currentProgressStage: String? = null
         var currentProgressBatch: String? = null
-        val progressHandler = Handler(Looper.getMainLooper())
-        val pendingProbeProgress = AtomicReference<String?>(null)
-        val progressUpdateScheduled = AtomicBoolean(false)
-        fun queueProbeProgress(message: String) {
-            pendingProbeProgress.set(message)
-            if (progressUpdateScheduled.compareAndSet(false, true)) {
-                progressHandler.postDelayed({
-                    val latest = pendingProbeProgress.getAndSet(null)
-                    if (latest != null && !isFinishing && !isDestroyed) {
-                        updateProbeProgress(latest)
-                    }
-                    progressUpdateScheduled.set(false)
-                    // Close the race where a worker publishes while the previous frame is rendering.
-                    pendingProbeProgress.get()?.let { queueProbeProgress(it) }
-                }, 200L)
-            }
-        }
-
         fun updateProbeProgress(message: String) {
             val progressLines = message.lines()
             val currentLine = progressLines.firstOrNull().orEmpty()
@@ -715,6 +697,24 @@ class MainActivity : Activity() {
                     else probeTotalProgress.progress = percent * 10
                     probeTotalLabel.text = "阶段进度：$percent%"
                 }
+            }
+        }
+
+        val progressHandler = Handler(Looper.getMainLooper())
+        val pendingProbeProgress = AtomicReference<String?>(null)
+        val progressUpdateScheduled = AtomicBoolean(false)
+        fun queueProbeProgress(message: String) {
+            pendingProbeProgress.set(message)
+            if (progressUpdateScheduled.compareAndSet(false, true)) {
+                progressHandler.postDelayed({
+                    val latest = pendingProbeProgress.getAndSet(null)
+                    if (latest != null && !isFinishing && !isDestroyed) {
+                        updateProbeProgress(latest)
+                    }
+                    progressUpdateScheduled.set(false)
+                    // Close the race where a worker publishes while the previous frame is rendering.
+                    pendingProbeProgress.get()?.let { queueProbeProgress(it) }
+                }, 200L)
             }
         }
 
