@@ -47,7 +47,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     ): Outcome {
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
-        val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
+        val runtimeWorkers = maxOf(workers, DOWNLOAD_PREFILTER_WORKERS, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val memoryDiagnostics = ProbeMemoryDiagnostics { line -> onProgress(line) }
             val originalHash = sha256(bundle.candidateFile)
@@ -225,7 +225,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     Triple("singbox_proxy", "tcp_passed", "singbox_passed"),
                     Triple("application", "singbox_passed", "application_passed"),
                     Triple("streaming", "application_passed", "streaming_passed"),
-                    Triple("network_quality", "streaming_passed", "passed")
+                    Triple("download_prefilter", "streaming_passed", "prefilter_passed"),
+                    Triple("network_quality", "prefilter_passed", "passed")
                 )
                 var stageRowsById = LinkedHashMap<String, JSONObject>().apply { putAll(tcpRowsById) }
                 stageDefinitions.forEach { (stageKey, requiredStatus, passedStatus) ->
@@ -394,7 +395,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_http3", false)
                     .put("service_timeout_seconds", 5).put("service_retry_attempts", 1)
                     .put("streaming_timeout_seconds", 8)
-                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("network_quality"))
+                    .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_prefilter").put("network_quality"))
                     .put("service_urls", JSONObject()
                         .put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
                         .put("google", "https://www.google.com/generate_204").put("chatgpt", "https://chatgpt.com/")
@@ -816,16 +817,64 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
             val streamingPassedNames = runtimeNames.filter { name ->
                 (progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds) &&
-                    rowsById.getValue(ids.getValue(name)).optString("status") in setOf("streaming_passed", "passed")
+                    rowsById.getValue(ids.getValue(name)).optString("status") in
+                    setOf("streaming_passed", "prefilter_passed", "passed")
             }
 
-            // Stage 5: official sing-box Network Quality gate, using the exact node outbound.
+            // Stage 5: lightweight Apple CDN download prefilter; it only selects NQ candidates.
+            if (stageOnly == null || stageOnly == "download_prefilter") {
+                val prefilterTargets = streamingPassedNames.filter {
+                    rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed"
+                }
+                if (prefilterTargets.isNotEmpty()) {
+                    val prefilterWorkers = minOf(PhoneProbeStagePolicy.downloadPrefilterWorkers(prefilterTargets.size), builtConfig!!.selectorTags.size)
+                    val prefilterPool = Executors.newFixedThreadPool(prefilterWorkers)
+                    val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
+                    val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
+                    try {
+                        runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
+                            stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
+                            selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
+                            val started = System.nanoTime()
+                            val measured = DownloadPrefilter.probe(proxy)
+                            val detail = JSONObject()
+                                .put("status", measured.status)
+                                .put("total_bytes", measured.totalBytes)
+                                .put("elapsed_ms", measured.elapsedMs)
+                                .put("avg_speed_mbps", measured.avgSpeedMbps)
+                                .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
+                                .put("window_ms", DownloadPrefilter.WINDOW_MS)
+                                .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
+                                .put("request_round_count", measured.requestCount)
+                            measured.error?.let { detail.put("error", it) }
+                            row.put("download_prefilter", detail)
+                            stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+                            if (measured.status == "prefilter_passed") {
+                                row.put("status", "prefilter_passed")
+                                passedCount.incrementAndGet()
+                            } else {
+                                row.put("status", measured.status).put("failure_stage", "download_prefilter")
+                                failedCount.incrementAndGet()
+                                onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
+                            }
+                        }
+                    } finally { stopExecutor(prefilterPool) }
+                    onProgress("快速下载预筛结束：待筛 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）")
+                } else onProgress("快速下载预筛：无待筛节点")
+            }
+
+            val prefilterPassedNames = runtimeNames.filter { name ->
+                (progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds) &&
+                    rowsById.getValue(ids.getValue(name)).optString("status") in setOf("prefilter_passed", "passed")
+            }
+
+            // Stage 6: official sing-box Network Quality gate; its measurement logic is unchanged.
             if (stageOnly == null || stageOnly == "network_quality") {
-            if (streamingPassedNames.isNotEmpty()) {
-                val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, streamingPassedNames.size)
+            if (prefilterPassedNames.isNotEmpty()) {
+                val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, prefilterPassedNames.size)
                 val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
                 try {
-                    runBatchStage(streamingPassedNames, "Network Quality", 75, 100, "network_quality_stage",
+                    runBatchStage(prefilterPassedNames, "Network Quality", 85, 100, "network_quality_stage",
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
@@ -882,7 +931,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                 .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
                 .put("network_quality_engine", "runtime-detected-per-node")
-                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("network_quality"))
+                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_prefilter").put("network_quality"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
@@ -1393,6 +1442,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 1
+        private const val DOWNLOAD_PREFILTER_WORKERS = 10
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000

@@ -8,7 +8,7 @@ import org.json.JSONObject
  * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
-    enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, NETWORK_QUALITY, COMPLETE }
+    enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
@@ -22,7 +22,8 @@ object PhoneProbeStagePolicy {
             Stage.TCP -> Stage.SINGBOX_PROXY
             Stage.SINGBOX_PROXY -> Stage.APPLICATIONS
             Stage.APPLICATIONS -> Stage.STREAMING
-            Stage.STREAMING -> Stage.NETWORK_QUALITY
+            Stage.STREAMING -> Stage.DOWNLOAD_PREFILTER
+            Stage.DOWNLOAD_PREFILTER -> Stage.NETWORK_QUALITY
             Stage.NETWORK_QUALITY -> Stage.COMPLETE
             Stage.COMPLETE -> null
         }
@@ -36,7 +37,8 @@ object PhoneProbeStagePolicy {
         Stage.SINGBOX_PROXY -> Stage.TCP
         Stage.APPLICATIONS -> Stage.SINGBOX_PROXY
         Stage.STREAMING -> Stage.APPLICATIONS
-        Stage.NETWORK_QUALITY -> Stage.STREAMING
+        Stage.DOWNLOAD_PREFILTER -> Stage.STREAMING
+        Stage.NETWORK_QUALITY -> Stage.DOWNLOAD_PREFILTER
         Stage.COMPLETE -> Stage.NETWORK_QUALITY
     }
 
@@ -91,6 +93,11 @@ object PhoneProbeStagePolicy {
                 detail.contains("network is unreachable", true) -> "inconclusive_network"
             else -> "inconclusive"
         }
+    }
+
+    fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
+        require(eligibleNodes >= 0)
+        return minOf(10, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
