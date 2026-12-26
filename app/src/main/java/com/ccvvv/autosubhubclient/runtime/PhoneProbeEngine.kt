@@ -294,6 +294,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 ?.optJSONObject("tcp_check") ?: JSONObject()
                         }
                         onProgress("阶段 ${stageKey}：准备第 ${batchNumber}/${stageRanges.size} 批（${indexes.size} 个目标，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
+                        val batchCompletedProgress = java.util.concurrent.atomic.AtomicInteger(0)
                         val outcome = run(
                             batchBundle, workers, tcpWorkers,
                             skipTcpPreflight = true,
@@ -302,7 +303,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageOnly = stageKey,
                             priorRows = priorById,
                             progressTargetIds = selectedIds
-                        val batchCompletedProgress = java.util.concurrent.atomic.AtomicInteger(0)
                         ) { message ->
                             // Progress callbacks also carry ordinary per-node Network Quality
                             // logs. Those messages have no counter and must never reset it.
