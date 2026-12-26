@@ -47,7 +47,8 @@ class NetworkQualityDownloadConfirmationTest {
         state.onSample(200_000.0, 3_000L)
         assertFalse(state.evaluateTimeout(3_000L).failed)
         assertFalse(state.evaluateTimeout(5_499L).failed)
-        assertEquals("download_confirmation_timeout", state.evaluateTimeout(5_500L).reason)
+        assertFalse(state.evaluateTimeout(5_500L).failed)
+        assertEquals("download_confirmation_timeout", state.evaluateTimeout(5_501L).reason)
     }
 
     @Test fun sampleConfirmingAtDurationBoundaryWins() {
