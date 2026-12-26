@@ -408,6 +408,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("device", "android").put("workers", workers)
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
+                    .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS)
+                    .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
+                    .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
+                    .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
                     .put("network_quality_engine", "runtime-detected-per-node")
                 .put("network_quality_serial", false)
                 .put("network_quality_http3", false)
@@ -854,7 +858,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             singBoxCore!!.networkQuality(
                                 builtConfig!!.config!!.toString(),
                                 outboundTag,
-                                NETWORK_QUALITY_MAX_RUNTIME_SECONDS
+                                NetworkQualityRuntimeConfig(
+                                    maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
+                                    idleLatencyTimeoutSeconds = NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS,
+                                    noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
+                                    lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
+                                    lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
+                                    concurrency = NETWORK_QUALITY_WORKERS
+                                )
                             ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                         } catch (error: Exception) {
                             onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
@@ -1423,7 +1434,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 1
-        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
+        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
+        private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 15
+        private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
+        private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
+        private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
