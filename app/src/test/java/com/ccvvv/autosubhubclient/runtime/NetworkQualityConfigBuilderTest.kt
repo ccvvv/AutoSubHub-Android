@@ -37,9 +37,19 @@ class NetworkQualityConfigBuilderTest {
         assertFalse(dnsServers.getJSONObject(1).has("detour"))
         assertEquals("1.1.1.1", dnsServers.getJSONObject(1).getString("server"))
         assertEquals("network-quality-direct-doh", dnsServers.getJSONObject(1).getString("tag"))
-        assertEquals(2, dns.getJSONArray("rules").length())
+
+        val dnsRules = dns.getJSONArray("rules")
+        assertEquals(2, dnsRules.length())
+        assertEquals("mensura.cdn-apple.com", dnsRules.getJSONObject(0)
+            .getJSONArray("domain").getString(0))
+        assertEquals("network-quality-proxy-doh", dnsRules.getJSONObject(0).getString("server"))
+        assertEquals("aaplimg.com", dnsRules.getJSONObject(1)
+            .getJSONArray("domain_suffix").getString(0))
+        assertEquals("route", dnsRules.getJSONObject(1).getString("action"))
+        assertEquals("network-quality-direct-doh", dnsRules.getJSONObject(1).getString("server"))
+
         val outbounds = result.getJSONArray("outbounds")
-        assertFalse(outbounds.getJSONObject(2).has("domain_resolver"))
+        assertEquals("network-quality-direct-doh", outbounds.getJSONObject(2).getString("domain_resolver"))
         assertEquals(3, outbounds.length())
         assertEquals("node-target", outbounds.getJSONObject(0).getString("tag"))
         assertEquals("node-relay", outbounds.getJSONObject(1).getString("tag"))
@@ -47,6 +57,17 @@ class NetworkQualityConfigBuilderTest {
         assertFalse((0 until outbounds.length()).any {
             outbounds.getJSONObject(it).optString("tag") == "node-unused"
         })
+    }
+
+    @Test fun addsDirectOutboundWithExplicitDirectDohResolverWhenDetourChainDoesNotContainIt() {
+        val config = JSONObject().put("outbounds", JSONArray().put(
+            JSONObject().put("type", "trojan").put("tag", "node-target")))
+
+        val result = NetworkQualityConfigBuilder.forOutbound(config.toString(), "node-target")
+        val outbounds = result.getJSONArray("outbounds")
+        val direct = outbounds.getJSONObject(outbounds.length() - 1)
+        assertEquals("direct", direct.getString("tag"))
+        assertEquals("network-quality-direct-doh", direct.getString("domain_resolver"))
     }
 
     @Test fun rejectsUnknownOutboundAndMissingDetourDependencies() {
