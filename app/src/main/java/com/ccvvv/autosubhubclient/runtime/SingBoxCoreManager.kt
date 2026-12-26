@@ -206,9 +206,10 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, onOutput: (String) -> Unit = {}): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, downloadLimitBps: Long = 0L, uploadLimitBps: Long = 0L, onOutput: (String) -> Unit = {}): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
+        require(downloadLimitBps >= 0L && uploadLimitBps >= 0L) { "Network Quality 限速值不能为负数" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
 
         val suffix = UUID.randomUUID().toString()
@@ -222,7 +223,11 @@ class SingBoxCoreManager(
                 "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
-                "networkquality", "--max-runtime", maxRuntimeSeconds.toString()
+                "networkquality", "--max-runtime", maxRuntimeSeconds.toString(),
+                *buildList {
+                    if (downloadLimitBps > 0L) add("--download-limit-bps=" + downloadLimitBps)
+                    if (uploadLimitBps > 0L) add("--upload-limit-bps=" + uploadLimitBps)
+                }.toTypedArray()
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
 
@@ -267,7 +272,28 @@ class SingBoxCoreManager(
                 ?.removePrefix("sing-box version ")?.trim()
                 ?: error("无法从实际执行的 sing-box 二进制识别版本")
             val binaryDigest = sha256(binary)
-            return NetworkQualityResultParser.parse(outputText, actualVersion, binaryDigest)
+            val parsed = NetworkQualityResultParser.parse(outputText, actualVersion, binaryDigest)
+            fun verifyLimiter(direction: String, expectedLimitBps: Long) {
+                val stats = parsed.optJSONObject(direction + "_limiter")
+                    ?: error("Network Quality 缺少 ${direction} limiter 统计")
+                val enabled = stats.optBoolean("enabled", false)
+                if (expectedLimitBps > 0L) {
+                    check(enabled) { "Network Quality ${direction} 限速器未启用，拒绝判定晋级" }
+                    check(stats.optLong("limit_bps", -1L) == expectedLimitBps) {
+                        "Network Quality ${direction} 限速值与本轮配额不一致"
+                    }
+                    check(stats.has("bytes") && stats.has("wait_ms") &&
+                        stats.has("wait_count") && stats.has("samples") &&
+                        stats.has("elapsed_ms") && stats.has("saturated")) {
+                        "Network Quality ${direction} limiter 统计字段不完整，拒绝判定晋级"
+                    }
+                } else {
+                    check(!enabled) { "Network Quality 最终轮意外启用了 ${direction} 限速器" }
+                }
+            }
+            verifyLimiter("download", downloadLimitBps)
+            verifyLimiter("upload", uploadLimitBps)
+            return parsed
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
