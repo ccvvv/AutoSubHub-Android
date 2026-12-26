@@ -45,20 +45,22 @@ internal object NetworkQualityDnsPreflight {
         error("DNS CNAME 链超过 8 层")
     }
 
-    private fun query(name: String, port: Int, timeoutMs: Int): JSONObject {
+    private fun query(name: String, port: Int, deadline: Long): JSONObject {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(InetAddress.getByName("::1"), port))
         val raw = Socket(proxy)
-        raw.connect(InetSocketAddress(DOH_IP, 443), timeoutMs)
-        raw.soTimeout = timeoutMs
+        raw.connect(InetSocketAddress(DOH_IP, 443), remainingMs(deadline))
+        raw.soTimeout = remainingMs(deadline)
         val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
             .createSocket(raw, DOH_HOST, 443, true) as SSLSocket
-        ssl.soTimeout = timeoutMs
+        ssl.soTimeout = remainingMs(deadline)
         val parameters = ssl.sslParameters
         parameters.serverNames = listOf(SNIHostName(DOH_HOST))
         parameters.endpointIdentificationAlgorithm = "HTTPS"
         ssl.sslParameters = parameters
         ssl.use { secure ->
+            secure.soTimeout = remainingMs(deadline)
             secure.startHandshake()
+            secure.soTimeout = remainingMs(deadline)
             val path = "/resolve?name=" + URLEncoder.encode(name, "UTF-8") + "&type=A"
             val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
             secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
@@ -66,6 +68,7 @@ internal object NetworkQualityDnsPreflight {
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(4096)
             while (true) {
+                secure.soTimeout = remainingMs(deadline)
                 val count = secure.inputStream.read(buffer)
                 if (count < 0) break
                 output.write(buffer, 0, count)
@@ -82,6 +85,12 @@ internal object NetworkQualityDnsPreflight {
             val decoded = if (headers.contains("transfer-encoding: chunked", true)) decodeChunked(body) else body
             return JSONObject(decoded.toString(Charsets.UTF_8))
         }
+    }
+
+    private fun remainingMs(deadline: Long): Int {
+        val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+        check(remaining > 0) { "DNS 预检超时" }
+        return remaining.coerceAtLeast(1)
     }
 
     private fun indexOf(bytes: ByteArray, needle: ByteArray): Int {
