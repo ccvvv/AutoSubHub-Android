@@ -55,9 +55,9 @@ internal object NetworkQualityConfigBuilder {
         val route = config.optJSONObject("route") ?: JSONObject()
         route.remove("rules")
         route.put("final", outboundTag)
-        // Resolve domain-based outbound dial targets through the same proxied DoH
-        // server used by the Network Quality CDN DNS rules.
-        route.put("default_domain_resolver", PROXY_DNS_TAG)
+        // Bootstrap node/outbound domain names through direct DoH. Using the
+        // proxied DoH here would require the tested outbound before resolving it.
+        route.put("default_domain_resolver", JSONObject().put("server", DIRECT_DNS_TAG))
         config.put("route", route)
         config.put("dns", dnsConfig(outboundTag))
         return config
