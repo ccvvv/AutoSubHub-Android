@@ -34,7 +34,7 @@ internal class NetworkQualityDownloadConfirmation(
         val initialDeadline = phaseStartedAtMs + noDownloadTimeoutMs
         val hardDeadline = initialDeadline + minimumDurationMs + schedulingGraceMs
         val since = qualifyingSinceMs
-        val deadline = if (since == null) initialDeadline else minOf(since + minimumDurationMs + schedulingGraceMs, hardDeadline)
+        val deadline = if (since == null) { if (everQualified) hardDeadline else initialDeadline } else minOf(since + minimumDurationMs + schedulingGraceMs, hardDeadline)
         if (nowMs < deadline) return snapshot(false)
         return snapshot(true, if (everQualified) "download_confirmation_timeout" else "no_valid_download_sample")
     }
