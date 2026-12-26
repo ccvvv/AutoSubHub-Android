@@ -47,7 +47,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     ): Outcome {
         require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
-        val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
+        val runtimeWorkers = maxOf(workers, DOWNLOAD_PREFILTER_WORKERS, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
             val memoryDiagnostics = ProbeMemoryDiagnostics { line -> onProgress(line) }
             val originalHash = sha256(bundle.candidateFile)
@@ -827,7 +827,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed"
                 }
                 if (prefilterTargets.isNotEmpty()) {
-                    val prefilterWorkers = minOf(DOWNLOAD_PREFILTER_WORKERS, prefilterTargets.size)
+                    val prefilterWorkers = minOf(DOWNLOAD_PREFILTER_WORKERS, builtConfig!!.selectorTags.size, prefilterTargets.size)
                     val prefilterPool = Executors.newFixedThreadPool(prefilterWorkers)
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -1441,6 +1441,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 1
+        private const val DOWNLOAD_PREFILTER_WORKERS = 10
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
