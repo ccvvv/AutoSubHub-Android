@@ -166,23 +166,34 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
             text = "运行日志：等待操作"
+            height = (180 * resources.displayMetrics.density).toInt()
+            isVerticalScrollBarEnabled = true
+            movementMethod = android.text.method.ScrollingMovementMethod()
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN,
+                    android.view.MotionEvent.ACTION_MOVE ->
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
         }
-        val runtimeLogScroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(runtimeLog)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (180 * resources.displayMetrics.density).toInt()
-            )
-        }
-        root.addView(runtimeLogScroll)
+        root.addView(runtimeLog)
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
+                    val wasAtBottom = runtimeLog.layout?.let {
+                        runtimeLog.scrollY + runtimeLog.height >= it.height - runtimeLog.paddingBottom - (24 * resources.displayMetrics.density).toInt()
+                    } ?: true
                     val existing = runtimeLog.text.toString()
                     runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
                         "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    if (wasAtBottom) runtimeLog.post {
+                        runtimeLog.layout?.let { runtimeLog.scrollTo(0, it.height) }
+                    }
                 }
             }
         }
