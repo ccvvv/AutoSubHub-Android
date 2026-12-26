@@ -900,7 +900,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         } else {
                             "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）"
                         }
-                        val responsivenessSummary = if (earlyStopped) {
+                        val responsivenessSummary = if (probeResult.optBoolean("skip_upload", false) || earlyStopped) {
                             "下载响应能力：${probeResult.optInt("download_rpm")} RPM"
                         } else {
                             "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
