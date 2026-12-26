@@ -90,6 +90,25 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
+    @Test fun highDownloadVariationIsReportedButDoesNotFailSpeedBasedGate() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 25)
+            .put("download_capacity_bps", 22_000_000)
+            .put("upload_capacity_bps", 500_000)
+            .put("download_rpm", 100)
+            .put("upload_rpm", 80)
+            .put("download_capacity_accuracy", "Medium")
+            .put("upload_capacity_accuracy", "Low")
+            .put("download_rpm_accuracy", "High")
+            .put("upload_rpm_accuracy", "Medium")
+            .put("download_variation_pct", 22.0)
+            .put("download_variation_status", "high")
+            .put("download_variation_threshold_pct", 5.0)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+        org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("高波动"))
+    }
+
     @Test fun stableDownloadEarlyStopPassesWithoutUploadMetrics() {
         val result = org.json.JSONObject()
             .put("status", "measured")
