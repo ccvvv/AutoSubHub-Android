@@ -8,6 +8,7 @@ package com.ccvvv.autosubhubclient.runtime
 internal object NetworkQualityRoundPolicy {
     const val ROUND_1_LIMIT_BPS = 41_943_040L // 5 MiB/s expressed as bits per second
     const val ROUND_2_LIMIT_BPS = 83_886_080L // 10 MiB/s expressed as bits per second
+    const val ROUND_3_LIMIT_BPS = 587_202_560L // 70 MiB/s expressed as bits per second
     const val UPLOAD_LIMIT_BPS = 8_388_608L // 1 MiB/s expressed as bits per second
 
     data class RoundSpec(
@@ -26,7 +27,7 @@ internal object NetworkQualityRoundPolicy {
     fun spec(round: Int): RoundSpec = when (round) {
         1 -> RoundSpec(1, 6, ROUND_1_LIMIT_BPS, UPLOAD_LIMIT_BPS)
         2 -> RoundSpec(2, 3, ROUND_2_LIMIT_BPS, UPLOAD_LIMIT_BPS)
-        3 -> RoundSpec(3, 1, 0L, UPLOAD_LIMIT_BPS)
+        3 -> RoundSpec(3, 1, ROUND_3_LIMIT_BPS, UPLOAD_LIMIT_BPS)
         else -> throw IllegalArgumentException("Network Quality 轮次无效：$round")
     }
 
