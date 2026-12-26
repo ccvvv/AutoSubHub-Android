@@ -72,6 +72,13 @@ object PhoneProbeStagePolicy {
         val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
         val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
         val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
+        val peakBps = result.optLong("download_capacity_peak_bps", 0L)
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+        val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
+        val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
+        val measuredSummary = if (peakBps > 0L || steadyBps > 0L) {
+            "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
+        } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
         val comparison = if (downloadBps < referenceThresholdBps) {
             "下载 $downloadMbps Mbps < 参考阈值 $thresholdMbps Mbps"
@@ -94,11 +101,12 @@ object PhoneProbeStagePolicy {
             reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" -> "进入下载阶段后 ${noDownloadSeconds} 秒内未出现有效下载采样（≥${validSpeedBps / 1000.0} Kbps；另留调度余量）"
             reason == "download_confirmation_timeout" -> "已出现有效下载采样，但未能连续达到 ${validDurationSeconds} 秒（≥${validSpeedBps / 1000.0} Kbps）"
             reason == "download_below_minimum_speed_timeout" -> "下载低于 ${lowSpeedBps / 1000.0} Kbps 持续超过 ${lowSpeedSeconds} 秒"
-            reason == "download_throughput_stable" -> "6/6 有效采样且最近稳定窗口满足阈值，主动提前结束"
+            reason == "download_throughput_stable" -> "6/10 有效采样；最近稳定窗口满足阈值且最近3样本均值未比前3样本高出10%，主动提前结束"
+            reason == "download_max_samples_reached" -> "已完成10/10有效采样，达到采样上限后结束"
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison；$variationSummary（速度通过规则不因波动率单独改变）"
+        return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
