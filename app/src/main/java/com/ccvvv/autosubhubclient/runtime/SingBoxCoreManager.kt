@@ -396,7 +396,15 @@ class SingBoxCoreManager(
         return (value.toDoubleOrNull() ?: 0.0) * multiplier
     }
 
-    private fun coefficientOfVariationPct(samples: List<Double>): Double {\n        if (samples.isEmpty()) return 0.0\n        val mean = samples.average()\n        if (mean <= 0.0) return 0.0\n        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size\n        return kotlin.math.sqrt(variance) / mean * 100.0\n    }\n\n    private fun isStableDownload(samples: List<Double>): Boolean {
+    private fun coefficientOfVariationPct(samples: List<Double>): Double {
+        if (samples.isEmpty()) return 0.0
+        val mean = samples.average()
+        if (mean <= 0.0) return 0.0
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance) / mean * 100.0
+    }
+
+    private fun isStableDownload(samples: List<Double>): Boolean {
         if (samples.size < 4) return false
         val mean = samples.average()
         if (mean <= 0.0) return false
