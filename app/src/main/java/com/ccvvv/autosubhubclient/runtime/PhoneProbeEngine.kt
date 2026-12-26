@@ -412,6 +412,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                     .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
                     .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
+                    .put("network_quality_skip_upload", NETWORK_QUALITY_SKIP_UPLOAD)
+                    .put("network_quality_download_stable_seconds", NETWORK_QUALITY_STABLE_SECONDS)
+                    .put("network_quality_download_stable_threshold", NETWORK_QUALITY_STABLE_THRESHOLD)
                     .put("network_quality_engine", "runtime-detected-per-node")
                 .put("network_quality_serial", true)
                     .put("network_quality_concurrency", NETWORK_QUALITY_WORKERS)
@@ -865,7 +868,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
                                     lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
                                     lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
-                                    concurrency = NETWORK_QUALITY_WORKERS
+                                    concurrency = NETWORK_QUALITY_WORKERS,
+                                    skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
+                                    downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
+                                    downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD
                                 )
                             ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                         } catch (error: Exception) {
@@ -887,7 +893,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
                         val verdict = if (passed) "通过" else "未通过"
-                        val uploadSummary = if (earlyStopped) {
+                        val uploadSummary = if (probeResult.optBoolean("skip_upload", false)) {
+                            "上传测速：未执行（仅下载模式）"
+                        } else if (earlyStopped) {
                             "上传测速：未执行（下载速度稳定后提前结束）"
                         } else {
                             "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）"
@@ -1440,6 +1448,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
+        private const val NETWORK_QUALITY_SKIP_UPLOAD = true
+        private const val NETWORK_QUALITY_STABLE_SECONDS = 2
+        private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300

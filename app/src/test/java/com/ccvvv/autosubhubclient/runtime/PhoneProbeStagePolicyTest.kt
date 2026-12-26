@@ -97,6 +97,20 @@ class PhoneProbeStagePolicyTest {
             .put("early_stop_reason", "download_throughput_stable")
             .put("idle_latency_ms", 28)
             .put("download_capacity_bps", 12_000_000)
+            .put("download_rpm", 120)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
+    @Test fun downloadOnlyModePassesWithoutUploadMetrics() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("early_stop", true)
+            .put("early_stop_reason", "upload_phase_detected_download_only")
+            .put("skip_upload", true)
+            .put("idle_latency_ms", 35)
+            .put("download_capacity_bps", 372_600)
+            .put("download_rpm", 0)
+            .put("upload_capacity", "未执行（仅下载模式）")
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
