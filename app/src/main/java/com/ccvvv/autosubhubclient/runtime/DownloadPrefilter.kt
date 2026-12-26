@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 /** Three-second, serial-request download gate. Network Quality itself is not changed. */
 internal object DownloadPrefilter {
     const val WINDOW_MS = 3_000L
-    const val BYTE_LIMIT = 1_000_000L
+    const val BYTE_LIMIT = 1024L * 1024L
     const val MIN_SPEED_MBPS = 1.0
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
