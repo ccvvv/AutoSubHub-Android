@@ -365,6 +365,17 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val id = allNodes.nodeId(index)
                         stageRowsById[id] != null
                     }) { "阶段 ${stageKey} 结果不完整" }
+                    if (stageKey == "download_prefilter") {
+                        val prefilterRows = stageIndexes.mapNotNull { index ->
+                            stageRowsById[allNodes.nodeId(index)]
+                        }
+                        val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(prefilterRows)
+                        val timestamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                        onProgress(summary.logLines(timestamp))
+                        require(summary.total == prefilterRows.size) {
+                            "预筛速度统计覆盖不完整：${summary.total}/${prefilterRows.size}"
+                        }
+                    }
                     onProgress("阶段完成：${stageKey}；通过 ${stageIndexes.count { index ->
                         stageRowsById[allNodes.nodeId(index)]?.optString("status") == passedStatus
                     }}/${stageIndexes.size}")
@@ -890,6 +901,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
+                                .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
@@ -909,10 +921,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                         }
                     } finally { stopExecutor(prefilterPool) }
-                    onProgress(
-                        "快速下载预筛结束：候选 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）；无数据错误 ${errorCount.get()}\n" +
-                            "实测速度分布（Mbps）：<1 ${belowOneMbps.get()}；1–3 ${oneToThreeMbps.get()}；3–5 ${threeToFiveMbps.get()}；5–10 ${fiveToTenMbps.get()}；≥10 ${tenMbpsOrMore.get()}"
+                    val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
+                        prefilterTargets.map { name -> rowsById.getValue(ids.getValue(name)) }
                     )
+                    val timestamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                    onProgress(summary.logLines(timestamp))
+                    require(summary.total == prefilterTargets.size) {
+                        "预筛速度统计覆盖不完整：${summary.total}/${prefilterTargets.size}"
+                    }
                 } else onProgress("快速下载预筛：无待筛节点")
             }
 
