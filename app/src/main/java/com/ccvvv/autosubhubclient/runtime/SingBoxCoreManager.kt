@@ -21,7 +21,8 @@ data class NetworkQualityRuntimeConfig(
     val concurrency: Int = 1,
     val skipUpload: Boolean = true,
     val downloadStableSeconds: Int = 2,
-    val downloadStableThreshold: Double = 5.0
+    val downloadStableThreshold: Double = 5.0,
+    val dnsPreflightTimeoutMs: Int = 3000
 )
 
 class SingBoxCoreManager(
@@ -231,6 +232,7 @@ class SingBoxCoreManager(
         require(runtimeConfig.lowSpeedThresholdBps > 0L && runtimeConfig.lowSpeedDurationSeconds > 0)
         require(runtimeConfig.downloadStableSeconds in 1..10)
         require(runtimeConfig.downloadStableThreshold > 0.0 && runtimeConfig.downloadStableThreshold <= 50.0)
+        require(runtimeConfig.dnsPreflightTimeoutMs in 500..10000)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
         val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }?.removePrefix("sing-box version ")?.trim() ?: error("无法识别 sing-box 版本")
@@ -471,6 +473,7 @@ class SingBoxCoreManager(
                     .put("skip_upload", runtimeConfig.skipUpload)
                     .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                     .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                    .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
                 return earlyResult
             }
 
@@ -491,6 +494,7 @@ class SingBoxCoreManager(
                 .put("skip_upload", runtimeConfig.skipUpload)
                 .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                 .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             readerThread?.join(500)
