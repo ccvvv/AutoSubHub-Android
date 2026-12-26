@@ -845,6 +845,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
                                 .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
+                                .put("request_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
@@ -852,7 +853,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 row.put("status", "prefilter_passed")
                                 passedCount.incrementAndGet()
                             } else {
-                                row.put("status", "failed").put("failure_stage", measured.status)
+                                row.put("status", measured.status).put("failure_stage", "download_prefilter")
                                 failedCount.incrementAndGet()
                                 onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
                             }
@@ -930,7 +931,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                 .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
                 .put("network_quality_engine", "runtime-detected-per-node")
-                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("network_quality"))
+                .put("probe_pipeline", JSONArray().put("tcp").put("singbox_proxy").put("application_sites").put("streaming").put("download_prefilter").put("network_quality"))
                 .put("service_timeout_seconds", 5).put("service_retry_attempts", 1).put("streaming_timeout_seconds", 8)
                 .put("confirmed_dead_requires_control_node", true)
                  .put("service_urls", JSONObject().put("youtube", "https://www.youtube.com/").put("telegram", "https://web.telegram.org/")
