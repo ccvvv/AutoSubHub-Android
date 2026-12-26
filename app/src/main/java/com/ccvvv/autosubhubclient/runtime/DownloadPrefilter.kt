@@ -161,7 +161,7 @@ internal object DownloadPrefilter {
         }
     }
 
-    private val DEADLINE_EXECUTOR = Executors.newSingleThreadScheduledExecutor(
+    private val DEADLINE_EXECUTOR = Executors.newScheduledThreadPool(10,
         ThreadFactory { runnable -> Thread(runnable, "prefilter-deadline").apply { isDaemon = true } }
     )
 }
