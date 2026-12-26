@@ -207,14 +207,14 @@ class MainActivity : Activity() {
                     }
                     // Append in place: replacing the full TextView text on every tick
                     // resets its layout/selection and causes visible flicker while scrolling.
-                    if (editable.isNotEmpty()) editable.append("\\n")
-                    editable.append(batch.joinToString("\\n"))
+                    if (editable.isNotEmpty()) editable.append("\n")
+                    editable.append(batch.joinToString("\n"))
                     runtimeLogLineCount += batch.size
                     if (runtimeLogLineCount > 1200) {
                         var removeLines = runtimeLogLineCount - 1200
                         var cutIndex = -1
                         for (index in 0 until editable.length) {
-                            if (editable[index] == '\\n') {
+                            if (editable[index] == '\n') {
                                 removeLines--
                                 if (removeLines == 0) {
                                     cutIndex = index + 1
