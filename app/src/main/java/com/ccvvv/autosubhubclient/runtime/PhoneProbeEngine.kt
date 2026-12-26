@@ -868,7 +868,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
                             downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                             downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                            dnsPreflightTimeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs
+                            dnsPreflightTimeoutMs = NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS
                         )
                         val workerIndex = builtConfig!!.selectorTags.indexOf(selector)
                         check(workerIndex >= 0) { "Network Quality 找不到当前 worker selector：$selector" }
@@ -886,18 +886,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 singBoxCore!!.networkQuality(
                                     builtConfig!!.config!!.toString(),
                                     outboundTag,
-                                    NetworkQualityRuntimeConfig(
-                                        maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
-                                        idleLatencyTimeoutSeconds = NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS,
-                                        noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
-                                        lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
-                                        lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
-                                        concurrency = NETWORK_QUALITY_WORKERS,
-                                        skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
-                                        downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
-                                        downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                                        dnsPreflightTimeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs
-                                    )
+                                    qualityRuntimeConfig
                                 ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                             } catch (error: Exception) {
                                 onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
