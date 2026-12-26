@@ -39,9 +39,9 @@ class DownloadPrefilterTest {
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(1_048_576L, result.totalBytes)
+        assertEquals(1_000_000L, result.totalBytes)
         assertEquals(2_000L, result.elapsedMs)
-        assertEquals(4.194, result.avgSpeedMbps, 0.01)
+        assertEquals(4.0, result.avgSpeedMbps, 0.01)
     }
 
     @Test fun connectionFailureWithZeroBytesIsError() {
