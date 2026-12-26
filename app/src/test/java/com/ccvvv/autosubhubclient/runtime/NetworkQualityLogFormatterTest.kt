@@ -4,20 +4,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkQualityLogFormatterTest {
-    @Test fun nodeRecordDisplaysAllBandwidthValuesInMebibytes() {
+    @Test fun nodeRecordDisplaysAllBandwidthValuesInDecimalMegabytes() {
         val record = NetworkQualityLogFormatter.nodeResult(
             taskId = "task-1",
             nodeId = "node-1",
             nodeName = "Test Node",
             round = 1,
-            downloadLimitBps = 41_943_040L,
-            uploadLimitBps = 8_388_608L,
-            downloadBps = 41_943_040L,
-            uploadBps = 16_777_216L,
+            downloadLimitBps = 40_000_000L,
+            uploadLimitBps = 8_000_000L,
+            downloadBps = 40_000_000L,
+            uploadBps = 16_000_000L,
             downloadLimited = true,
             uploadLimited = false,
-            downloadBytes = 18L * 1024L * 1024L,
-            uploadBytes = 7L * 1024L * 1024L,
+            downloadBytes = 18_000_000L,
+            uploadBytes = 7_000_000L,
             downloadWaitMs = 820L,
             uploadWaitMs = 0L,
             downloadWaitCount = 12L,
@@ -32,12 +32,12 @@ class NetworkQualityLogFormatterTest {
             coreVersion = "1.14.11-custom",
             coreSha256 = "a".repeat(64)
         )
-        assertTrue(record.contains("download_limit_mib_s=5.00"))
-        assertTrue(record.contains("upload_limit_mib_s=1.00"))
-        assertTrue(record.contains("actual_download_mib_s=5.00"))
-        assertTrue(record.contains("actual_upload_mib_s=2.00"))
-        assertTrue(record.contains("download_mib=18.00"))
-        assertTrue(record.contains("upload_mib=7.00"))
+        assertTrue(record.contains("download_limit_mb_s=5.00"))
+        assertTrue(record.contains("upload_limit_mb_s=1.00"))
+        assertTrue(record.contains("actual_download_mb_s=5.00"))
+        assertTrue(record.contains("actual_upload_mb_s=2.00"))
+        assertTrue(record.contains("download_mb=18.00"))
+        assertTrue(record.contains("upload_mb=7.00"))
         assertTrue(record.contains("download_limited=true"))
         assertTrue(record.contains("upload_limited=false"))
         assertTrue(record.contains("download_limiter_wait_ms=820"))
@@ -46,9 +46,9 @@ class NetworkQualityLogFormatterTest {
         assertTrue(!record.contains("_bps="))
     }
 
-    @Test fun summaryAndStartUseMebibytesPerSecond() {
-        val summary = NetworkQualityLogFormatter.roundSummary("task-1", 1, 41_943_040L, 6, 6, 2, 4, 0, 1000)
-        val start = NetworkQualityLogFormatter.roundStart("task-1", 1, 6, 41_943_040L, 8_388_608L, 6)
+    @Test fun summaryAndStartUseMegabytesPerSecond() {
+        val summary = NetworkQualityLogFormatter.roundSummary("task-1", 1, 40_000_000L, 6, 6, 2, 4, 0, 1000)
+        val start = NetworkQualityLogFormatter.roundStart("task-1", 1, 6, 41_943_040L, 8_000_000L, 6)
         assertTrue(summary.contains("download_limit_mib_s=5.00"))
         assertTrue(start.contains("download_limit_mib_s=5.00"))
         assertTrue(start.contains("upload_limit_mib_s=1.00"))
