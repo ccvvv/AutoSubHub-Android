@@ -25,6 +25,7 @@ class NetworkQualityConfigBuilderTest {
         assertNull(result.optJSONArray("inbounds"))
         assertNull(result.optJSONObject("experimental"))
         assertEquals("node-target", result.getJSONObject("route").getString("final"))
+        assertEquals("network-quality-proxy-doh", result.getJSONObject("route").getString("default_domain_resolver"))
         assertNull(result.getJSONObject("route").optJSONArray("rules"))
         val dns = result.getJSONObject("dns")
         assertEquals("network-quality-direct-doh", dns.getString("final"))
