@@ -126,13 +126,17 @@ internal object DownloadPrefilter {
             check(code in 200..299) { "Apple download HTTP $code" }
             val buffer = ByteArray(16 * 1024)
             var received = 0L
-            connection.inputStream.use { input ->
-                while (received < remainingBytes && nowMs() < deadlineMs) {
-                    val count = input.read(buffer, 0,
-                        minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                    if (count < 0) break
-                    if (count > 0) received += count
+            try {
+                connection.inputStream.use { input ->
+                    while (received < remainingBytes && nowMs() < deadlineMs) {
+                        val count = input.read(buffer, 0,
+                            minOf(buffer.size.toLong(), remainingBytes - received).toInt())
+                        if (count < 0) break
+                        if (count > 0) received += count
+                    }
                 }
+            } catch (_: java.net.SocketTimeoutException) {
+                // Keep partial bytes delivered before the overall three-second window expired.
             }
             return received
         } finally {
