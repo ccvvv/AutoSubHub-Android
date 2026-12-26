@@ -92,7 +92,7 @@ replace_once("common/networkquality/networkquality.go",
 \t}""")
 
 replace_once("common/networkquality/http.go",
-"""\treadCounters []N.CountFunc,
+"""\treadCounters  []N.CountFunc,
 \twriteCounters []N.CountFunc,
 ) (*http.Client, error) {""",
 """\treadCounters []N.CountFunc,
