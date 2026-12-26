@@ -57,7 +57,7 @@ internal object NetworkQualityConfigBuilder {
         route.put("final", outboundTag)
         // Bootstrap node/outbound domain names through direct DoH. Using the
         // proxied DoH here would require the tested outbound before resolving it.
-        route.put("default_domain_resolver", JSONObject().put("server", DIRECT_DNS_TAG))
+        route.put("default_domain_resolver", DIRECT_DNS_TAG)
         config.put("route", route)
         config.put("dns", dnsConfig(outboundTag))
         return config
