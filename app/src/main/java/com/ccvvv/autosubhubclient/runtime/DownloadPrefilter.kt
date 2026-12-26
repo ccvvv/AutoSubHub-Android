@@ -18,10 +18,11 @@ internal object DownloadPrefilter {
         val totalBytes: Long,
         val elapsedMs: Long,
         val avgSpeedMbps: Double,
+        val requestCount: Int,
         val error: String? = null
     )
 
-    /** Fetch callback performs exactly one serial GET and returns bytes received by that response. */
+    /** Testable serial request loop. The clock includes config lookup and every GET. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
@@ -29,6 +30,7 @@ internal object DownloadPrefilter {
         val started = nowMs()
         val deadline = started + WINDOW_MS
         var total = 0L
+        var requestCount = 0
         var error: String? = null
         while (total < BYTE_LIMIT) {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
@@ -37,11 +39,12 @@ internal object DownloadPrefilter {
             val received = try {
                 fetch(remainingMs, remainingBytes)
             } catch (failure: Exception) {
-                error = failure.javaClass.simpleName + ": " + failure.message.orEmpty()
+                error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
                 0L
             }
+            requestCount++
             if (received <= 0L) break
-            total += received
+            total += received.coerceAtMost(remainingBytes)
         }
         val elapsed = (nowMs() - started).coerceAtLeast(1L)
         val speed = total * 8.0 / elapsed / 1000.0
@@ -50,21 +53,34 @@ internal object DownloadPrefilter {
             speed >= MIN_SPEED_MBPS -> "prefilter_passed"
             else -> "prefilter_failed"
         }
-        return Result(status, total, elapsed, speed, error)
+        return Result(status, total, elapsed, speed, requestCount, error)
     }
 
-    /** Resolve Apple's current large-download URL through this node's own outbound. */
-    fun resolveDownloadUrl(proxy: Proxy): String {
+    /** Resolve Apple's per-session large-download URL through this node's own outbound. */
+    fun resolveDownloadUrl(proxy: Proxy, timeoutMs: Long): String {
         val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
         try {
-            connection.connectTimeout = WINDOW_MS.toInt()
-            connection.readTimeout = WINDOW_MS.toInt()
+            val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
+            connection.connectTimeout = timeout
+            connection.readTimeout = timeout
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            check(connection.responseCode in 200..299) { "Apple config HTTP ${connection.responseCode}" }
-            val config = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-            val urls = config.optJSONObject("urls") ?: error("Apple config 缺少 urls")
+            val code = connection.responseCode
+            check(code in 200..299) { "Apple config HTTP $code" }
+            val bytes = connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                while (out.size() <= 128 * 1024) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    out.write(buffer, 0, count)
+                }
+                check(out.size() <= 128 * 1024) { "Apple config 响应超过 128 KiB" }
+                out.toByteArray()
+            }
+            val urls = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("urls")
+                ?: error("Apple config 缺少 urls")
             return urls.optString("large_https_download_url")
                 .takeIf { it.startsWith("https://") }
                 ?: error("Apple config 缺少有效 large_https_download_url")
@@ -73,40 +89,50 @@ internal object DownloadPrefilter {
         }
     }
 
-    fun probe(proxy: Proxy): Result {
-        val target = try {
-            resolveDownloadUrl(proxy)
-        } catch (failure: Exception) {
-            return Result("prefilter_error", 0L, 0L, 0.0,
-                failure.javaClass.simpleName + ": " + failure.message.orEmpty())
-        }
-        return measure { remainingMs, remainingBytes ->
-            downloadOnce(target, proxy, remainingMs, remainingBytes)
-        }
+    fun probe(
+        proxy: Proxy,
+        nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
+    ): Result {
+        val started = nowMs()
+        var target: String? = null
+        return measure(fetch = { remainingMs, remainingBytes ->
+            if (target == null) target = resolveDownloadUrl(proxy, remainingMs)
+            val deadline = started + WINDOW_MS
+            val currentRemaining = (deadline - nowMs()).coerceAtLeast(0L)
+            if (currentRemaining <= 0L) 0L
+            else downloadOnce(target!!, proxy, deadline, remainingBytes, nowMs)
+        }, nowMs = nowMs)
     }
 
-    private fun downloadOnce(target: String, proxy: Proxy, remainingMs: Long, remainingBytes: Long): Long {
+    /** One GET per call; response bytes are consumed serially and capped at the remaining budget. */
+    private fun downloadOnce(
+        target: String,
+        proxy: Proxy,
+        deadlineMs: Long,
+        remainingBytes: Long,
+        nowMs: () -> Long
+    ): Long {
+        val remaining = (deadlineMs - nowMs()).coerceAtLeast(0L)
+        if (remaining <= 0L) return 0L
         val connection = URL(target).openConnection(proxy) as HttpURLConnection
         try {
-            val timeout = remainingMs.coerceIn(1L, WINDOW_MS).toInt()
+            val timeout = remaining.coerceIn(1L, WINDOW_MS).toInt()
             connection.connectTimeout = timeout
             connection.readTimeout = timeout
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            check(connection.responseCode in 200..299) { "Apple download HTTP ${connection.responseCode}" }
+            val code = connection.responseCode
+            check(code in 200..299) { "Apple download HTTP $code" }
             val buffer = ByteArray(16 * 1024)
             var received = 0L
-            try {
-                connection.inputStream.use { input ->
-                    while (received < remainingBytes) {
-                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                        if (count < 0) break
-                        if (count > 0) received += count
-                    }
+            connection.inputStream.use { input ->
+                while (received < remainingBytes && nowMs() < deadlineMs) {
+                    val count = input.read(buffer, 0,
+                        minOf(buffer.size.toLong(), remainingBytes - received).toInt())
+                    if (count < 0) break
+                    if (count > 0) received += count
                 }
-            } catch (_: java.net.SocketTimeoutException) {
-                // Preserve bytes already received when the three-second window expires mid-response.
             }
             return received
         } finally {
