@@ -3,7 +3,7 @@ package com.ccvvv.autosubhubclient.runtime
 /** Detects a positive native Network Quality download-capacity progress sample. */
 internal object NetworkQualityProgressParser {
     private val downloadPattern = Regex(
-        """(?:^|\\s)Download:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(Gbps|Mbps|Kbps|bps)""",
+        """(?:^|\s)Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)""",
         RegexOption.IGNORE_CASE
     )
 
