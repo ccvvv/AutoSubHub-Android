@@ -263,7 +263,7 @@ class SingBoxCoreManager(
             var lastProgressLine = ""
             var idleLatencyMs = 0L
             var lastHeartbeatAt = startedAt
-            val samples = ArrayList<Double>(4)
+            val samples = ArrayList<Double>(6)\n            val sampleTimes = ArrayList<Long>(6)\n            var lastAcceptedSampleAt = 0L
             var earlyResult: JSONObject? = null
             val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""")
@@ -290,13 +290,27 @@ class SingBoxCoreManager(
                             lastProgressLine = line
                             val mbps = bps / 8.0 / 1024.0 / 1024.0
                             onProgress("下载采样：${String.format(java.util.Locale.US, "%.3f", mbps)} MB/s；RPM=$rpm")
-                            if (bps > 0.0) {
+                            if (bps > 0.0 && (lastAcceptedSampleAt == 0L ||
+                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastAcceptedSampleAt) >= 1000L)) {
+                                val acceptedAt = System.nanoTime()
+                                lastAcceptedSampleAt = acceptedAt
                                 samples.add(bps)
-                                if (samples.size > 4) samples.removeAt(0)
-                                onProgress("有效采样：${samples.size}/4；当前速度波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
-                                if (samples.size == 4 && isStableDownload(samples)) {
+                                sampleTimes.add(acceptedAt)
+                                if (samples.size > 6) {
+                                    samples.removeAt(0)
+                                    sampleTimes.removeAt(0)
+                                }
+                                val observationMs = if (sampleTimes.size >= 2)
+                                    TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
+                                val variation = coefficientOfVariationPct(samples)
+                                onProgress("有效采样：${samples.size}/6；观测：${observationMs} ms；速度波动：${String.format(java.util.Locale.US, "%.2f", variation)}%；采样间隔≥1秒")
+                                if (samples.size == 6 && observationMs >= 5000L && isStableDownload(samples)) {
                                     val averageBps = samples.average().toLong().coerceAtLeast(1L)
-                                    onProgress("判定：连续 4 个有效采样的速度波动不超过 5%；停止当前节点")
+                                    val rangePct = (samples.maxOrNull()!! - samples.minOrNull()!!) / averageBps * 100.0
+                                    val firstHalf = samples.take(3).average()
+                                    val secondHalf = samples.takeLast(3).average()
+                                    val risePct = ((secondHalf - firstHalf) / firstHalf * 100.0).coerceAtLeast(0.0)
+                                    onProgress("判定通过：6 个有效采样覆盖 ${observationMs} ms；CV=${String.format(java.util.Locale.US, "%.2f", variation)}%；极差=${String.format(java.util.Locale.US, "%.2f", rangePct)}%；后半段增幅=${String.format(java.util.Locale.US, "%.2f", risePct)}%；停止当前节点")
                                     earlyResult = JSONObject()
                                         .put("status", "measured")
                                         .put("early_stop", true)
@@ -342,7 +356,7 @@ class SingBoxCoreManager(
                 if (TimeUnit.NANOSECONDS.toMillis(current - lastHeartbeatAt) >= 1000L) {
                     val elapsedSeconds = TimeUnit.NANOSECONDS.toMillis(current - startedAt) / 1000.0
                     val phase = if (downloadPhaseAt > 0L) "下载阶段" else "等待原生阶段输出"
-                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsedSeconds)} 秒；状态=$phase；有效采样 ${samples.size}/4；原生进程仍运行")
+                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsedSeconds)} 秒；状态=$phase；有效采样 ${samples.size}/6；原生进程仍运行")
                     lastHeartbeatAt = current
                 }
             }
@@ -405,11 +419,16 @@ class SingBoxCoreManager(
     }
 
     private fun isStableDownload(samples: List<Double>): Boolean {
-        if (samples.size < 4) return false
+        if (samples.size < 6) return false
         val mean = samples.average()
         if (mean <= 0.0) return false
         val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
-        return kotlin.math.sqrt(variance) / mean <= 0.05
+        val coefficientOfVariation = kotlin.math.sqrt(variance) / mean
+        val rangeRatio = (samples.maxOrNull()!! - samples.minOrNull()!!) / mean
+        val firstHalfAverage = samples.take(3).average()
+        val secondHalfAverage = samples.takeLast(3).average()
+        val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
+        return coefficientOfVariation <= 0.05 && rangeRatio <= 0.10 && !upwardTrend
     }
 
     private fun formatProgressBitrate(bps: Long): String = when {
