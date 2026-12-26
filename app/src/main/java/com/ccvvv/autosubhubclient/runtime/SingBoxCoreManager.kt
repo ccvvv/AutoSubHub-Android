@@ -265,8 +265,8 @@ class SingBoxCoreManager(
             var lastHeartbeatAt = startedAt
             val samples = ArrayList<Double>(4)
             var earlyResult: JSONObject? = null
-            val downloadPattern = Regex("""Download:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(Gbps|Mbps|Kbps|bps)\\s+RPM:\\s*(\\d+)""", RegexOption.IGNORE_CASE)
-            val idlePattern = Regex("""Idle Latency:\\s*(\\d+)\\s*ms""")
+            val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
+            val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""")
 
             while (started.isAlive || !readerFinished.get() || lines.isNotEmpty()) {
                 val now = System.nanoTime()
@@ -365,7 +365,7 @@ class SingBoxCoreManager(
                 throw IllegalStateException("sing-box Network Quality 进程未正常结束")
             }
             readerThread?.join(1500)
-            val output = synchronized(captured) { captured.joinToString("\\n") }
+            val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
             check(started.exitValue() == 0) {
                 "sing-box Network Quality 执行失败：" + output.takeLast(2500)
