@@ -2,12 +2,12 @@ package com.ccvvv.autosubhubclient.runtime
 
 import java.util.Locale
 
-/** Human-readable audit records use MiB and MiB/s; core APIs still accept bits/second. */
+/** Human-readable audit records use decimal MB and MB/s; core APIs still accept bits/second. */
 internal object NetworkQualityLogFormatter {
-    private const val BYTES_PER_MIB = 1024.0 * 1024.0
+    private const val BYTES_PER_MB = 1_000_000.0
 
     private fun mibPerSecondFromBitsPerSecond(value: Long): String =
-        String.format(Locale.US, "%.2f", value / 8.0 / BYTES_PER_MIB)
+        String.format(Locale.US, "%.2f", value / 8.0 / BYTES_PER_MB)
 
     private fun mib(value: Long): String =
         String.format(Locale.US, "%.2f", value / BYTES_PER_MIB)
@@ -43,14 +43,14 @@ internal object NetworkQualityLogFormatter {
         appendLine("task_id=$taskId")
         appendLine("node_id=$nodeId")
         appendLine("node_name=$nodeName")
-        appendLine("download_limit_mib_s=${mibPerSecondFromBitsPerSecond(downloadLimitBps)}")
-        appendLine("upload_limit_mib_s=${mibPerSecondFromBitsPerSecond(uploadLimitBps)}")
-        appendLine("actual_download_mib_s=${mibPerSecondFromBitsPerSecond(downloadBps)}")
-        appendLine("actual_upload_mib_s=${mibPerSecondFromBitsPerSecond(uploadBps)}")
+        appendLine("download_limit_mb_s=${mibPerSecondFromBitsPerSecond(downloadLimitBps)}")
+        appendLine("upload_limit_mb_s=${mibPerSecondFromBitsPerSecond(uploadLimitBps)}")
+        appendLine("actual_download_mb_s=${mibPerSecondFromBitsPerSecond(downloadBps)}")
+        appendLine("actual_upload_mb_s=${mibPerSecondFromBitsPerSecond(uploadBps)}")
         appendLine("download_limited=$downloadLimited")
         appendLine("upload_limited=$uploadLimited")
-        appendLine("download_mib=${mib(downloadBytes)}")
-        appendLine("upload_mib=${mib(uploadBytes)}")
+        appendLine("download_mb=${mib(downloadBytes)}")
+        appendLine("upload_mb=${mib(uploadBytes)}")
         appendLine("download_limiter_wait_ms=$downloadWaitMs")
         appendLine("upload_limiter_wait_ms=$uploadWaitMs")
         appendLine("download_limiter_wait_count=$downloadWaitCount")
