@@ -260,7 +260,6 @@ class SingBoxCoreManager(
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
             val startedAt = System.nanoTime()
             var downloadPhaseAt = 0L
-            var lastProgressLine = ""
             var idleLatencyMs = 0L
             var lastHeartbeatAt = startedAt
             val samples = ArrayList<Double>(6)
@@ -288,51 +287,55 @@ class SingBoxCoreManager(
                     if (match != null) {
                         val bps = parseProgressBitrate(match.groupValues[1], match.groupValues[2])
                         val rpm = match.groupValues[3].toIntOrNull() ?: 0
-                        if (line != lastProgressLine) {
-                            lastProgressLine = line
-                            val mbps = bps / 8.0 / 1024.0 / 1024.0
-                            onProgress("下载采样：${String.format(java.util.Locale.US, "%.3f", mbps)} MB/s；RPM=$rpm")
-                            if (bps > 0.0 && (lastAcceptedSampleAt == 0L ||
-                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastAcceptedSampleAt) >= 1000L)) {
-                                val acceptedAt = System.nanoTime()
-                                lastAcceptedSampleAt = acceptedAt
-                                samples.add(bps)
-                                sampleTimes.add(acceptedAt)
-                                if (samples.size > 6) {
-                                    samples.removeAt(0)
-                                    sampleTimes.removeAt(0)
-                                }
-                                val observationMs = if (sampleTimes.size >= 2)
-                                    TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
-                                val variation = coefficientOfVariationPct(samples)
-                                onProgress("有效采样：${samples.size}/6；观测：${observationMs} ms；速度波动：${String.format(java.util.Locale.US, "%.2f", variation)}%；采样间隔≥1秒")
-                                if (samples.size == 6 && observationMs >= 5000L && isStableDownload(samples)) {
-                                    val averageBps = samples.average().toLong().coerceAtLeast(1L)
-                                    val rangePct = (samples.maxOrNull()!! - samples.minOrNull()!!) / averageBps * 100.0
-                                    val firstHalf = samples.take(3).average()
-                                    val secondHalf = samples.takeLast(3).average()
-                                    val risePct = ((secondHalf - firstHalf) / firstHalf * 100.0).coerceAtLeast(0.0)
-                                    onProgress("判定通过：6 个有效采样覆盖 ${observationMs} ms；CV=${String.format(java.util.Locale.US, "%.2f", variation)}%；极差=${String.format(java.util.Locale.US, "%.2f", rangePct)}%；后半段增幅=${String.format(java.util.Locale.US, "%.2f", risePct)}%；停止当前节点")
-                                    earlyResult = JSONObject()
-                                        .put("status", "measured")
-                                        .put("early_stop", true)
-                                        .put("early_stop_reason", "download_throughput_stable")
-                                        .put("idle_latency_ms", idleLatencyMs)
-                                        .put("download_capacity_bps", averageBps)
-                                        .put("download_capacity", formatProgressBitrate(averageBps))
-                                        .put("download_capacity_accuracy", "High")
-                                        .put("download_rpm", rpm)
-                                        .put("download_rpm_accuracy", "High")
-                                        .put("upload_capacity_bps", 0)
-                                        .put("upload_capacity", "not_tested")
-                                        .put("upload_capacity_accuracy", "Low")
-                                        .put("upload_rpm", 0)
-                                        .put("upload_rpm_accuracy", "Low")
-                                        .put("download_stability_samples", samples.size)
-                                        .put("download_stability_tolerance_pct", 5)
-                                        .put("download_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt))
-                                    break
-                                }
+                        val currentSampleAt = System.nanoTime()
+                        val mbps = bps / 8.0 / 1024.0 / 1024.0
+                        onProgress("下载观测：${String.format(java.util.Locale.US, "%.3f", mbps)} MB/s；RPM=$rpm")
+                        if (bps > 0.0 && (lastAcceptedSampleAt == 0L ||
+                            TimeUnit.NANOSECONDS.toMillis(currentSampleAt - lastAcceptedSampleAt) >= 1000L)) {
+                            lastAcceptedSampleAt = currentSampleAt
+                            samples.add(bps)
+                            sampleTimes.add(currentSampleAt)
+                            if (samples.size > 6) {
+                                samples.removeAt(0)
+                                sampleTimes.removeAt(0)
+                            }
+                            val observationMs = if (sampleTimes.size >= 2)
+                                TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
+                            val variation = coefficientOfVariationPct(samples)
+                            onProgress("有效采样：${samples.size}/6；观测：${observationMs} ms；速度波动：${String.format(java.util.Locale.US, "%.2f", variation)}%；采样间隔≥1秒")
+                            if (samples.size == 6 && observationMs >= 5000L && isStableDownload(samples)) {
+                                val averageBps = samples.average().toLong().coerceAtLeast(1L)
+                                val rangePct = (samples.maxOrNull()!! - samples.minOrNull()!!) / averageBps * 100.0
+                                val firstHalf = samples.take(3).average()
+                                val secondHalf = samples.takeLast(3).average()
+                                val risePct = ((secondHalf - firstHalf) / firstHalf * 100.0).coerceAtLeast(0.0)
+                                onProgress("判定通过：6 个有效采样覆盖 ${observationMs} ms；CV=${String.format(java.util.Locale.US, "%.2f", variation)}%；极差=${String.format(java.util.Locale.US, "%.2f", rangePct)}%；后半段增幅=${String.format(java.util.Locale.US, "%.2f", risePct)}%；停止当前节点")
+                                earlyResult = JSONObject()
+                                    .put("status", "measured")
+                                    .put("early_stop", true)
+                                    .put("early_stop_reason", "download_throughput_stable")
+                                    .put("idle_latency_ms", idleLatencyMs)
+                                    .put("download_capacity_bps", averageBps)
+                                    .put("download_capacity", formatProgressBitrate(averageBps))
+                                    .put("download_capacity_accuracy", "High")
+                                    .put("download_rpm", rpm)
+                                    .put("download_rpm_accuracy", "High")
+                                    .put("upload_capacity_bps", 0)
+                                    .put("upload_capacity", "not_tested")
+                                    .put("upload_capacity_accuracy", "Low")
+                                    .put("upload_rpm", 0)
+                                    .put("upload_rpm_accuracy", "Low")
+                                    .put("download_stability_samples", samples.size)
+                                    .put("download_stability_sample_interval_ms", 1000)
+                                    .put("download_stability_min_observation_ms", 5000)
+                                    .put("download_stability_tolerance_pct", 5)
+                                    .put("download_stability_max_range_pct", 10)
+                                    .put("download_stability_max_rise_pct", 3)
+                                    .put("download_stability_observation_ms", observationMs)
+                                    .put("download_stability_range_pct", rangePct)
+                                    .put("download_stability_rise_pct", risePct)
+                                    .put("download_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt))
+                                break
                             }
                         }
                     }
