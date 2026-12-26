@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.widget.ScrollView
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -21,6 +23,8 @@ import java.io.File
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import com.ccvvv.autosubhubclient.storage.LocalArtifactCleaner
 import com.ccvvv.autosubhubclient.storage.TaskStore
 import com.ccvvv.autosubhubclient.backend.BackendConfig
@@ -176,13 +180,28 @@ class MainActivity : Activity() {
             )
         }
         root.addView(runtimeLogScroll)
+        val runtimeLogBuffer = StringBuilder()
+        val maxRuntimeLogChars = 48 * 1024
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    val existing = runtimeLog.text.toString()
-                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
-                        "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    val wasAtBottom = runtimeLogScroll.getChildAt(0)?.let { child ->
+                        child.bottom - (runtimeLogScroll.scrollY + runtimeLogScroll.height) <=
+                            (24 * resources.displayMetrics.density).toInt()
+                    } ?: true
+                    val timestamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    runtimeLogBuffer.append(if (runtimeLogBuffer.isEmpty()) "" else "\n")
+                        .append("[$timestamp] ").append(message)
+                    if (runtimeLogBuffer.length > maxRuntimeLogChars) {
+                        val excess = runtimeLogBuffer.length - maxRuntimeLogChars
+                        val nextLine = runtimeLogBuffer.indexOf("\n", excess.coerceAtMost(runtimeLogBuffer.length))
+                        runtimeLogBuffer.delete(0, if (nextLine >= 0) nextLine + 1 else excess)
+                    }
+                    runtimeLog.text = runtimeLogBuffer.toString()
+                    if (wasAtBottom) {
+                        runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    }
                 }
             }
         }
@@ -681,6 +700,24 @@ class MainActivity : Activity() {
             }
         }
 
+        val progressHandler = Handler(Looper.getMainLooper())
+        val pendingProbeProgress = AtomicReference<String?>(null)
+        val progressUpdateScheduled = AtomicBoolean(false)
+        fun queueProbeProgress(message: String) {
+            pendingProbeProgress.set(message)
+            if (progressUpdateScheduled.compareAndSet(false, true)) {
+                progressHandler.postDelayed({
+                    val latest = pendingProbeProgress.getAndSet(null)
+                    if (latest != null && !isFinishing && !isDestroyed) {
+                        updateProbeProgress(latest)
+                    }
+                    progressUpdateScheduled.set(false)
+                    // Close the race where a worker publishes while the previous frame is rendering.
+                    pendingProbeProgress.get()?.let { queueProbeProgress(it) }
+                }, 200L)
+            }
+        }
+
         val resetProbeButton = Button(this).apply {
             text = "初始化测速环境"
             setOnClickListener {
@@ -766,16 +803,9 @@ class MainActivity : Activity() {
                                 progress.startsWith("【Network Quality")) {
                                 appendRuntimeLog(progress)
                             }
-                            // Keep the on-screen status synchronized with each completed node.
-                            // The progress line is the live status for the probe screen.
-                            // Refresh it for every completed node so concurrent completion
-                            // order is visible immediately instead of appearing to jump by 10.
-                            val shouldDisplay = true
-                            if (shouldDisplay) {
-                                runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) updateProbeProgress(progress)
-                                }
-                            }
+                            // Coalesce concurrent node completions into at most five UI refreshes per second.
+                            // The newest progress snapshot is retained; the probing pipeline is not throttled.
+                            queueProbeProgress(progress)
                         }
                         val message = "正式测速完成：${outcome.tested}/${outcome.total}\n" +
                             "通过：${outcome.passed}，失败：${outcome.tested - outcome.passed}\n" +
