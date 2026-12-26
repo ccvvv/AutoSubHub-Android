@@ -827,7 +827,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     rowsById.getValue(ids.getValue(it)).optString("status") == "streaming_passed"
                 }
                 if (prefilterTargets.isNotEmpty()) {
-                    val prefilterWorkers = minOf(DOWNLOAD_PREFILTER_WORKERS, builtConfig!!.selectorTags.size, prefilterTargets.size)
+                    val prefilterWorkers = minOf(PhoneProbeStagePolicy.downloadPrefilterWorkers(prefilterTargets.size), builtConfig!!.selectorTags.size)
                     val prefilterPool = Executors.newFixedThreadPool(prefilterWorkers)
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
