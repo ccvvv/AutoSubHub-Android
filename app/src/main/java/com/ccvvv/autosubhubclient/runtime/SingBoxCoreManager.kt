@@ -184,20 +184,29 @@ class SingBoxCoreManager(
     }
 
     fun version(): String {
-        val output = File(baseDir, "version.log")
+        // Network Quality workers call this concurrently. A shared version.log would
+        // let concurrent ProcessBuilder redirects truncate or interleave each other's output.
+        val output = File(baseDir, "version-${UUID.randomUUID()}.log")
         val binary = executable
-        val versionProcess = ProcessBuilder(
-            "/system/bin/linker64", binary.absolutePath, "version"
-        ).directory(baseDir).redirectErrorStream(true).redirectOutput(output).start()
-        if (!versionProcess.waitFor(10, TimeUnit.SECONDS)) {
-            stopProcess(versionProcess)
-            throw IllegalStateException("sing-box version 命令超时")
+        var versionProcess: Process? = null
+        try {
+            val started = ProcessBuilder(
+                "/system/bin/linker64", binary.absolutePath, "version"
+            ).directory(baseDir).redirectErrorStream(true).redirectOutput(output).start()
+            versionProcess = started
+            if (!started.waitFor(10, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box version 命令超时")
+            }
+            val text = output.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+            check(started.exitValue() == 0 && text.isNotBlank()) {
+                "sing-box 核心验证失败：${text.take(1500)}"
+            }
+            return text
+        } finally {
+            versionProcess?.let { if (it.isAlive) stopProcess(it) }
+            output.delete()
         }
-        val text = output.takeIf { it.isFile }?.readText()?.trim().orEmpty()
-        check(versionProcess.exitValue() == 0 && text.isNotBlank()) {
-            "sing-box 核心验证失败：${text.take(1500)}"
-        }
-        return text
     }
 
 
@@ -206,7 +215,7 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, downloadLimitBps: Long = 0L, uploadLimitBps: Long = 0L): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
@@ -222,7 +231,11 @@ class SingBoxCoreManager(
                 "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
-                "networkquality", "--max-runtime", maxRuntimeSeconds.toString()
+                "networkquality", "--max-runtime", maxRuntimeSeconds.toString(),
+                *buildList {
+                    if (downloadLimitBps > 0L) add("--download-limit-bps=" + downloadLimitBps)
+                    if (uploadLimitBps > 0L) add("--upload-limit-bps=" + uploadLimitBps)
+                }.toTypedArray()
             ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
             qualityProcess = started
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
@@ -239,7 +252,31 @@ class SingBoxCoreManager(
                 ?.removePrefix("sing-box version ")?.trim()
                 ?: error("无法从实际执行的 sing-box 二进制识别版本")
             val binaryDigest = sha256(binary)
-            return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            val parsed = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+
+            // Fail closed: a capped round must never infer "not saturated" from
+            // missing, disabled, or mismatched limiter telemetry.
+            fun verifyLimiter(direction: String, expectedLimitBps: Long) {
+                val stats = parsed.optJSONObject(direction + "_limiter")
+                    ?: error("Network Quality 缺少 ${direction} limiter 统计")
+                val enabled = stats.optBoolean("enabled", false)
+                if (expectedLimitBps > 0L) {
+                    check(enabled) { "Network Quality ${direction} 限速器未启用，拒绝判定晋级" }
+                    check(stats.optLong("limit_bps", -1L) == expectedLimitBps) {
+                        "Network Quality ${direction} 限速值与本轮配额不一致"
+                    }
+                    check(stats.has("bytes") && stats.has("wait_ms") &&
+                        stats.has("wait_count") && stats.has("samples") &&
+                        stats.has("elapsed_ms") && stats.has("saturated")) {
+                        "Network Quality ${direction} limiter 统计字段不完整，拒绝判定晋级"
+                    }
+                } else {
+                    check(!enabled) { "Network Quality 最终轮意外启用了 ${direction} 限速器" }
+                }
+            }
+            verifyLimiter("download", downloadLimitBps)
+            verifyLimiter("upload", uploadLimitBps)
+            return parsed
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
