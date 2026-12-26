@@ -49,30 +49,45 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
-            val originalBytes = bundle.candidateFile.readBytes()
-            val originalHash = sha256(originalBytes)
+            val memoryDiagnostics = ProbeMemoryDiagnostics { line -> onProgress(line) }
+            val originalHash = sha256(bundle.candidateFile)
+            memoryDiagnostics.mark("候选文件流式 SHA-256 完成", bundle.candidateCount)
             require(originalHash.equals(bundle.candidateSha256, true)) { "候选订阅 SHA-256 不匹配" }
-            val manifest = JSONObject(bundle.manifestFile.readText())
-            val allNodes = manifest.getJSONArray("nodes")
-            require(allNodes.length() == bundle.candidateCount) { "候选节点数量与 manifest 不一致" }
-            val yamlOptions = LoaderOptions().apply {
-                maxAliasesForCollections = 50
-                codePointLimit = 64 * 1024 * 1024
-                setAllowDuplicateKeys(false)
-            }
-            val yamlRoot = Yaml(SafeConstructor(yamlOptions)).load<Any?>(String(originalBytes, Charsets.UTF_8)) as? Map<*, *>
-                ?: error("候选 YAML 根节点不是映射")
-            val originalProxies = yamlRoot["proxies"] as? List<*>
-                ?: error("候选 YAML 缺少 proxies 列表")
-            val proxyByName = LinkedHashMap<String, Any?>()
-            originalProxies.forEachIndexed { index, item ->
-                val proxy = item as? Map<*, *> ?: error("proxies[$index] 不是映射")
-                val rawName = proxy["name"]?.toString().orEmpty()
-                val canonicalName = rawName.trim()
-                require(canonicalName.isNotEmpty() && proxyByName.put(canonicalName, item) == null) {
-                    "候选 YAML 节点名称为空或规范化后重复：$canonicalName"
+            memoryDiagnostics.start(bundle.candidateCount)
+            val manifestRoot = File(filesDir, "probe-manifest-work/$originalHash")
+            val manifestStore = try {
+                StreamingManifestNodeStore.parse(bundle.manifestFile, manifestRoot) { count ->
+                    if (count % 500 == 0) memoryDiagnostics.mark("Manifest 节点流式解析", count)
                 }
+            } catch (error: Throwable) {
+                memoryDiagnostics.finish("Manifest 流式解析失败", 0)
+                manifestRoot.deleteRecursively()
+                throw error
             }
+            val allNodes = manifestStore
+            if (allNodes.length() != bundle.candidateCount) {
+                allNodes.close()
+                manifestRoot.deleteRecursively()
+                memoryDiagnostics.finish("Manifest 节点数量不匹配", allNodes.length())
+                error("候选节点数量与 manifest 不一致")
+            }
+            memoryDiagnostics.mark("Manifest 流式解析完成", allNodes.length())
+            val parseRoot = File(filesDir, "probe-parse-work/$originalHash")
+            val proxyStore = try {
+                StreamingClashProxyStore.parse(bundle.candidateFile, parseRoot) { count ->
+                    if (count % 500 == 0) memoryDiagnostics.mark("YAML 事件解析并暂存", count)
+                }
+            } catch (error: Throwable) {
+                memoryDiagnostics.finish("YAML 流式解析失败", 0)
+                parseRoot.deleteRecursively()
+                allNodes.close()
+                manifestRoot.deleteRecursively()
+                throw error
+            }
+            var batchWorkRoot: File? = null
+            try {
+            memoryDiagnostics.mark("YAML 流式解析完成", proxyStore.orderedNames.size)
+            require(proxyStore.orderedNames.size == bundle.candidateCount) { "候选 YAML 节点数量与任务数量不一致" }
             val batchRanges = (0 until allNodes.length()).toList().chunked(BATCH_SIZE)
             val checkpointRoot = File(filesDir, "probe-batch-checkpoints/$originalHash")
             val checkpointFile = File(checkpointRoot, "checkpoint.json")
@@ -119,16 +134,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             }
             val batchRoot = File(filesDir, "probe-batch-work/$task").apply { mkdirs() }
-            val nodeIndexByName = (0 until allNodes.length()).associate {
-                allNodes.getJSONObject(it).getString("name").trim() to it
-            }
+            batchWorkRoot = batchRoot
+            val nodeIndexByName = allNodes.names.withIndex().associate { it.value to it.index }
             require(nodeIndexByName.size == allNodes.length()) { "manifest 节点名称规范化后重复" }
-            val uniqueNodeIds = (0 until allNodes.length()).map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
-            require(uniqueNodeIds.size == allNodes.length()) { "manifest 包含重复 node_id" }
-            val dependencyByName = proxyByName.mapValues { (_, value) ->
-                (value as? Map<*, *>)?.get("dialer-proxy")?.toString()?.trim().orEmpty()
-            }
-            try {
+            val dependencyByName = proxyStore.dependencyByName
+            val manifestNames = allNodes.names
+            require(manifestNames.all { proxyStore.containsName(it) }) { "Manifest 与 YAML 节点身份集合不一致" }
+            memoryDiagnostics.mark("节点身份与依赖索引构建完成", proxyStore.orderedNames.size)
                 // GLOBAL STAGE A: all TCP batches must finish before any sing-box runtime starts.
                 val tcpRowsById = LinkedHashMap<String, JSONObject>()
                 var tcpStageCompleted = 0
@@ -142,7 +154,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         onProgress("TCP 阶段第 " + batchNumber + "/" + batchRanges.size + " 批从断点恢复；批次进度 " + indexes.size + "/" + indexes.size + "；阶段累计 " + tcpStageCompleted + "/" + allNodes.length())
                         return@forEachIndexed
                     }
-                    val targetNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
+                    val targetNames = indexes.map { allNodes.nodeName(it) }
                     val includedIndexes = LinkedHashSet<Int>()
                     val dependencyQueue = java.util.ArrayDeque<String>()
                     targetNames.forEach { dependencyQueue.addLast(it) }
@@ -151,23 +163,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val index = nodeIndexByName[name] ?: error("节点 " + name + " 引用了不在 manifest 中的 dialer-proxy")
                         if (includedIndexes.add(index)) { val dep = dependencyByName[name].orEmpty(); if (dep.isNotBlank()) dependencyQueue.addLast(dep) }
                     }
-                    val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
-                    val selectedProxies = includedNames.map { name -> proxyByName[name] ?: error("候选 YAML 找不到节点：" + name) }
-                    val batchYamlRoot = LinkedHashMap<Any?, Any?>()
-                    yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
-                    batchYamlRoot["proxies"] = selectedProxies
-                    val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                    val includedNames = includedIndexes.sorted().map { allNodes.nodeName(it) }
+                    val batchBytes = proxyStore.dumpBatchYaml(includedNames)
                     val batchCandidate = File(batchRoot, "tcp-candidate-" + batchNumber + ".yaml")
                     val batchManifestFile = File(batchRoot, "tcp-manifest-" + batchNumber + ".json")
                     batchCandidate.writeBytes(batchBytes)
-                    val batchManifest = JSONObject()
-                    val manifestKeys = manifest.keys()
-                    while (manifestKeys.hasNext()) { val key = manifestKeys.next(); if (key != "nodes") batchManifest.put(key, manifest.get(key)) }
-                    val subsetNodes = JSONArray()
-                    includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
-                    batchManifest.put("nodes", subsetNodes)
+                    val batchManifest = allNodes.subsetManifest(includedIndexes.sorted())
                     batchManifestFile.writeText(batchManifest.toString())
-                    val batchNames = (0 until subsetNodes.length()).map { subsetNodes.getJSONObject(it).getString("name").trim() }
+                    val batchNames = includedIndexes.sorted().map { allNodes.nodeName(it) }
                     val records = CandidateProxyValidator.parseAndMatch(String(batchBytes, Charsets.UTF_8), batchNames)
                     val endpoints = TcpPreflight.endpoints(records)
                     val tcpPool = Executors.newFixedThreadPool(minOf(tcpWorkers, targetNames.size))
@@ -177,11 +180,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val queuedAt = System.nanoTime()
                             tcpPool.submit(Callable {
                             val queueWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - queuedAt)
-                            val node = allNodes.getJSONObject(nodeIndexByName.getValue(name))
+                            val nodeId = allNodes.nodeId(nodeIndexByName.getValue(name))
                             val endpoint = endpoints[name] ?: error("找不到节点 TCP 端点：" + name)
                             val result = TcpPreflight.test(endpoint)
                             val passed = result.status != "failed"
-                            val tcpRow = JSONObject().put("node_id", node.getString("node_id")).put("status", if (passed) "tcp_passed" else "failed")
+                            val tcpRow = JSONObject().put("node_id", nodeId).put("status", if (passed) "tcp_passed" else "failed")
                                 .put("failure_stage", if (passed) JSONObject.NULL else "tcp_preflight")
                                 .put("tcp_check", JSONObject().put("status", result.status).put("endpoint_applicable", endpoint.applicable)
                                     .put("endpoint_reason", endpoint.reason).put("elapsed_ms", result.elapsedMs)
@@ -203,7 +206,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val byId = tcpBatchRows.associateBy { it.getString("node_id") }
                     val ordered = JSONArray()
                     indexes.forEach { index ->
-                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        val id = allNodes.nodeId(index)
                         val row = byId[id] ?: error("TCP 阶段回执缺少节点：" + id)
                         ordered.put(row); tcpRowsById[id] = row
                     }
@@ -216,8 +219,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 checkpoint.put("completed_tcp_batches", JSONArray((1..batchRanges.size).toList()))
                 atomicWrite(checkpointFile, (checkpoint.toString(2) + "\n").toByteArray(Charsets.UTF_8))
                 val tcpInfoByName = (0 until allNodes.length()).associate { index ->
-                    val node = allNodes.getJSONObject(index)
-                    node.getString("name").trim() to (tcpRowsById[node.getString("node_id")]?.optJSONObject("tcp_check") ?: JSONObject())
+                    allNodes.nodeName(index) to (tcpRowsById[allNodes.nodeId(index)]?.optJSONObject("tcp_check") ?: JSONObject())
                 }
                 val stageDefinitions = listOf(
                     Triple("singbox_proxy", "tcp_passed", "singbox_passed"),
@@ -228,7 +230,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 var stageRowsById = LinkedHashMap<String, JSONObject>().apply { putAll(tcpRowsById) }
                 stageDefinitions.forEach { (stageKey, requiredStatus, passedStatus) ->
                     val stageIndexes = (0 until allNodes.length()).filter { index ->
-                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        val id = allNodes.nodeId(index)
                         stageRowsById[id]?.optString("status") == requiredStatus
                     }
                     val stageRanges = stageIndexes.chunked(BATCH_SIZE)
@@ -236,8 +238,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     var stageCompleted = 0
                     stageRanges.forEachIndexed { batchIndex, indexes ->
                         val batchNumber = batchIndex + 1
-                        val batchNames = indexes.map { allNodes.getJSONObject(it).getString("name").trim() }
-                        val selectedIds = indexes.map { allNodes.getJSONObject(it).getString("node_id") }.toSet()
+                        val batchNames = indexes.map { allNodes.nodeName(it) }
+                        val selectedIds = indexes.map { allNodes.nodeId(it) }.toSet()
                         val stageFile = File(checkpointRoot, "${stageKey}-batch-${batchNumber}.json")
                         val savedStage = if (stageFile.isFile) runCatching { JSONObject(stageFile.readText()) }.getOrNull() else null
                         val savedTargets = savedStage?.optJSONArray("target_node_ids")
@@ -272,37 +274,23 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 if (dependency.isNotBlank()) dependencyQueue.addLast(dependency)
                             }
                         }
-                        val includedNames = includedIndexes.sorted().map { allNodes.getJSONObject(it).getString("name").trim() }
-                        val selectedProxies = includedNames.map { name ->
-                            proxyByName[name] ?: error("候选 YAML 找不到 manifest 节点：${name}")
-                        }
-                        val batchYamlRoot = LinkedHashMap<Any?, Any?>()
-                        yamlRoot.forEach { (key, value) -> batchYamlRoot[key] = value }
-                        batchYamlRoot["proxies"] = selectedProxies
-                        val batchBytes = Yaml().dump(batchYamlRoot).toByteArray(Charsets.UTF_8)
+                        val includedNames = includedIndexes.sorted().map { allNodes.nodeName(it) }
+                        val batchBytes = proxyStore.dumpBatchYaml(includedNames)
                         val batchCandidate = File(batchRoot, "${stageKey}-candidate-${batchNumber}.yaml")
                         val batchManifestFile = File(batchRoot, "${stageKey}-manifest-${batchNumber}.json")
                         batchCandidate.writeBytes(batchBytes)
-                        val batchManifest = JSONObject()
-                        val manifestKeys = manifest.keys()
-                        while (manifestKeys.hasNext()) {
-                            val key = manifestKeys.next()
-                            if (key != "nodes") batchManifest.put(key, manifest.get(key))
-                        }
-                        val subsetNodes = JSONArray()
-                        includedIndexes.sorted().forEach { subsetNodes.put(allNodes.getJSONObject(it)) }
-                        batchManifest.put("nodes", subsetNodes)
+                        val batchManifest = allNodes.subsetManifest(includedIndexes.sorted())
                         batchManifestFile.writeText(batchManifest.toString())
                         val batchBundle = CandidateSubscriptionBundle(
                             bundle.candidateCommit, batchCandidate, batchManifestFile,
                             sha256(batchBytes), batchBytes.size, includedIndexes.size
                         )
                         val priorById = includedNames.associate { name ->
-                            val id = allNodes.getJSONObject(nodeIndexByName.getValue(name)).getString("node_id")
+                            val id = allNodes.nodeId(nodeIndexByName.getValue(name))
                             id to (stageRowsById[id] ?: tcpRowsById[id] ?: JSONObject().put("node_id", id).put("status", "tcp_passed"))
                         }
                         val runtimeTcpInfo = includedNames.associateWith { name ->
-                            priorById[allNodes.getJSONObject(nodeIndexByName.getValue(name)).getString("node_id")]
+                            priorById[allNodes.nodeId(nodeIndexByName.getValue(name))]
                                 ?.optJSONObject("tcp_check") ?: JSONObject()
                         }
                         onProgress("阶段 ${stageKey}：准备第 ${batchNumber}/${stageRanges.size} 批（${indexes.size} 个目标，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
@@ -340,7 +328,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         }
                         val checkpointEntry = JSONObject()
                             .put("stage", stageKey)
-                            .put("target_node_ids", JSONArray(indexes.map { allNodes.getJSONObject(it).getString("node_id") }))
+                            .put("target_node_ids", JSONArray(indexes.map { allNodes.nodeId(it) }))
                             .put("results", allBatchRows)
                         atomicWrite(stageFile, checkpointEntry.toString().toByteArray(Charsets.UTF_8))
                         checkpoint.put("completed_${stageKey}_batches", JSONArray((1..stageRanges.size).filter {
@@ -354,17 +342,17 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         onProgress("阶段 ${stageKey}：第 ${batchNumber}/${stageRanges.size} 批完成；批次进度 ${indexes.size}/${indexes.size}；阶段累计 ${stageCompleted}/${stageIndexes.size}")
                     }
                     require(stageIndexes.all { index ->
-                        val id = allNodes.getJSONObject(index).getString("node_id")
+                        val id = allNodes.nodeId(index)
                         stageRowsById[id] != null
                     }) { "阶段 ${stageKey} 结果不完整" }
                     onProgress("阶段完成：${stageKey}；通过 ${stageIndexes.count { index ->
-                        stageRowsById[allNodes.getJSONObject(index).getString("node_id")]?.optString("status") == passedStatus
+                        stageRowsById[allNodes.nodeId(index)]?.optString("status") == passedStatus
                     }}/${stageIndexes.size}")
                 }
                 val batchFiles = batchRanges.mapIndexed { index, indexes ->
                     val merged = JSONArray()
                     indexes.forEach { nodeIndex ->
-                        val id = allNodes.getJSONObject(nodeIndex).getString("node_id")
+                        val id = allNodes.nodeId(nodeIndex)
                         val row = tcpRowsById[id]?.takeIf { it.optString("status") == "failed" }
                             ?: stageRowsById[id]
                             ?: error("最终回执缺少节点：" + id)
@@ -426,13 +414,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
                 atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
-                atomicWrite(File(taskDir, "receipt.candidate.yaml"), originalBytes)
-                atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
+                atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
+                atomicCopy(bundle.manifestFile, File(taskDir, "receipt.manifest.json"))
                 onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
             } finally {
-                batchRoot.deleteRecursively()
+                batchWorkRoot?.deleteRecursively()
+                proxyStore.close()
+                parseRoot.deleteRecursively()
+                allNodes.close()
+                manifestRoot.deleteRecursively()
+                memoryDiagnostics.finish("大节点解析与分批测速结束", bundle.candidateCount)
             }
         }
         val candidateBytes = bundle.candidateFile.readBytes()
@@ -652,10 +645,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
     
             } else {
+                // This invocation is executing one later stage of the global pipeline.
+                // Preserve the prior gate status (singbox_passed/application_passed/
+                // streaming_passed/passed); resetting it to tcp_passed prevents the
+                // next stage's survivor filter from seeing these nodes.
                 names.forEach { name ->
-                    val row = rowsById.getValue(ids.getValue(name))
-                    row.put("status", "tcp_passed")
-                    tcpResults[name]?.let { row.put("tcp_check", it) }
+                    val id = ids.getValue(name)
+                    val row = rowsById.getValue(id)
+                    row.put("status", PhoneProbeStagePolicy.statusAfterSkippedTcp(
+                        row.optString("status", "pending"),
+                        priorRows.containsKey(id)
+                    ))
+                    tcpResults[name]?.let { if (!row.has("tcp_check")) row.put("tcp_check", it) }
                 }
             }
             val tcpPassedNames = names.filter { name ->
@@ -813,8 +814,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             } else onProgress("正在测速:无节点进入流媒体阶段\n阶段进度 75%")
             }
 
-            val streamingPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
-                setOf("streaming_passed", "passed") }
+            val streamingPassedNames = runtimeNames.filter { name ->
+                (progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds) &&
+                    rowsById.getValue(ids.getValue(name)).optString("status") in setOf("streaming_passed", "passed")
+            }
 
             // Stage 5: official sing-box Network Quality gate, using the exact node outbound.
             if (stageOnly == null || stageOnly == "network_quality") {
@@ -826,8 +829,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, _, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        val probeResult = singBoxCore!!.networkQuality(
-                            builtConfig!!.config!!.toString(), outboundTag, NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
+                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        val probeResult = try {
+                            singBoxCore!!.networkQuality(
+                                builtConfig!!.config!!.toString(),
+                                outboundTag,
+                                NETWORK_QUALITY_MAX_RUNTIME_SECONDS
+                            ) { line ->
+                                onProgress("【Network Quality 引擎】节点：$name\n$line")
+                            }
+                        } catch (error: Exception) {
+                            onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
+                            throw error
+                        }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
@@ -837,6 +851,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("status", if (passed) "passed" else "failed"))
                         row.put("status", if (passed) "passed" else "failed")
                         if (!passed) row.put("failure_stage", "network_quality")
+
+                        val downloadMBps = probeResult.optLong("download_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
+                        val verdict = if (passed) "通过" else "未通过"
+                        onProgress(
+                            "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
+                                "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（${probeResult.optString("download_capacity")}；精度 ${probeResult.optString("download_capacity_accuracy")}）\n" +
+                                "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）\n" +
+                                "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
+                        )
                     }
                 } finally {
                     stopExecutor(qualityPool)
@@ -1347,9 +1373,28 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it) }
+    
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun atomicCopy(source: File, target: File) {
+        target.parentFile?.let { check(it.mkdirs() || it.isDirectory) }
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        source.inputStream().buffered().use { input ->
+            tmp.outputStream().buffered().use { output -> input.copyTo(output) }
+        }
+        java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
 
     companion object {
-        private const val NETWORK_QUALITY_WORKERS = 2
+        private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
