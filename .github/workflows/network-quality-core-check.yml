@@ -1,0 +1,56 @@
+name: Network Quality Core Patch Check
+
+on:
+  push:
+    branches: [integration/network-quality-rounds-mainline]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sing-box-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout AutoSubHub Android
+        uses: actions/checkout@v4
+
+      - name: Checkout sing-box v1.14.11
+        uses: actions/checkout@v4
+        with:
+          repository: SagerNet/sing-box
+          ref: v1.14.11
+          path: sing-box
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+          cache: true
+          cache-dependency-path: sing-box/go.sum
+
+      - name: Apply AutoSubHub limiter patch
+        run: python3 scripts/patch-sing-box-networkquality.py sing-box
+
+      - name: Format patched Go sources
+        run: |
+          gofmt -w sing-box/common/networkquality/bandwidth_limiter.go
+          gofmt -w sing-box/common/networkquality/bandwidth_limiter_test.go
+
+      - name: Run limiter and Network Quality tests
+        working-directory: sing-box
+        run: go test ./common/networkquality
+
+      - name: Build patched sing-box CLI for host validation
+        working-directory: sing-box
+        run: |
+          TAGS="$(tr -d '\n' < release/DEFAULT_BUILD_TAGS_OTHERS)"
+          go build -tags "$TAGS" ./cmd/sing-box
+
+      - name: Verify limiter CLI flags exist
+        working-directory: sing-box
+        run: |
+          ./sing-box tools networkquality --help | grep -- '--download-limit-bps'
+          ./sing-box tools networkquality --help | grep -- '--upload-limit-bps'
