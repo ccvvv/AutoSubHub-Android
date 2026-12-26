@@ -295,6 +295,9 @@ class SingBoxCoreManager(
 
             fun partial(status: String, reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
+                val variationPct = coefficientOfVariationPct(samples)
+                val variationStatus = if (samples.size < 2) "insufficient"
+                    else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
                 return JSONObject()
                     .put("status", status).put("early_stop", true).put("early_stop_reason", reason)
                     .put("incomplete", status == "incomplete").put("idle_latency_ms", idleLatencyMs)
@@ -308,6 +311,9 @@ class SingBoxCoreManager(
                     .put("skip_upload", runtimeConfig.skipUpload)
                     .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "not_tested")
                     .put("download_stability_samples", samples.size)
+                    .put("download_variation_pct", variationPct)
+                    .put("download_variation_status", variationStatus)
+                    .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_samples_bps", org.json.JSONArray(samples))
                     .put("process_elapsed_ms", elapsedMs)
                     .put("native_output", synchronized(captured) { captured.joinToString("\n").takeLast(12000) })
@@ -449,6 +455,9 @@ class SingBoxCoreManager(
                                     .put("download_stability_observation_ms", stableWindowSpan)
                                     .put("download_stability_window_samples", stableWindowCount)
                                     .put("download_stability_range_pct", rangePct)
+                                    .put("download_variation_pct", coefficientOfVariationPct(samples))
+                                    .put("download_variation_status", if (coefficientOfVariationPct(samples) > runtimeConfig.downloadStableThreshold) "high" else "normal")
+                                    .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
                                     .put("download_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt))
                                 break
                             }
@@ -463,7 +472,7 @@ class SingBoxCoreManager(
                     earlyResult = partial("failed", "idle_latency_output_timeout_high_latency_skip", elapsed)
                     break
                 }
-                val confirmationTimeout = downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current))
+                val confirmationTimeout = if (lines.isEmpty()) downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current)) else null
                 if (confirmationTimeout?.failed == true) {
                     val reason = confirmationTimeout.reason ?: "download_confirmation_timeout"
                     onProgress(if (reason == "no_valid_download_sample") {
@@ -517,7 +526,14 @@ class SingBoxCoreManager(
             val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
             check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
-            return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            val variationPct = coefficientOfVariationPct(samples)
+            val variationStatus = if (samples.size < 2) "insufficient"
+                else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            return parsedResult
+                .put("download_variation_pct", variationPct)
+                .put("download_variation_status", variationStatus)
+                .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
                 .put("test_mode", "native_serial_download_first")
                 .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                 .put("idle_latency_timeout_seconds", runtimeConfig.idleLatencyTimeoutSeconds)
