@@ -263,7 +263,8 @@ class SingBoxCoreManager(
             var lastProgressLine = ""
             var idleLatencyMs = 0L
             var lastHeartbeatAt = startedAt
-            val samples = ArrayList<Double>(4)
+            val samples = ArrayList<Double>(8)
+            var firstPositiveSampleAt = 0L
             var earlyResult: JSONObject? = null
             val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""")
@@ -291,12 +292,18 @@ class SingBoxCoreManager(
                             val mbps = bps / 8.0 / 1024.0 / 1024.0
                             onProgress("下载采样：${String.format(java.util.Locale.US, "%.3f", mbps)} MB/s；RPM=$rpm")
                             if (bps > 0.0) {
+                                if (firstPositiveSampleAt == 0L) firstPositiveSampleAt = System.nanoTime()
                                 samples.add(bps)
-                                if (samples.size > 4) samples.removeAt(0)
-                                onProgress("有效采样：${samples.size}/4；当前速度波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
-                                if (samples.size == 4 && isStableDownload(samples)) {
+                                if (samples.size > 8) samples.removeAt(0)
+                                val observationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - firstPositiveSampleAt)
+                                val variationPct = coefficientOfVariationPct(samples)
+                                val trendPct = stabilityTrendPct(samples)
+                                onProgress("有效采样：${samples.size}/8；有效观测：${observationMs} ms；波动：${String.format(java.util.Locale.US, "%.2f", variationPct)}%；前后半段均速差：${String.format(java.util.Locale.US, "%.2f", trendPct)}%")
+                                // Four rapid, similar readings are not enough: wait at least 10 seconds
+                                // after the first positive download sample and require an 8-sample plateau.
+                                if (samples.size == 8 && observationMs >= 10_000L && isStableDownload(samples)) {
                                     val averageBps = samples.average().toLong().coerceAtLeast(1L)
-                                    onProgress("判定：连续 4 个有效采样的速度波动不超过 5%；停止当前节点")
+                                    onProgress("判定：已观测至少 10 秒、连续 8 个有效采样，波动不超过 5% 且前后半段均速差不超过 3%；停止当前节点")
                                     earlyResult = JSONObject()
                                         .put("status", "measured")
                                         .put("early_stop", true)
@@ -342,7 +349,7 @@ class SingBoxCoreManager(
                 if (TimeUnit.NANOSECONDS.toMillis(current - lastHeartbeatAt) >= 1000L) {
                     val elapsedSeconds = TimeUnit.NANOSECONDS.toMillis(current - startedAt) / 1000.0
                     val phase = if (downloadPhaseAt > 0L) "下载阶段" else "等待原生阶段输出"
-                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsedSeconds)} 秒；状态=$phase；有效采样 ${samples.size}/4；原生进程仍运行")
+                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsedSeconds)} 秒；状态=$phase；有效采样 ${samples.size}/8；原生进程仍运行")
                     lastHeartbeatAt = current
                 }
             }
@@ -405,11 +412,21 @@ class SingBoxCoreManager(
     }
 
     private fun isStableDownload(samples: List<Double>): Boolean {
-        if (samples.size < 4) return false
+        if (samples.size < 8) return false
         val mean = samples.average()
         if (mean <= 0.0) return false
         val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
-        return kotlin.math.sqrt(variance) / mean <= 0.05
+        return kotlin.math.sqrt(variance) / mean <= 0.05 && stabilityTrendPct(samples) <= 3.0
+    }
+
+    // Compare the earlier and later halves to reject a speed curve that is still climbing.
+    private fun stabilityTrendPct(samples: List<Double>): Double {
+        if (samples.size < 8) return Double.POSITIVE_INFINITY
+        val midpoint = samples.size / 2
+        val firstHalfAverage = samples.take(midpoint).average()
+        val secondHalfAverage = samples.drop(midpoint).average()
+        if (firstHalfAverage <= 0.0) return Double.POSITIVE_INFINITY
+        return kotlin.math.abs(secondHalfAverage - firstHalfAverage) / firstHalfAverage * 100.0
     }
 
     private fun formatProgressBitrate(bps: Long): String = when {
