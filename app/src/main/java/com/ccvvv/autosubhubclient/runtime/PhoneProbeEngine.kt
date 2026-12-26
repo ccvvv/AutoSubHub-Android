@@ -565,7 +565,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("queue_wait_ms", TimeUnit.NANOSECONDS.toMillis(stageStarted - stageQueuedAt))
                             val before = (progressStart + completed.get() * (progressEnd - progressStart) / stageNames.size)
                                 .coerceIn(progressStart, progressEnd)
-                            onProgress("正在测速:$stageLabel / $name\n阶段进度 $before%")
+                            val inProgressCounts = if (stageLabel == "Network Quality") "\\n批次进度 ${targetCompleted.get()}/$progressTotal" else ""
+                            onProgress("正在测速:$stageLabel / $name（进行中）$inProgressCounts\n阶段进度 $before%")
                             try {
                                 action(name, selector, proxy, row, stageTimes)
                             } catch (e: ProbeInfrastructureException) {
