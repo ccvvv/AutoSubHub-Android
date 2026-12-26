@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Apply the AutoSubHub TCP bandwidth-limiter patch to sing-box v1.14.11."""
+# Anchor checks are intentionally exact: fail closed on upstream source drift.
 from pathlib import Path
 import shutil
 import sys
