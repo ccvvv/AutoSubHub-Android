@@ -294,21 +294,7 @@ class SingBoxCoreManager(
                                 lowerLine.contains("capacity") || lowerLine.contains("throughput"))
                         ) || downloadPattern.containsMatchIn(line)
                     if (enteredDownloadPhase && downloadPhaseAt == 0L) {
-                        val phaseAt = System.nanoTime()
-                        val initializationElapsedMs = TimeUnit.NANOSECONDS.toMillis(phaseAt - startedAt)
-                        if (initializationElapsedMs >= 5000L) {
-                            onProgress("判定失败：初始化超过 5 秒仍未进入下载阶段；终止当前节点")
-                            earlyResult = JSONObject()
-                                .put("status", "failed")
-                                .put("early_stop", true)
-                                .put("early_stop_reason", "init_timeout")
-                                .put("initialization_elapsed_ms", initializationElapsedMs)
-                                .put("idle_latency_ms", idleLatencyMs)
-                                .put("download_capacity_bps", 0)
-                                .put("download_elapsed_ms", 0)
-                            break
-                        }
-                        downloadPhaseAt = phaseAt
+                        downloadPhaseAt = System.nanoTime()
                         onProgress("原生流程已进入下载阶段；启动 3 秒无实质下载监控")
                     }
 
@@ -377,20 +363,6 @@ class SingBoxCoreManager(
                 }
 
                 val current = System.nanoTime()
-                if (downloadPhaseAt == 0L &&
-                    TimeUnit.NANOSECONDS.toMillis(current - startedAt) >= 5000L) {
-                    val initializationElapsedMs = TimeUnit.NANOSECONDS.toMillis(current - startedAt)
-                    onProgress("判定失败：初始化超过 5 秒仍未进入下载阶段；终止当前节点")
-                    earlyResult = JSONObject()
-                        .put("status", "failed")
-                        .put("early_stop", true)
-                        .put("early_stop_reason", "init_timeout")
-                        .put("initialization_elapsed_ms", initializationElapsedMs)
-                        .put("idle_latency_ms", idleLatencyMs)
-                        .put("download_capacity_bps", 0)
-                        .put("download_elapsed_ms", 0)
-                    break
-                }
                 if (downloadPhaseAt > 0L && firstPositiveDownloadAt == 0L &&
                     TimeUnit.NANOSECONDS.toMillis(current - downloadPhaseAt) >= 3000L) {
                     onProgress("判定失败：进入下载阶段后 3 秒仍没有实际下载数据；终止当前节点")
