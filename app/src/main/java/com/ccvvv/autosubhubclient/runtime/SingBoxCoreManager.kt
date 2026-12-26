@@ -206,7 +206,7 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, onProgress: (String) -> Unit = {}): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
@@ -222,13 +222,98 @@ class SingBoxCoreManager(
                 "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath,
                 "tools", "--outbound", outboundTag,
-                "networkquality", "--max-runtime", maxRuntimeSeconds.toString()
+                "networkquality", "--serial", "--max-runtime", maxRuntimeSeconds.toString()
             ).directory(baseDir).redirectErrorStream(true).redirectOutput(outputFile).start()
             qualityProcess = started
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
-            if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            val startedAt = System.nanoTime()
+            var downloadPhaseAt = 0L
+            var lastProgressLine = ""
+            var idleLatencyMs = 0L
+            val samples = ArrayList<Double>(4)
+            var earlyResult: JSONObject? = null
+            val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
+            val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""")
+
+            while (started.isAlive) {
+                val liveOutput = outputFile.takeIf { it.isFile }?.readText().orEmpty()
+                idlePattern.find(liveOutput)?.groupValues?.get(1)?.toLongOrNull()?.let { idleLatencyMs = it }
+                val progressLine = liveOutput.split('\\r', '\\n')
+                    .lastOrNull { it.contains("Download:", ignoreCase = true) }.orEmpty()
+                val match = downloadPattern.find(progressLine)
+                if (match != null) {
+                    if (downloadPhaseAt == 0L) {
+                        downloadPhaseAt = System.nanoTime()
+                        onProgress("原生 Network Quality 已进入下载阶段")
+                    }
+                    if (progressLine != lastProgressLine) {
+                        lastProgressLine = progressLine
+                        val bps = parseProgressBitrate(match.groupValues[1], match.groupValues[2])
+                        val rpm = match.groupValues[3].toIntOrNull() ?: 0
+                        onProgress("原生下载速率：${match.groupValues[1]} ${match.groupValues[2]}；RPM：$rpm")
+                        if (bps > 0.0) {
+                            samples.add(bps)
+                            if (samples.size > 4) samples.removeAt(0)
+                            if (samples.size == 4 && isStableDownload(samples)) {
+                                val averageBps = samples.average().toLong().coerceAtLeast(1L)
+                                onProgress("下载速率连续 4 个有效采样稳定（波动不超过 5%），提前结束当前节点")
+                                earlyResult = JSONObject()
+                                    .put("status", "measured")
+                                    .put("early_stop", true)
+                                    .put("early_stop_reason", "download_throughput_stable")
+                                    .put("idle_latency_ms", idleLatencyMs)
+                                    .put("download_capacity_bps", averageBps)
+                                    .put("download_capacity", formatProgressBitrate(averageBps))
+                                    .put("download_capacity_accuracy", "High")
+                                    .put("download_rpm", rpm)
+                                    .put("download_rpm_accuracy", "High")
+                                    .put("upload_capacity_bps", 0)
+                                    .put("upload_capacity", "not_tested")
+                                    .put("upload_capacity_accuracy", "Low")
+                                    .put("upload_rpm", 0)
+                                    .put("upload_rpm_accuracy", "Low")
+                                    .put("download_stability_samples", samples.size)
+                                    .put("download_stability_tolerance_pct", 5)
+                                    .put("download_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt))
+                                break
+                            }
+                        }
+                    }
+                    if (samples.isEmpty() &&
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt) >= 3000L) {
+                        onProgress("下载阶段开始后 3 秒没有有效下载，判定节点失败")
+                        earlyResult = JSONObject()
+                            .put("status", "failed")
+                            .put("early_stop", true)
+                            .put("early_stop_reason", "no_substantive_download_within_3s")
+                            .put("idle_latency_ms", idleLatencyMs)
+                            .put("download_capacity_bps", 0)
+                            .put("download_elapsed_ms", 3000)
+                        break
+                    }
+                }
+                if (TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startedAt) >= timeoutSeconds) {
+                    stopProcess(started)
+                    throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
+                }
+                Thread.sleep(100)
+            }
+
+            if (earlyResult != null) {
                 stopProcess(started)
-                throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
+                val binary = executable
+                val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }
+                    ?.removePrefix("sing-box version ")?.trim()
+                    ?: error("无法从实际执行的 sing-box 二进制识别版本")
+                earlyResult.put("engine", actualVersion + "-tools-networkquality")
+                    .put("engine_binary_sha256", sha256(binary))
+                    .put("test_mode", "native_serial_download_first")
+                return earlyResult
+            }
+
+            if (!started.waitFor(1, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box Network Quality 进程未正常结束")
             }
             val output = outputFile.takeIf { it.isFile }?.readText().orEmpty()
             check(started.exitValue() == 0) {
@@ -240,11 +325,38 @@ class SingBoxCoreManager(
                 ?: error("无法从实际执行的 sing-box 二进制识别版本")
             val binaryDigest = sha256(binary)
             return NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+                .put("test_mode", "native_serial_download_first")
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             qualityConfigFile.delete()
             outputFile.delete()
         }
+    }
+
+    private fun parseProgressBitrate(value: String, unit: String): Double {
+        val multiplier = when (unit.lowercase()) {
+            "gbps" -> 1_000_000_000.0
+            "mbps" -> 1_000_000.0
+            "kbps" -> 1_000.0
+            "bps" -> 1.0
+            else -> 1.0
+        }
+        return (value.toDoubleOrNull() ?: 0.0) * multiplier
+    }
+
+    private fun isStableDownload(samples: List<Double>): Boolean {
+        if (samples.size < 4) return false
+        val mean = samples.average()
+        if (mean <= 0.0) return false
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance) / mean <= 0.05
+    }
+
+    private fun formatProgressBitrate(bps: Long): String = when {
+        bps >= 1_000_000_000L -> "%.2f Gbps".format(bps / 1_000_000_000.0)
+        bps >= 1_000_000L -> "%.2f Mbps".format(bps / 1_000_000.0)
+        bps >= 1_000L -> "%.2f Kbps".format(bps / 1_000.0)
+        else -> "$bps bps"
     }
 
     @Synchronized
