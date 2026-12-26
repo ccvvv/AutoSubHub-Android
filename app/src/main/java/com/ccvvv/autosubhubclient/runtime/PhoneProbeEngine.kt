@@ -829,20 +829,23 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val round = 1
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        onProgress("【Network Quality 开始】节点：$name；node_id：$nodeId；轮次：$round/1；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        onProgress("【Network Quality 开始】节点：$name；node_id：$nodeId；轮次：$round/1；outbound：$outboundTag；原生测速最长 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒；下载启动超时 ${NETWORK_QUALITY_DOWNLOAD_START_TIMEOUT_SECONDS} 秒")
                         val probeResult = try {
                             singBoxCore!!.networkQuality(
                                 builtConfig!!.config!!.toString(),
                                 outboundTag,
-                                NETWORK_QUALITY_MAX_RUNTIME_SECONDS
+                                NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
+                                NETWORK_QUALITY_DOWNLOAD_START_TIMEOUT_SECONDS
                             ) { line ->
                                 onProgress("【Network Quality 引擎】节点：$name；node_id：$nodeId；轮次：$round/1\n$line")
                             }
                         } catch (error: Exception) {
                             val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                             val reason = error.message.orEmpty().take(500).ifBlank { error.javaClass.simpleName }
+                            val downloadStartFailed = reason.contains("秒内未开始实际下载")
+                            val failureStatus = if (downloadStartFailed) "failed" else "incomplete"
                             row.put("network_quality_check", JSONObject()
-                                .put("status", "incomplete")
+                                .put("status", failureStatus)
                                 .put("node_name", name)
                                 .put("node_id", nodeId)
                                 .put("round", round)
@@ -850,9 +853,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("engine", "sing-box-tools-networkquality")
                                 .put("failure_reason", reason))
                                 .put("network_quality_gate", JSONObject()
-                                    .put("status", "incomplete")
+                                    .put("status", failureStatus)
                                     .put("reason", reason))
-                            onProgress("【Network Quality 未完成】节点：$name；node_id：$nodeId；轮次：$round/1；耗时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；原因：$reason")
+                            if (downloadStartFailed) {
+                                row.put("status", "failed").put("failure_stage", "network_quality")
+                                onProgress("【Network Quality 失败】节点：$name；node_id：$nodeId；5 秒内未开始下载；直接失败。")
+                            } else {
+                                onProgress("【Network Quality 未完成】节点：$name；node_id：$nodeId；轮次：$round/1；耗时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；原因：$reason")
+                            }
                             throw error
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -1419,6 +1427,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     companion object {
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 10
+        private const val NETWORK_QUALITY_DOWNLOAD_START_TIMEOUT_SECONDS = 5
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
