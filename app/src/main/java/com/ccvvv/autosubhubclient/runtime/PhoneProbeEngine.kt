@@ -928,7 +928,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val verdict = if (passed) "通过" else "未通过"
+                        val verdict = if (passed && probeResult.optString("download_variation_status") == "high") "通过（高波动）" else if (passed) "通过" else "未通过"
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
