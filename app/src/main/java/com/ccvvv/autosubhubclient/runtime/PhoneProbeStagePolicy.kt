@@ -62,6 +62,12 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
+        if (result.optBoolean("early_stop", false)) {
+            if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
+            if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
+            if (result.optLong("download_capacity_bps", 0L) <= 0L) return Gate.FAILED
+            return Gate.PASSED
+        }
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
         if (result.optLong("download_capacity_bps", 0L) <= 0L) return Gate.FAILED
         if (result.optLong("upload_capacity_bps", 0L) <= 0L) return Gate.FAILED

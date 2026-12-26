@@ -294,6 +294,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 ?.optJSONObject("tcp_check") ?: JSONObject()
                         }
                         onProgress("阶段 ${stageKey}：准备第 ${batchNumber}/${stageRanges.size} 批（${indexes.size} 个目标，含 ${includedIndexes.size - indexes.size} 个链式依赖）")
+                        val batchCompletedProgress = java.util.concurrent.atomic.AtomicInteger(0)
                         val outcome = run(
                             batchBundle, workers, tcpWorkers,
                             skipTcpPreflight = true,
@@ -303,13 +304,31 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             priorRows = priorById,
                             progressTargetIds = selectedIds
                         ) { message ->
+                            // Progress callbacks also carry ordinary per-node Network Quality
+                            // logs. Those messages have no counter and must never reset it.
+                            // Keep the highest reported completion count for this batch.
                             val localDone = Regex("""批次进度 (\d+)/(\d+)""").find(message)
-                            val doneInBatch = (localDone?.groupValues?.get(1)?.toIntOrNull() ?: 0).coerceAtMost(indexes.size)
-                            val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
-                            val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
-                            onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
-                                "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
-                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            val reportedDoneInBatch = localDone?.groupValues?.get(1)?.toIntOrNull()
+                            if (reportedDoneInBatch != null) {
+                                batchCompletedProgress.updateAndGet { previous ->
+                                    maxOf(previous, reportedDoneInBatch.coerceIn(0, indexes.size))
+                                }
+                            }
+                            if (message.startsWith("正在测速:")) {
+                                val doneInBatch = batchCompletedProgress.get().coerceIn(0, indexes.size)
+                                val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
+                                val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
+                                val detailLines = message.lines().filterNot {
+                                    it.startsWith("批次进度 ") || it.startsWith("阶段累计 ") || it.startsWith("阶段进度 ")
+                                }
+                                onProgress(detailLines.joinToString("\n") + "\n" +
+                                    "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
+                                    "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            } else {
+                                // Raw Network Quality diagnostics update the log only. Do not
+                                // manufacture a stage/node progress event from a diagnostic line.
+                                onProgress(message)
+                            }
                         }
                         val batchReceipt = JSONObject(outcome.receiptFile.readText())
                         val batchRows = batchReceipt.getJSONArray("results")
@@ -565,7 +584,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("queue_wait_ms", TimeUnit.NANOSECONDS.toMillis(stageStarted - stageQueuedAt))
                             val before = (progressStart + completed.get() * (progressEnd - progressStart) / stageNames.size)
                                 .coerceIn(progressStart, progressEnd)
-                            onProgress("正在测速:$stageLabel / $name\n阶段进度 $before%")
+                            val inProgressCounts = if (stageLabel == "Network Quality") "\n批次进度 ${targetCompleted.get()}/$progressTotal" else ""
+                            onProgress("正在测速:$stageLabel / $name（进行中）$inProgressCounts\n阶段进度 $before%")
                             try {
                                 action(name, selector, proxy, row, stageTimes)
                             } catch (e: ProbeInfrastructureException) {
@@ -835,7 +855,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 builtConfig!!.config!!.toString(),
                                 outboundTag,
                                 NETWORK_QUALITY_MAX_RUNTIME_SECONDS
-                            )
+                            ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                         } catch (error: Exception) {
                             onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
                             throw error
@@ -851,15 +871,25 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         if (!passed) row.put("failure_stage", "network_quality")
 
                         val downloadMBps = probeResult.optLong("download_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
                         val verdict = if (passed) "通过" else "未通过"
+                        val uploadSummary = if (earlyStopped) {
+                            "上传测速：未执行（下载速度稳定后提前结束）"
+                        } else {
+                            "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）"
+                        }
+                        val responsivenessSummary = if (earlyStopped) {
+                            "下载响应能力：${probeResult.optInt("download_rpm")} RPM"
+                        } else {
+                            "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
+                        }
                         onProgress(
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
                                 "下载速度：${speedFormat.format(downloadMBps)} MB/s（${probeResult.optString("download_capacity")}；精度 ${probeResult.optString("download_capacity_accuracy")}）\n" +
-                                "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）\n" +
-                                "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
+                                "$uploadSummary\n$responsivenessSummary"
                         )
                     }
                 } finally {

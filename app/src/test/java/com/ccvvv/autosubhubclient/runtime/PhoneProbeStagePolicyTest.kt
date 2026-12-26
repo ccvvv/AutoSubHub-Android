@@ -90,6 +90,26 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
+    @Test fun stableDownloadEarlyStopPassesWithoutUploadMetrics() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("early_stop", true)
+            .put("early_stop_reason", "download_throughput_stable")
+            .put("idle_latency_ms", 28)
+            .put("download_capacity_bps", 12_000_000)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
+    @Test fun noDownloadEarlyStopFails() {
+        val result = org.json.JSONObject()
+            .put("status", "failed")
+            .put("early_stop", true)
+            .put("early_stop_reason", "no_substantive_download_within_3s")
+            .put("idle_latency_ms", 28)
+            .put("download_capacity_bps", 0)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {
         assertEquals("failed_timeout", PhoneProbeStagePolicy.classifyTcpFailure(
             "IOException", "dial tcp 1.2.3.4:443: i/o timeout"))
