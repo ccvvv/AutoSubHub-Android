@@ -17,6 +17,7 @@ internal object NetworkQualityResultParser {
         """(?m)^\s*(Download|Upload) Responsiveness:\s*(\d+)\s*RPM\s+Accuracy:\s*(Low|Medium|High)\s*$""",
         RegexOption.IGNORE_CASE
     )
+    private val limiterPattern = Regex("""(?m)^AUTOSUBHUB_NQ_LIMITER_(DOWNLOAD|UPLOAD)=(\{.*\})$""")
 
     fun parse(output: String, engineVersion: String, binarySha256: String): JSONObject {
         val idleLatency = idlePattern.find(output)?.groupValues?.get(1)?.toLongOrNull()
@@ -55,8 +56,16 @@ internal object NetworkQualityResultParser {
             .put("download_rpm_accuracy", downloadRpm.second)
             .put("upload_rpm", uploadRpm.first)
             .put("upload_rpm_accuracy", uploadRpm.second)
+            .put("download_limiter", limiterStats(output, "DOWNLOAD"))
+            .put("upload_limiter", limiterStats(output, "UPLOAD"))
             .put("engine", engineVersion.trim() + "-tools-networkquality")
             .put("engine_binary_sha256", binarySha256)
+    }
+
+    private fun limiterStats(output: String, direction: String): JSONObject {
+        val raw = limiterPattern.findAll(output).firstOrNull { it.groupValues[1] == direction }?.groupValues?.get(2)
+            ?: return JSONObject().put("enabled", false)
+        return JSONObject(raw)
     }
 
     private fun parseBitrate(value: String, unit: String): Long {
