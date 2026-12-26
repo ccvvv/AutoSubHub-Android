@@ -36,9 +36,10 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("1.1.1.1", dnsServers.getJSONObject(1).getString("server"))
         assertEquals(2, dns.getJSONArray("rules").length())
         val outbounds = result.getJSONArray("outbounds")
-        assertEquals(2, outbounds.length())
+        assertEquals(3, outbounds.length())
         assertEquals("node-target", outbounds.getJSONObject(0).getString("tag"))
         assertEquals("node-relay", outbounds.getJSONObject(1).getString("tag"))
+        assertEquals("direct", outbounds.getJSONObject(2).getString("tag"))
         assertFalse((0 until outbounds.length()).any {
             outbounds.getJSONObject(it).optString("tag") == "node-unused"
         })
