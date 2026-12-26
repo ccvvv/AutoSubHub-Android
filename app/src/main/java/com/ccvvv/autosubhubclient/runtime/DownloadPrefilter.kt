@@ -135,7 +135,7 @@ internal object DownloadPrefilter {
                         if (count > 0) received += count
                     }
                 }
-            } catch (_: java.net.SocketTimeoutException) {
+            } catch (_: java.io.IOException) {
                 // Keep partial bytes delivered before the overall three-second window expired.
             }
             return received
