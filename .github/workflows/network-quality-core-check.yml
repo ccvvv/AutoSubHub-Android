@@ -32,7 +32,9 @@ jobs:
           cache-dependency-path: sing-box/go.sum
 
       - name: Apply AutoSubHub limiter patch
-        run: python3 scripts/patch-sing-box-networkquality.py sing-box
+        run: |
+          git -C sing-box describe --tags --exact-match
+          python3 scripts/patch-sing-box-networkquality.py sing-box
 
       - name: Format patched Go sources
         run: |
