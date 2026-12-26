@@ -29,7 +29,7 @@ class DownloadPrefilterTest {
         assertEquals(0.507, result.avgSpeedMbps, 0.01)
     }
 
-    @Test fun twentyMbpsLikeFastNodeStopsAtOneMiBAndUsesActualElapsedTime() {
+    @Test fun oneMiBAtTwoSecondsUsesActualAverageSpeed() {
         var now = 0L
         val result = DownloadPrefilter.measure(
             fetch = { _, remaining ->
@@ -39,9 +39,21 @@ class DownloadPrefilterTest {
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(1_000_000L, result.totalBytes)
+        assertEquals(DownloadPrefilter.BYTE_LIMIT, result.totalBytes)
         assertEquals(2_000L, result.elapsedMs)
-        assertEquals(4.0, result.avgSpeedMbps, 0.01)
+        assertEquals(4.194304, result.avgSpeedMbps, 0.001)
+    }
+
+    @Test fun twentyMbpsNodeReachesOneMiBInAboutFourHundredTwentyMilliseconds() {
+        var now = 0L
+        val result = DownloadPrefilter.measure(
+            fetch = { _, remaining -> now += 420L; remaining },
+            nowMs = { now }
+        )
+        assertEquals(DownloadPrefilter.BYTE_LIMIT, result.totalBytes)
+        assertEquals(420L, result.elapsedMs)
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(19.97, result.avgSpeedMbps, 0.1)
     }
 
     @Test fun connectionFailureWithZeroBytesIsError() {
