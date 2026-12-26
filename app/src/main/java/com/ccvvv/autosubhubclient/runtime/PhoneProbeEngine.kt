@@ -831,6 +831,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val prefilterPool = Executors.newFixedThreadPool(prefilterWorkers)
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
+                    val speedBuckets = java.util.concurrent.atomic.AtomicIntegerArray(5)
+                    val errorCount = java.util.concurrent.atomic.AtomicInteger(0)
                     try {
                         runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
@@ -849,17 +851,31 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+                            val bucket = when {
+                                measured.avgSpeedMbps < 1.0 -> 0
+                                measured.avgSpeedMbps < 3.0 -> 1
+                                measured.avgSpeedMbps < 5.0 -> 2
+                                measured.avgSpeedMbps < 10.0 -> 3
+                                else -> 4
+                            }
+                            speedBuckets.incrementAndGet(bucket)
+                            if (measured.status == "prefilter_error") errorCount.incrementAndGet()
+                            val speedLabel = String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)
+                            onProgress("【快速下载预筛速度】节点：$name；平均速度：${speedLabel} Mbps；下载：${measured.totalBytes} bytes；耗时：${measured.elapsedMs} ms；请求轮数：${measured.requestCount}；结果：${measured.status}")
                             if (measured.status == "prefilter_passed") {
                                 row.put("status", "prefilter_passed")
                                 passedCount.incrementAndGet()
                             } else {
                                 row.put("status", measured.status).put("failure_stage", "download_prefilter")
                                 failedCount.incrementAndGet()
-                                onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
+                                onProgress("【快速下载预筛淘汰】节点：$name；速度：${speedLabel} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
                             }
                         }
                     } finally { stopExecutor(prefilterPool) }
-                    onProgress("快速下载预筛结束：待筛 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）")
+                    onProgress(
+                        "快速下载预筛结束：待筛 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）；错误 ${errorCount.get()}\n" +
+                            "平均速度分布：<1 Mbps ${speedBuckets.get(0)}；1–3 Mbps ${speedBuckets.get(1)}；3–5 Mbps ${speedBuckets.get(2)}；5–10 Mbps ${speedBuckets.get(3)}；≥10 Mbps ${speedBuckets.get(4)}"
+                    )
                 } else onProgress("快速下载预筛：无待筛节点")
             }
 
