@@ -314,12 +314,21 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     maxOf(previous, reportedDoneInBatch.coerceIn(0, indexes.size))
                                 }
                             }
-                            val doneInBatch = batchCompletedProgress.get().coerceIn(0, indexes.size)
-                            val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
-                            val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
-                            onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
-                                "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
-                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            if (message.startsWith("正在测速:")) {
+                                val doneInBatch = batchCompletedProgress.get().coerceIn(0, indexes.size)
+                                val completedOverall = (stageCompleted + doneInBatch).coerceIn(0, stageIndexes.size)
+                                val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
+                                val detailLines = message.lines().filterNot {
+                                    it.startsWith("批次进度 ") || it.startsWith("阶段累计 ") || it.startsWith("阶段进度 ")
+                                }
+                                onProgress(detailLines.joinToString("\n") + "\n" +
+                                    "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
+                                    "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
+                            } else {
+                                // Raw Network Quality diagnostics update the log only. Do not
+                                // manufacture a stage/node progress event from a diagnostic line.
+                                onProgress(message)
+                            }
                         }
                         val batchReceipt = JSONObject(outcome.receiptFile.readText())
                         val batchRows = batchReceipt.getJSONArray("results")
