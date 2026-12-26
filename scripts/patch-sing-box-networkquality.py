@@ -110,11 +110,15 @@ replace_once("common/networkquality/http.go",
 \t\t\tconn = sBufio.NewCounterConn(conn, readCounters, writeCounters)
 \t\t}
 \t\t// Idle/probe connections have no counters and deliberately remain unlimited.
-\t\tif len(readCounters) > 0 && downloadLimiter != nil {
-\t\t\tconn = newLimitedConn(conn, downloadLimiter)
+\t\tvar readLimiter, writeLimiter *bandwidthLimiter
+\t\tif len(readCounters) > 0 {
+\t\t\treadLimiter = downloadLimiter
 \t\t}
-\t\tif len(writeCounters) > 0 && uploadLimiter != nil {
-\t\t\tconn = newLimitedConn(conn, uploadLimiter)
+\t\tif len(writeCounters) > 0 {
+\t\t\twriteLimiter = uploadLimiter
+\t\t}
+\t\tif readLimiter != nil || writeLimiter != nil {
+\t\t\tconn = newLimitedConn(conn, readLimiter, writeLimiter)
 \t\t}
 \t\treturn conn, nil""")
 
