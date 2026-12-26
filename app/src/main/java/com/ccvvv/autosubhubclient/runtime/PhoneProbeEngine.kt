@@ -196,7 +196,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val done = tcpBatchCompleted.incrementAndGet()
                             val stageDone = (tcpStageCompleted + done).coerceAtMost(allNodes.length())
                             val percent = stageDone * 100 / allNodes.length()
-                            onProgress("正在测速:TCP / $name\n第 $batchNumber/${batchRanges.size} 批 · 批次进度 $done/${indexes.size}\n阶段累计 $stageDone/${allNodes.length()}\n＊－－－－－－－－－－ $percent%")
+                            onProgress("正在测速:TCP / $name\n第 $batchNumber/${batchRanges.size} 批 · 批次进度 $done/${indexes.size}\n阶段累计 $stageDone/${allNodes.length()}\n阶段进度 $percent%")
                             tcpRow
                         }) }.map { it.get() }
                     } finally { stopExecutor(tcpPool) }
@@ -321,7 +321,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val overallPercent = if (stageIndexes.isEmpty()) 100 else completedOverall * 100 / stageIndexes.size
                             onProgress("正在测速:${stageKey} / ${message.substringBefore('\n').substringAfter(" / ", message)}\n" +
                                 "第 ${batchNumber}/${stageRanges.size} 批 · 批次进度 ${doneInBatch}/${indexes.size}\n" +
-                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n＊－－－－－－－－－－ ${overallPercent}%")
+                                "阶段累计 ${completedOverall}/${stageIndexes.size}\n阶段进度 ${overallPercent}%")
                         }
                         val batchReceipt = JSONObject(outcome.receiptFile.readText())
                         val batchRows = batchReceipt.getJSONArray("results")
@@ -545,7 +545,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 action: (String, String, Proxy, JSONObject, JSONObject) -> Unit
             ) {
                 if (stageNames.isEmpty()) {
-                    onProgress("正在测速:$stageLabel 无待测节点\n＊－－－－－－－－－－ $progressEnd%")
+                    onProgress("正在测速:$stageLabel 无待测节点\n阶段进度 $progressEnd%")
                     return
                 }
                 val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
@@ -572,7 +572,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("queue_wait_ms", TimeUnit.NANOSECONDS.toMillis(stageStarted - stageQueuedAt))
                             val before = (progressStart + completed.get() * (progressEnd - progressStart) / stageNames.size)
                                 .coerceIn(progressStart, progressEnd)
-                            onProgress("正在测速:$stageLabel / $name\n＊－－－－－－－－－－ $before%")
+                            onProgress("正在测速:$stageLabel / $name\n阶段进度 $before%")
                             try {
                                 action(name, selector, proxy, row, stageTimes)
                             } catch (e: ProbeInfrastructureException) {
@@ -598,7 +598,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
                                 val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n批次进度 $progressDone/$progressTotal\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n批次进度 $progressDone/$progressTotal\n阶段进度 $percent%")
                             }
                         }
                     })
@@ -755,7 +755,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             name to streamPool.submit(Callable {
                                 val streamStarted = System.nanoTime()
                                 val streamPercent = (55 + streamProgress.get() * 20 / applicationPassedNames.size).coerceIn(55, 74)
-                                onProgress("正在测速:流媒体 / $name\n＊－－－－－－－－－－ $streamPercent%")
+                                onProgress("正在测速:流媒体 / $name\n阶段进度 $streamPercent%")
                                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("::1", basePort + worker))
                                 val selector = builtConfig!!.selectorTags[worker]
                                 selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
@@ -790,7 +790,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", streamingElapsedMs / 1000.0)
-                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n批次进度 $progressDone/$streamTargetTotal\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（用时 ${elapsedLabel}秒）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
                             })
                         }
                         streamJobs.forEach { (name, future) ->
@@ -805,12 +805,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val done = streamProgress.incrementAndGet()
                                 val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
-                                onProgress("正在测速:流媒体 / $name（异常结束）\n批次进度 $progressDone/$streamTargetTotal\n＊－－－－－－－－－－ $percent%")
+                                onProgress("正在测速:流媒体 / $name（异常结束）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
                             }
                         }
                     }
                 } finally { stopExecutor(streamPool) }
-            } else onProgress("正在测速:无节点进入流媒体阶段\n＊－－－－－－－－－－ 75%")
+            } else onProgress("正在测速:无节点进入流媒体阶段\n阶段进度 75%")
             }
 
             val streamingPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
@@ -841,7 +841,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 } finally {
                     stopExecutor(qualityPool)
                 }
-            } else onProgress("正在测速:无节点进入 Network Quality 阶段\n＊－－－－－－－－－－ 100%")
+            } else onProgress("正在测速:无节点进入 Network Quality 阶段\n阶段进度 100%")
             }
             val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
