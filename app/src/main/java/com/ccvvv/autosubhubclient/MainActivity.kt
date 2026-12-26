@@ -166,14 +166,27 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
             setText("运行日志：等待操作", TextView.BufferType.EDITABLE)
-            height = (180 * resources.displayMetrics.density).toInt()
             isVerticalScrollBarEnabled = true
-            movementMethod = android.text.method.ScrollingMovementMethod()
+        }
+        val runtimeLogScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            addView(runtimeLog, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (180 * resources.displayMetrics.density).toInt()
+            )
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN,
-                    android.view.MotionEvent.ACTION_MOVE ->
-                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (canScrollVertically(-1) || canScrollVertically(1)) {
+                            view.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
                     android.view.MotionEvent.ACTION_UP,
                     android.view.MotionEvent.ACTION_CANCEL ->
                         view.parent?.requestDisallowInterceptTouchEvent(false)
@@ -181,7 +194,7 @@ class MainActivity : Activity() {
                 false
             }
         }
-        root.addView(runtimeLog)
+        root.addView(runtimeLogScroll)
         val logHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val pendingLogLines = mutableListOf<String>()
         val pendingLogLock = Any()
@@ -196,8 +209,8 @@ class MainActivity : Activity() {
                     copy
                 }
                 if (batch.isNotEmpty() && !isFinishing && !isDestroyed) {
-                    val wasAtBottom = runtimeLog.layout?.let {
-                        runtimeLog.scrollY + runtimeLog.height >= it.height - runtimeLog.paddingBottom - (24 * resources.displayMetrics.density).toInt()
+                    val wasAtBottom = runtimeLogScroll.getChildAt(0)?.let { child ->
+                        runtimeLogScroll.scrollY + runtimeLogScroll.height >= child.height - (24 * resources.displayMetrics.density).toInt()
                     } ?: true
                     val editable = runtimeLog.editableText
                     if (!runtimeLogHasEntries) {
@@ -227,8 +240,8 @@ class MainActivity : Activity() {
                             runtimeLogLineCount = 1200
                         }
                     }
-                    if (wasAtBottom) runtimeLog.post {
-                        runtimeLog.layout?.let { runtimeLog.scrollTo(0, it.height) }
+                    if (wasAtBottom) runtimeLogScroll.post {
+                        runtimeLogScroll.fullScroll(android.view.View.FOCUS_DOWN)
                     }
                 }
                 logFlushScheduled.set(false)
