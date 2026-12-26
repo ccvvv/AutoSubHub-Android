@@ -15,7 +15,7 @@ class NetworkQualityRoundPolicyTest {
         assertEquals(8_388_608L, NetworkQualityRoundPolicy.spec(2).uploadLimitBps) // 1 MiB/s
         assertEquals(8_388_608L, NetworkQualityRoundPolicy.spec(3).uploadLimitBps) // 1 MiB/s
         assertEquals(1, NetworkQualityRoundPolicy.spec(3).workers)
-        assertEquals(0L, NetworkQualityRoundPolicy.spec(3).downloadLimitBps)
+        assertEquals(587_202_560L, NetworkQualityRoundPolicy.spec(3).downloadLimitBps) // 70 MiB/s
     }
 
     @Test fun onlyDownloadLimitReachingPromotes() {
