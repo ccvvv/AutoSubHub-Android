@@ -814,8 +814,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             } else onProgress("正在测速:无节点进入流媒体阶段\n阶段进度 75%")
             }
 
-            val streamingPassedNames = runtimeNames.filter { rowsById.getValue(ids.getValue(it)).optString("status") in
-                setOf("streaming_passed", "passed") }
+            val streamingPassedNames = runtimeNames.filter { name ->
+                val nodeId = ids.getValue(name)
+                rowsById.getValue(nodeId).optString("status") in setOf("streaming_passed", "passed") &&
+                    (progressTargetIds.isEmpty() || nodeId in progressTargetIds)
+            }
 
             // Stage 5: official sing-box Network Quality gate, using the exact node outbound.
             if (stageOnly == null || stageOnly == "network_quality") {
