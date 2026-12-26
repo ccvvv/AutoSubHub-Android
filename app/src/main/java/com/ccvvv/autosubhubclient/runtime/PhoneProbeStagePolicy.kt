@@ -78,6 +78,15 @@ object PhoneProbeStagePolicy {
         } else {
             "下载 $downloadMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
+        val variationPct = result.optDouble("download_variation_pct", Double.NaN)
+        val variationStatus = result.optString("download_variation_status")
+        val variationSummary = when {
+            variationStatus == "high" || (variationPct.isFinite() && variationPct > result.optDouble("download_variation_threshold_pct", 5.0)) ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；当前策略不因波动单独判失败）"
+            variationStatus == "normal" && variationPct.isFinite() ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（正常）"
+            else -> "下载波动率样本不足，暂不评级"
+        }
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
             reason == "max_runtime_exceeded" -> "触发 ${maxRuntimeSeconds} 秒硬超时，测速未完整结束"
@@ -88,7 +97,7 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison（参考阈值仅用于解释，不改变原有通过/未通过判定）"
+        return "$cause；$comparison；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
