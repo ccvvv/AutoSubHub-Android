@@ -109,6 +109,22 @@ class PhoneProbeStagePolicyTest {
         org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("高波动"))
     }
 
+    @Test fun networkQualityDecisionReasonShowsMeanPeakAndLastTwoSecondSpeed() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 25)
+            .put("download_capacity_bps", 18_000_000)
+            .put("download_capacity_peak_bps", 19_700_000)
+            .put("download_capacity_last_2s_bps", 19_500_000)
+            .put("download_rpm", 100)
+            .put("download_variation_pct", 2.0)
+            .put("download_variation_status", "normal")
+        val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
+        org.junit.Assert.assertTrue(reason.contains("均值 18.00 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("峰值 19.70 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("最近2秒稳态均值 19.50 Mbps"))
+    }
+
     @Test fun stableDownloadEarlyStopPassesWithoutUploadMetrics() {
         val result = org.json.JSONObject()
             .put("status", "measured")
