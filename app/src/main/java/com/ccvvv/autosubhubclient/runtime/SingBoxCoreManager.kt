@@ -284,7 +284,7 @@ class SingBoxCoreManager(
             var lastAcceptedSampleAt = 0L
             var downloadPhaseAt = 0L
             var firstPositiveDownloadAt = 0L
-            var qualifyingDownloadSince = 0L
+            var downloadConfirmation: NetworkQualityDownloadConfirmation? = null
             var idleLatencyMs = 0L
             var idleMeasuringSeen = false
             var phase = "启动阶段"
@@ -372,7 +372,13 @@ class SingBoxCoreManager(
                             phase = "下载阶段"
                             if (downloadPhaseAt == 0L) {
                                 downloadPhaseAt = System.nanoTime()
-                                onProgress("进入下载阶段；启动原有 3 秒无实际下载监控")
+                                downloadConfirmation = NetworkQualityDownloadConfirmation(
+                                    phaseStartedAtMs = TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt),
+                                    minimumSpeedBps = runtimeConfig.downloadMinimumValidSpeedBps.toDouble(),
+                                    minimumDurationMs = runtimeConfig.downloadMinimumValidDurationSeconds * 1000L,
+                                    noDownloadTimeoutMs = runtimeConfig.noDownloadSeconds * 1000L
+                                )
+                                onProgress("进入下载阶段；" + runtimeConfig.noDownloadSeconds + "s 内等待首次有效下载采样；首次采样后单独确认连续 " + runtimeConfig.downloadMinimumValidDurationSeconds + "s")
                             }
                         }
                     }
@@ -391,16 +397,17 @@ class SingBoxCoreManager(
                         val at = System.nanoTime()
                         lastDownloadRpm = rpm
                         onProgress("下载观测：${String.format(java.util.Locale.US, "%.3f", bps / 8.0 / 1024.0 / 1024.0)} MB/s；RPM=$rpm")
-                        if (bps >= runtimeConfig.downloadMinimumValidSpeedBps.toDouble()) {
-                            if (qualifyingDownloadSince == 0L) qualifyingDownloadSince = at
-                            val qualifyingMs = TimeUnit.NANOSECONDS.toMillis(at - qualifyingDownloadSince)
-                            if (firstPositiveDownloadAt == 0L &&
-                                qualifyingMs >= runtimeConfig.downloadMinimumValidDurationSeconds * 1000L) {
-                                firstPositiveDownloadAt = at
-                                onProgress("有效下载数据确认：速度 ≥ ${runtimeConfig.downloadMinimumValidSpeedBps / 1000.0} Kbps，持续 ≥ ${runtimeConfig.downloadMinimumValidDurationSeconds}s；原有 3 秒无数据规则停止计时")
-                            }
-                        } else {
-                            qualifyingDownloadSince = 0L
+                        val confirmation = downloadConfirmation?.onSample(
+                            speedBps = bps,
+                            atMs = TimeUnit.NANOSECONDS.toMillis(at)
+                        )
+                        if (confirmation?.confirmed == true && firstPositiveDownloadAt == 0L) {
+                            firstPositiveDownloadAt = at
+                            val sinceMs = confirmation.qualifyingSinceMs ?: TimeUnit.NANOSECONDS.toMillis(at)
+                            onProgress("有效下载数据确认：outbound=" + outboundTag +
+                                "；首次达标=" + sinceMs + "ms；确认=" + confirmation.confirmedAtMs + "ms；持续=" +
+                                TimeUnit.NANOSECONDS.toMillis(at) .minus(sinceMs) + "ms；当前速度=" +
+                                String.format(java.util.Locale.US, "%.3f", bps / 1_000_000.0) + " Mbps")
                         }
                         if (firstPositiveDownloadAt > 0L) {
                             if (bps < runtimeConfig.lowSpeedThresholdBps.toDouble()) {
@@ -456,10 +463,17 @@ class SingBoxCoreManager(
                     earlyResult = partial("failed", "idle_latency_output_timeout_high_latency_skip", elapsed)
                     break
                 }
-                if (downloadPhaseAt > 0L && firstPositiveDownloadAt == 0L &&
-                    TimeUnit.NANOSECONDS.toMillis(current - downloadPhaseAt) >= runtimeConfig.noDownloadSeconds * 1000L) {
-                    onProgress("判定失败：进入下载阶段后 ${runtimeConfig.noDownloadSeconds}s 内未达到有效下载条件（≥${runtimeConfig.downloadMinimumValidSpeedBps / 1000.0} Kbps 且持续 ${runtimeConfig.downloadMinimumValidDurationSeconds}s）")
-                    earlyResult = partial("failed", "no_download_within_3s_after_download_phase", elapsed)
+                val confirmationTimeout = downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current))
+                if (confirmationTimeout?.failed == true) {
+                    val reason = confirmationTimeout.reason ?: "download_confirmation_timeout"
+                    onProgress(if (reason == "no_valid_download_sample") {
+                        "判定失败：下载阶段后 " + runtimeConfig.noDownloadSeconds + "s 内没有出现 ≥" +
+                            runtimeConfig.downloadMinimumValidSpeedBps / 1000.0 + " Kbps 的有效采样"
+                    } else {
+                        "判定失败：已出现有效下载采样，但未能连续达到 " +
+                            runtimeConfig.downloadMinimumValidDurationSeconds + "s；确认截止时间含 500ms 调度余量"
+                    })
+                    earlyResult = partial("failed", reason, elapsed)
                     break
                 }
                 if (lowSpeedSince > 0L &&
