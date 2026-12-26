@@ -400,14 +400,17 @@ class SingBoxCoreManager(
                             val span = if (sampleTimes.size >= 2) TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
                             onProgress("有效采样：${samples.size}/6；观测：${span}ms；波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
                             val stablePct = coefficientOfVariationPct(samples)
+                            val sampleMean = samples.average()
+                            val rangePct = if (sampleMean > 0.0) (samples.maxOrNull()!! - samples.minOrNull()!!) / sampleMean * 100.0 else Double.POSITIVE_INFINITY
+                            val firstHalf = if (samples.size >= 3) samples.take(3).average() else 0.0
+                            val secondHalf = if (samples.size >= 6) samples.takeLast(3).average() else 0.0
+                            val risePct = if (firstHalf > 0.0) ((secondHalf - firstHalf) / firstHalf * 100.0).coerceAtLeast(0.0) else 0.0
+                            val upwardTrend = secondHalf > firstHalf * 1.03
                             if (runtimeConfig.skipUpload && samples.size == 6 &&
                                 span >= runtimeConfig.downloadStableSeconds * 1000L &&
-                                stablePct <= runtimeConfig.downloadStableThreshold) {
-                                val average = samples.average().toLong().coerceAtLeast(1L)
-                                val rangePct = (samples.maxOrNull()!! - samples.minOrNull()!!) / average * 100.0
-                                val firstHalf = samples.take(3).average()
-                                val secondHalf = samples.takeLast(3).average()
-                                val risePct = ((secondHalf - firstHalf) / firstHalf * 100.0).coerceAtLeast(0.0)
+                                stablePct <= runtimeConfig.downloadStableThreshold &&
+                                rangePct <= 10.0 && !upwardTrend) {
+                                val average = sampleMean.toLong().coerceAtLeast(1L)
                                 onProgress("仅下载模式：6/6 采样连续稳定达到 ${runtimeConfig.downloadStableSeconds}s；立即终止原生进程，不执行上传")
                                 earlyResult = JSONObject().put("status", "measured").put("early_stop", true)
                                     .put("early_stop_reason", "download_throughput_stable").put("idle_latency_ms", idleLatencyMs)
