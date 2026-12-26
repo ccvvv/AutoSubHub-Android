@@ -282,7 +282,7 @@ class SingBoxCoreManager(
 
                     // A native FATAL is a real test error (for example DNS/socket failure),
                     // not a 3-second no-download timeout. Preserve the diagnostic verbatim.
-                    if (Regex("""\\bFATAL\\b|\\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
+                    if (Regex("""\bFATAL\b|\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
                         onProgress("原生测试错误：${line.take(1200)}")
                         throw IllegalStateException("sing-box Network Quality 原生错误：${line.take(2000)}")
                     }
@@ -370,18 +370,6 @@ class SingBoxCoreManager(
                         .put("status", "failed")
                         .put("early_stop", true)
                         .put("early_stop_reason", "no_download_within_3s_after_download_phase")
-                        .put("idle_latency_ms", idleLatencyMs)
-                        .put("download_capacity_bps", 0)
-                        .put("download_elapsed_ms", 3000)
-                    break
-                }
-                if (downloadPhaseAt > 0L && samples.isEmpty() &&
-                    TimeUnit.NANOSECONDS.toMillis(current - downloadPhaseAt) >= 3000L) {
-                    onProgress("判定失败：出现下载阶段后 3 秒仍没有有效下载采样；终止当前节点")
-                    earlyResult = JSONObject()
-                        .put("status", "failed")
-                        .put("early_stop", true)
-                        .put("early_stop_reason", "no_substantive_download_within_3s")
                         .put("idle_latency_ms", idleLatencyMs)
                         .put("download_capacity_bps", 0)
                         .put("download_elapsed_ms", 3000)
