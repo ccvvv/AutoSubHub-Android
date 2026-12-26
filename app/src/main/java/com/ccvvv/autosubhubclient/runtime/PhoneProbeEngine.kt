@@ -835,9 +835,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 builtConfig!!.config!!.toString(),
                                 outboundTag,
                                 NETWORK_QUALITY_MAX_RUNTIME_SECONDS
-                            ) { line ->
-                                onProgress("【Network Quality 引擎】节点：$name\n$line")
-                            }
+                            )
                         } catch (error: Exception) {
                             onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
                             throw error
