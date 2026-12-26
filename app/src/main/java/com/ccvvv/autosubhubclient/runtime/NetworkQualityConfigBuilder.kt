@@ -43,16 +43,18 @@ internal object NetworkQualityConfigBuilder {
             if (outbound.optString("tag") in requiredTags) {
                 val retained = JSONObject(outbound.toString())
                 if (retained.optString("tag") == "direct") {
-                    // Do not inherit a system/custom resolver on direct: use the
-                    // isolated route.default_domain_resolver DoH tag instead.
-                    retained.remove("domain_resolver")
+                    // Force CDN edge-domain resolution through the isolated direct DoH server.
+                    retained.put("domain_resolver", DIRECT_DNS_TAG)
                 }
                 filtered.put(retained)
             }
         }
         // DNS fallback only. route.final remains the tested node outbound.
         if (!requiredTags.contains("direct")) {
-            filtered.put(JSONObject().put("type", "direct").put("tag", "direct"))
+            filtered.put(
+                JSONObject().put("type", "direct").put("tag", "direct")
+                    .put("domain_resolver", DIRECT_DNS_TAG)
+            )
         }
         config.put("outbounds", filtered)
         config.remove("inbounds")
@@ -84,8 +86,10 @@ internal object NetworkQualityConfigBuilder {
         val rules = JSONArray()
             .put(JSONObject().put("domain", JSONArray().put("mensura.cdn-apple.com"))
                 .put("action", "route").put("server", PROXY_DNS_TAG))
+            // CDN CNAME edge hosts must use direct DoH as well; routing this in
+            // dns.rules is required (route.rules has no DNS server selector).
             .put(JSONObject().put("domain_suffix", JSONArray().put("aaplimg.com"))
-                .put("action", "route").put("server", PROXY_DNS_TAG))
+                .put("action", "route").put("server", DIRECT_DNS_TAG))
         return JSONObject().put("servers", JSONArray().put(proxyDoh).put(directDoh))
             .put("rules", rules).put("final", DIRECT_DNS_TAG).put("timeout", "3s")
     }
