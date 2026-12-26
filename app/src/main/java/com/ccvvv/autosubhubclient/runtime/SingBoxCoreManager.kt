@@ -206,9 +206,10 @@ class SingBoxCoreManager(
      * The temporary config has no inbound listeners or Clash API, so it cannot
      * collide with the live batch process. The selected outbound is passed explicitly.
      */
-    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 30, onOutput: (String) -> Unit = {}): JSONObject {
+    fun networkQuality(configJson: String, outboundTag: String, maxRuntimeSeconds: Int = 10, downloadStartTimeoutSeconds: Int = 5, onOutput: (String) -> Unit = {}): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         require(maxRuntimeSeconds in 5..60) { "Network Quality 测试时长无效" }
+        require(downloadStartTimeoutSeconds in 1..30) { "Network Quality 下载启动超时无效" }
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
 
         val suffix = UUID.randomUUID().toString()
@@ -226,17 +227,38 @@ class SingBoxCoreManager(
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
 
-            // Continuously drain CLI output and forward live engine messages to the UI.
+            // sing-box updates progress with carriage returns, not newlines. Read
+            // both delimiters so the first positive download-capacity sample is observable.
             val output = StringBuilder()
             val outputLock = Any()
+            val downloadStarted = java.util.concurrent.atomic.AtomicBoolean(false)
             var readerFailure: Exception? = null
             val outputReader = Thread({
                 try {
-                    started.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    started.inputStream.use { input ->
+                        val line = StringBuilder()
+                        val buffer = ByteArray(1024)
                         while (true) {
-                            val line = reader.readLine() ?: break
-                            synchronized(outputLock) { output.append(line).append('\n') }
-                            if (line.isNotBlank()) runCatching { onOutput(line) }
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            for (index in 0 until count) {
+                                val ch = buffer[index].toInt().toChar()
+                                if (ch == '\r' || ch == '\n') {
+                                    val value = line.toString().trim()
+                                    if (value.isNotBlank()) {
+                                        synchronized(outputLock) { output.append(value).append('\n') }
+                                        if (NetworkQualityProgressParser.hasStartedDownload(value)) downloadStarted.set(true)
+                                        runCatching { onOutput(value) }
+                                    }
+                                    line.setLength(0)
+                                } else line.append(ch)
+                            }
+                        }
+                        val tail = line.toString().trim()
+                        if (tail.isNotBlank()) {
+                            synchronized(outputLock) { output.append(tail).append('\n') }
+                            if (NetworkQualityProgressParser.hasStartedDownload(tail)) downloadStarted.set(true)
+                            runCatching { onOutput(tail) }
                         }
                     }
                 } catch (error: Exception) {
@@ -247,12 +269,32 @@ class SingBoxCoreManager(
                 start()
             }
 
-            val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
-            if (!started.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            val processStartedAt = System.nanoTime()
+            val processTimeoutSeconds = maxRuntimeSeconds * 2L + 45L
+            var downloadStartTimedOut = false
+            while (started.isAlive) {
+                val elapsedSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - processStartedAt)
+                if (!downloadStarted.get() && elapsedSeconds >= downloadStartTimeoutSeconds) {
+                    downloadStartTimedOut = true
+                    stopProcess(started)
+                    break
+                }
+                if (elapsedSeconds >= processTimeoutSeconds) {
+                    stopProcess(started)
+                    break
+                }
+                started.waitFor(100, TimeUnit.MILLISECONDS)
+            }
+            if (downloadStartTimedOut) {
+                runCatching { started.inputStream.close() }
+                outputReader.join(2_000)
+                throw IllegalStateException("Network Quality 启动后 " + downloadStartTimeoutSeconds + " 秒内未开始实际下载")
+            }
+            if (started.isAlive) {
                 stopProcess(started)
                 runCatching { started.inputStream.close() }
                 outputReader.join(2_000)
-                throw IllegalStateException("sing-box Network Quality 超时（超过 " + timeoutSeconds + " 秒）")
+                throw IllegalStateException("sing-box Network Quality 超时（超过 " + processTimeoutSeconds + " 秒）")
             }
             outputReader.join(5_000)
             check(!outputReader.isAlive) { "sing-box Network Quality 输出流未能及时关闭" }
