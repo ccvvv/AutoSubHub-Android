@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import android.text.InputType
@@ -539,6 +540,147 @@ class MainActivity : Activity() {
             text = "正式测速：尚未开始。严格分阶段执行：① TCP 预检测；② Sing-box 实际代理验证；③ 应用站点（9 个，至少 3 个通过）；④ 流媒体（6 项，至少 1 项通过）；⑤ 官方 sing-box Network Quality 检测（最后执行，测量延迟、下载/上传容量及响应能力）。每阶段只测试上一阶段通过的节点。应用站点、流媒体、Network Quality 为三个独立阶段。"
         }
         root.addView(probeStatus)
+
+        val probeNodeLabel = TextView(this).apply {
+            text = "当前节点：—"
+            textSize = 13f
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+            setPadding(0, padding / 4, 0, padding / 4)
+        }
+        root.addView(probeNodeLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (28 * resources.displayMetrics.density).toInt()
+        ))
+
+        val probeStageLabel = TextView(this).apply {
+            text = "等待测速任务"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, padding / 3, 0, padding / 4)
+        }
+        val probeBatchLabel = TextView(this).apply {
+            text = "当前批次：—"
+            textSize = 12f
+        }
+        val probeBatchProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = false
+        }
+        val probeTotalLabel = TextView(this).apply {
+            text = "阶段累计：等待开始"
+            textSize = 12f
+            setPadding(0, padding / 4, 0, padding / 4)
+        }
+        val probeTotalProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            isIndeterminate = false
+        }
+        root.addView(probeStageLabel)
+        root.addView(probeBatchLabel)
+        root.addView(probeBatchProgress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (10 * resources.displayMetrics.density).toInt()
+        ))
+        root.addView(probeTotalLabel)
+        root.addView(probeTotalProgress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (12 * resources.displayMetrics.density).toInt()
+        ))
+
+        var currentProgressStage: String? = null
+        var currentProgressBatch: String? = null
+        fun updateProbeProgress(message: String) {
+            val progressLines = message.lines()
+            val currentLine = progressLines.firstOrNull().orEmpty()
+            val currentNode = currentLine.substringAfter("正在测速:", currentLine)
+                .substringAfter(" / ", currentLine.substringAfter("正在测速:", currentLine))
+                .substringBefore("（").trim()
+            probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
+            probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
+                .ifBlank { "测速正在进行…" }
+            val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
+                ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
+                ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\s*阶段""").find(message)?.groupValues?.get(1)
+            val stageTitle = when (rawStage) {
+                "singbox_proxy" -> "实际代理测试"
+                "application" -> "应用站点验证（9 选 3）"
+                "streaming" -> "流媒体验证（6 选 1）"
+                "network_quality" -> "Network Quality"
+                "TCP" -> "TCP 预检测"
+                else -> rawStage
+            }
+            if (!stageTitle.isNullOrBlank()) {
+                if (stageTitle != currentProgressStage) {
+                    currentProgressStage = stageTitle
+                    currentProgressBatch = null
+                    probeBatchProgress.progress = 0
+                    probeTotalProgress.progress = 0
+                    probeBatchLabel.text = "当前批次：准备开始"
+                    probeTotalLabel.text = "阶段累计：等待节点完成"
+                }
+                probeStageLabel.text = stageTitle
+            }
+
+            val batchMeta = Regex("""第\s*(\d+)\s*/\s*(\d+)\s*批""").find(message)
+            val batchCounts = Regex("""批次进度\s*(\d+)\s*/\s*(\d+)""").find(message)
+            if (batchMeta != null) {
+                val current = batchMeta.groupValues[1].toIntOrNull() ?: 0
+                val total = batchMeta.groupValues[2].toIntOrNull() ?: 0
+                val batchKey = "$current/$total"
+                if (batchKey != currentProgressBatch) {
+                    currentProgressBatch = batchKey
+                    probeBatchProgress.progress = 0
+                }
+                if (batchCounts != null) {
+                    val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
+                    val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
+                    val displayedDone = if (all > 0) maxOf(done, probeBatchProgress.progress * all / 1000) else done
+                    probeBatchLabel.text = "第 $current/$total 批 · $displayedDone/$all"
+                    val target = if (all > 0) displayedDone * 1000 / all else 0
+                    if (android.os.Build.VERSION.SDK_INT >= 24) probeBatchProgress.setProgress(target.coerceIn(0, 1000), true)
+                    else probeBatchProgress.progress = target.coerceIn(0, 1000)
+                } else {
+                    probeBatchLabel.text = "第 $current/$total 批"
+                }
+            } else if (batchCounts != null) {
+                val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
+                val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
+                val displayedDone = if (all > 0) maxOf(done, probeBatchProgress.progress * all / 1000) else done
+                probeBatchLabel.text = "当前批次：$displayedDone/$all"
+                val target = if (all > 0) displayedDone * 1000 / all else 0
+                if (android.os.Build.VERSION.SDK_INT >= 24) probeBatchProgress.setProgress(target.coerceIn(0, 1000), true)
+                else probeBatchProgress.progress = target.coerceIn(0, 1000)
+            }
+
+            val stageCounts = Regex("""阶段累计\s*(\d+)\s*/\s*(\d+)""").find(message)
+            if (stageCounts != null) {
+                val done = stageCounts.groupValues[1].toIntOrNull() ?: 0
+                val all = stageCounts.groupValues[2].toIntOrNull() ?: 0
+                val displayedDone = if (all > 0) maxOf(done, probeTotalProgress.progress * all / 1000) else done
+                val percent = if (all > 0) displayedDone * 100 / all else 100
+                probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
+                val target = percent * 10
+                if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(target, true)
+                else probeTotalProgress.progress = target
+            } else if (batchCounts != null) {
+                val done = batchCounts.groupValues[1].toIntOrNull() ?: 0
+                val all = batchCounts.groupValues[2].toIntOrNull() ?: 0
+                val displayedDone = if (all > 0) maxOf(done, probeTotalProgress.progress * all / 1000) else done
+                val percent = if (all > 0) displayedDone * 100 / all else 100
+                if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
+                else probeTotalProgress.progress = percent * 10
+                probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
+            } else {
+                val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+                if (percent != null) {
+                    if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
+                    else probeTotalProgress.progress = percent * 10
+                    probeTotalLabel.text = "阶段进度：$percent%"
+                }
+            }
+        }
+
         val resetProbeButton = Button(this).apply {
             text = "初始化测速环境"
             setOnClickListener {
@@ -617,7 +759,10 @@ class MainActivity : Activity() {
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
                             if (progress.startsWith("新测速任务已创建：") ||
-                                progress.startsWith("首个实际领取节点已确认：")) {
+                                progress.startsWith("首个实际领取节点已确认：") ||
+                                progress.startsWith("阶段开始：network_quality") ||
+                                progress.startsWith("正在测速:Network Quality") ||
+                                progress.startsWith("【Network Quality")) {
                                 appendRuntimeLog(progress)
                             }
                             // Keep the on-screen status synchronized with each completed node.
@@ -627,7 +772,7 @@ class MainActivity : Activity() {
                             val shouldDisplay = true
                             if (shouldDisplay) {
                                 runOnUiThread {
-                                    if (!isFinishing && !isDestroyed) probeStatus.text = progress
+                                    if (!isFinishing && !isDestroyed) updateProbeProgress(progress)
                                 }
                             }
                         }
