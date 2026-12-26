@@ -406,7 +406,7 @@ class SingBoxCoreManager(
                             val sinceMs = confirmation.qualifyingSinceMs ?: TimeUnit.NANOSECONDS.toMillis(at)
                             onProgress("有效下载数据确认：outbound=" + outboundTag +
                                 "；首次达标=" + sinceMs + "ms；确认=" + confirmation.confirmedAtMs + "ms；持续=" +
-                                TimeUnit.NANOSECONDS.toMillis(at) .minus(sinceMs) + "ms；当前速度=" +
+                                (TimeUnit.NANOSECONDS.toMillis(at) - sinceMs) + "ms；当前速度=" +
                                 String.format(java.util.Locale.US, "%.3f", bps / 1_000_000.0) + " Mbps")
                         }
                         if (firstPositiveDownloadAt > 0L) {
