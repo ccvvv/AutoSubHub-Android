@@ -194,6 +194,80 @@ class MainActivity : Activity() {
             }
         }
         root.addView(runtimeLogScroll)
+        var expandedLogView: TextView? = null
+        var expandedLogScroll: ScrollView? = null
+        var expandedLogLineCount = 0
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            addView(Button(this@MainActivity).apply {
+                text = "放大日志"
+                setOnClickListener {
+                    val dialog = android.app.Dialog(this@MainActivity)
+                    val expandedText = TextView(this@MainActivity).apply {
+                        textSize = 12f
+                        typeface = Typeface.MONOSPACE
+                        setTextIsSelectable(true)
+                        setPadding(padding, padding / 2, padding, padding)
+                        setText(runtimeLog.text, TextView.BufferType.EDITABLE)
+                    }
+                    val expandedScroll = ScrollView(this@MainActivity).apply {
+                        isFillViewport = true
+                        isVerticalScrollBarEnabled = true
+                        addView(expandedText, ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ))
+                    }
+                    val header = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = "运行日志（最近 1200 行）"
+                            textSize = 16f
+                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(Button(this@MainActivity).apply {
+                            text = "复制"
+                            setOnClickListener {
+                                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("AutoSubHub 运行日志", expandedText.text))
+                                Toast.makeText(this@MainActivity, "日志已复制", Toast.LENGTH_SHORT).show()
+                            }
+                        })
+                        addView(Button(this@MainActivity).apply {
+                            text = "关闭"
+                            setOnClickListener { dialog.dismiss() }
+                        })
+                    }
+                    val content = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
+                        addView(header, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ))
+                        addView(expandedScroll, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                        ))
+                    }
+                    dialog.setContentView(content)
+                    dialog.setOnDismissListener {
+                        expandedLogView = null
+                        expandedLogScroll = null
+                        expandedLogLineCount = 0
+                    }
+                    dialog.show()
+                    dialog.window?.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    expandedLogView = expandedText
+                    expandedLogScroll = expandedScroll
+                    expandedLogLineCount = expandedText.text.lines().size
+                    expandedScroll.post { expandedScroll.fullScroll(android.view.View.FOCUS_DOWN) }
+                }
+            })
+        })
         val logHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val pendingLogLines = mutableListOf<String>()
         val pendingLogLock = Any()
@@ -241,6 +315,40 @@ class MainActivity : Activity() {
                     }
                     if (wasAtBottom) runtimeLogScroll.post {
                         runtimeLogScroll.fullScroll(android.view.View.FOCUS_DOWN)
+                    }
+
+                    // Mirror incremental updates into the optional full-screen log viewer.
+                    expandedLogView?.let { expandedText ->
+                        val expandedScroll = expandedLogScroll
+                        val expandedWasAtBottom = expandedScroll?.let { scroll ->
+                            scroll.getChildAt(0)?.let { child ->
+                                scroll.scrollY + scroll.height >= child.height - (24 * resources.displayMetrics.density).toInt()
+                            } ?: true
+                        } ?: false
+                        val expandedEditable = expandedText.editableText
+                        if (expandedEditable.isNotEmpty()) expandedEditable.append("\n")
+                        expandedEditable.append(batch.joinToString("\n"))
+                        expandedLogLineCount += batch.size
+                        if (expandedLogLineCount > 1200) {
+                            var removeLines = expandedLogLineCount - 1200
+                            var cutIndex = -1
+                            for (index in 0 until expandedEditable.length) {
+                                if (expandedEditable[index] == '\\n') {
+                                    removeLines--
+                                    if (removeLines == 0) {
+                                        cutIndex = index + 1
+                                        break
+                                    }
+                                }
+                            }
+                            if (cutIndex > 0) {
+                                expandedEditable.delete(0, cutIndex)
+                                expandedLogLineCount = 1200
+                            }
+                        }
+                        if (expandedWasAtBottom) expandedScroll?.post {
+                            expandedScroll.fullScroll(android.view.View.FOCUS_DOWN)
+                        }
                     }
                 }
                 logFlushScheduled.set(false)
