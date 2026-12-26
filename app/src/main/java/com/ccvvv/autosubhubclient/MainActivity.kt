@@ -181,12 +181,11 @@ class MainActivity : Activity() {
             )
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN,
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        if (canScrollVertically(-1) || canScrollVertically(1)) {
-                            view.parent?.requestDisallowInterceptTouchEvent(true)
-                        }
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        // Keep the outer page ScrollView from stealing the log's vertical gesture.
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
                     }
+                    android.view.MotionEvent.ACTION_MOVE -> Unit
                     android.view.MotionEvent.ACTION_UP,
                     android.view.MotionEvent.ACTION_CANCEL ->
                         view.parent?.requestDisallowInterceptTouchEvent(false)
