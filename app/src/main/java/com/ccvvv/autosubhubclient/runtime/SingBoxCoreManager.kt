@@ -259,9 +259,9 @@ class SingBoxCoreManager(
 
             val timeoutSeconds = maxRuntimeSeconds * 2L + 45L
             val startedAt = System.nanoTime()
-            // The 3-second no-download deadline starts when the native process starts,
-            // not when a delayed "Download:" banner finally appears.
-            val downloadStartDeadlineAt = startedAt + TimeUnit.SECONDS.toNanos(3)
+            // Initialization and idle-latency measurement are not the download phase.
+            // Start the 3-second no-download guard only after native output explicitly
+            // enters the download phase (a download banner or a Download: bitrate line).
             var downloadPhaseAt = 0L
             var firstPositiveDownloadAt = 0L
             var idleLatencyMs = 0L
@@ -280,9 +280,25 @@ class SingBoxCoreManager(
                     onProgress("原生输出：${line.take(600)}")
                     idlePattern.find(line)?.groupValues?.get(1)?.toLongOrNull()?.let { idleLatencyMs = it }
 
-                    // A phase banner or "Download: 0 bps" is not real download activity.
-                    // The startup deadline is measured from process launch; the phase timer
-                    // begins only after the first positive native download reading.
+                    // A native FATAL is a real test error (for example DNS/socket failure),
+                    // not a 3-second no-download timeout. Preserve the diagnostic verbatim.
+                    if (Regex("""\\bFATAL\\b|\\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
+                        onProgress("原生测试错误：${line.take(1200)}")
+                        throw IllegalStateException("sing-box Network Quality 原生错误：${line.take(2000)}")
+                    }
+
+                    val lowerLine = line.lowercase()
+                    val enteredDownloadPhase = (
+                        lowerLine.contains("download") &&
+                            (lowerLine.contains("measuring") || lowerLine.contains("starting") ||
+                                lowerLine.contains("capacity") || lowerLine.contains("throughput"))
+                        ) || downloadPattern.containsMatchIn(line)
+                    if (enteredDownloadPhase && downloadPhaseAt == 0L) {
+                        downloadPhaseAt = System.nanoTime()
+                        onProgress("原生流程已进入下载阶段；启动 3 秒无实质下载监控")
+                    }
+
+                    // A zero bitrate marks the download phase but is not a valid sample.
                     val match = downloadPattern.find(line)
                     if (match != null) {
                         val bps = parseProgressBitrate(match.groupValues[1], match.groupValues[2])
@@ -347,12 +363,13 @@ class SingBoxCoreManager(
                 }
 
                 val current = System.nanoTime()
-                if (firstPositiveDownloadAt == 0L && current >= downloadStartDeadlineAt) {
-                    onProgress("判定失败：原生进程启动后 3 秒内没有实际下载数据；终止当前节点")
+                if (downloadPhaseAt > 0L && firstPositiveDownloadAt == 0L &&
+                    TimeUnit.NANOSECONDS.toMillis(current - downloadPhaseAt) >= 3000L) {
+                    onProgress("判定失败：进入下载阶段后 3 秒仍没有实际下载数据；终止当前节点")
                     earlyResult = JSONObject()
                         .put("status", "failed")
                         .put("early_stop", true)
-                        .put("early_stop_reason", "no_download_started_within_3s")
+                        .put("early_stop_reason", "no_download_within_3s_after_download_phase")
                         .put("idle_latency_ms", idleLatencyMs)
                         .put("download_capacity_bps", 0)
                         .put("download_elapsed_ms", 3000)
