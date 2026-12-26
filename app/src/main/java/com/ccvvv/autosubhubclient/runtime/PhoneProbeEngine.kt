@@ -867,6 +867,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val prefilterPool = Executors.newFixedThreadPool(prefilterWorkers)
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
+                    val errorCount = java.util.concurrent.atomic.AtomicInteger(0)
+                    val belowOneMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val oneToThreeMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val threeToFiveMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val fiveToTenMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val tenMbpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
                     try {
                         runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
@@ -885,6 +891,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+                            when {
+                                measured.status == "prefilter_error" -> errorCount.incrementAndGet()
+                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
+                                else -> tenMbpsOrMore.incrementAndGet()
+                            }
                             if (measured.status == "prefilter_passed") {
                                 row.put("status", "prefilter_passed")
                                 passedCount.incrementAndGet()
@@ -895,7 +909,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                         }
                     } finally { stopExecutor(prefilterPool) }
-                    onProgress("快速下载预筛结束：待筛 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）")
+                    onProgress(
+                        "快速下载预筛结束：候选 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）；无数据错误 ${errorCount.get()}\n" +
+                            "实测速度分布（Mbps）：<1 ${belowOneMbps.get()}；1–3 ${oneToThreeMbps.get()}；3–5 ${threeToFiveMbps.get()}；5–10 ${fiveToTenMbps.get()}；≥10 ${tenMbpsOrMore.get()}"
+                    )
                 } else onProgress("快速下载预筛：无待筛节点")
             }
 
