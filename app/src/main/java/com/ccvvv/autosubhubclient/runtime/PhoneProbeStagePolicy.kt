@@ -60,12 +60,67 @@ object PhoneProbeStagePolicy {
         return confirmedUnlocks < requiredYes
     }
 
+    fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
+        val status = result.optString("status", "unknown")
+        val reason = result.optString("early_stop_reason")
+        val downloadBps = result.optLong("download_capacity_bps", 0L)
+        val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 20)
+        val idleTimeoutSeconds = result.optInt("idle_latency_timeout_seconds", 12)
+        val noDownloadSeconds = result.optInt("no_download_seconds", 3)
+        val validSpeedBps = result.optLong("download_minimum_valid_speed_bps", 100_000L)
+        val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
+        val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
+        val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
+        val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
+        val peakBps = result.optLong("download_capacity_peak_bps", 0L)
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+        val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
+        val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
+        val measuredSummary = if (peakBps > 0L || steadyBps > 0L) {
+            "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
+        } else ""
+        val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
+        val comparison = if (downloadBps < referenceThresholdBps) {
+            "下载 $downloadMbps Mbps < 参考阈值 $thresholdMbps Mbps"
+        } else {
+            "下载 $downloadMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
+        }
+        val variationPct = result.optDouble("download_variation_pct", Double.NaN)
+        val variationStatus = result.optString("download_variation_status")
+        val variationSummary = when {
+            variationStatus == "high" || (variationPct.isFinite() && variationPct > result.optDouble("download_variation_threshold_pct", 5.0)) ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；当前策略不因波动单独判失败）"
+            variationStatus == "normal" && variationPct.isFinite() ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（正常）"
+            else -> "下载波动率样本不足，暂不评级"
+        }
+        val cause = when {
+            status == "dns_error" -> "DNS 预检失败，原生测速未启动"
+            reason == "max_runtime_exceeded" -> "触发 ${maxRuntimeSeconds} 秒硬超时，测速未完整结束"
+            reason == "idle_latency_output_timeout_high_latency_skip" -> "${idleTimeoutSeconds} 秒内未收到 Measuring idle latency...，按 idle latency 超时跳过"
+            reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" -> "进入下载阶段后 ${noDownloadSeconds} 秒内未出现有效下载采样（≥${validSpeedBps / 1000.0} Kbps；另留调度余量）"
+            reason == "download_confirmation_timeout" -> "已出现有效下载采样，但未能连续达到 ${validDurationSeconds} 秒（≥${validSpeedBps / 1000.0} Kbps）"
+            reason == "download_below_minimum_speed_timeout" -> "下载低于 ${lowSpeedBps / 1000.0} Kbps 持续超过 ${lowSpeedSeconds} 秒"
+            reason == "download_throughput_stable" -> "6/10 有效采样；最近稳定窗口满足阈值且最近3样本均值未比前3样本高出10%，主动提前结束"
+            reason == "download_max_samples_reached" -> "已完成10/10有效采样，达到采样上限后结束"
+            status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
+            else -> "满足原有 Network Quality 结果条件"
+        }
+        return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
+    }
+
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
         if (result.optLong("download_capacity_bps", 0L) <= 0L) return Gate.FAILED
+        if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
+        if (result.optBoolean("skip_upload", false)) return Gate.PASSED
+        if (result.optBoolean("early_stop", false)) {
+            if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
+            return Gate.PASSED
+        }
         if (result.optLong("upload_capacity_bps", 0L) <= 0L) return Gate.FAILED
-        if (result.optInt("download_rpm", -1) < 0 || result.optInt("upload_rpm", -1) < 0) return Gate.FAILED
+        if (result.optInt("upload_rpm", -1) < 0) return Gate.FAILED
         val validAccuracy = setOf("Low", "Medium", "High")
         val accuracyKeys = listOf(
             "download_capacity_accuracy", "upload_capacity_accuracy",

@@ -5,10 +5,13 @@ import org.json.JSONObject
 import java.util.ArrayDeque
 
 /**
- * Builds a minimal no-inbound sing-box config for one Network Quality outbound.
- * Only the selected outbound and its dialer-proxy dependency chain are retained.
+ * Builds an isolated Network Quality config. Target CDN DNS queries use the
+ * currently tested outbound; unrelated lookups have a TCP/443 DoH fallback.
  */
 internal object NetworkQualityConfigBuilder {
+    private const val PROXY_DNS_TAG = "network-quality-proxy-doh"
+    private const val DIRECT_DNS_TAG = "network-quality-direct-doh"
+
     fun forOutbound(configJson: String, outboundTag: String): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
         val config = JSONObject(configJson)
@@ -37,7 +40,21 @@ internal object NetworkQualityConfigBuilder {
         val filtered = JSONArray()
         for (index in 0 until source.length()) {
             val outbound = source.getJSONObject(index)
-            if (outbound.optString("tag") in requiredTags) filtered.put(outbound)
+            if (outbound.optString("tag") in requiredTags) {
+                val retained = JSONObject(outbound.toString())
+                if (retained.optString("tag") == "direct") {
+                    // Force CDN edge-domain resolution through the isolated direct DoH server.
+                    retained.put("domain_resolver", DIRECT_DNS_TAG)
+                }
+                filtered.put(retained)
+            }
+        }
+        // DNS fallback only. route.final remains the tested node outbound.
+        if (!requiredTags.contains("direct")) {
+            filtered.put(
+                JSONObject().put("type", "direct").put("tag", "direct")
+                    .put("domain_resolver", DIRECT_DNS_TAG)
+            )
         }
         config.put("outbounds", filtered)
         config.remove("inbounds")
@@ -48,7 +65,32 @@ internal object NetworkQualityConfigBuilder {
         val route = config.optJSONObject("route") ?: JSONObject()
         route.remove("rules")
         route.put("final", outboundTag)
+        // Bootstrap node/outbound domain names through direct DoH. Using the
+        // proxied DoH here would require the tested outbound before resolving it.
+        route.put("default_domain_resolver", DIRECT_DNS_TAG)
         config.put("route", route)
+        config.put("dns", dnsConfig(outboundTag))
         return config
+    }
+
+    private fun dnsConfig(outboundTag: String): JSONObject {
+        val proxyDoh = JSONObject()
+            .put("type", "https").put("tag", PROXY_DNS_TAG)
+            .put("server", "8.8.8.8").put("server_port", 443).put("path", "/dns-query")
+            .put("tls", JSONObject().put("enabled", true).put("server_name", "dns.google"))
+            .put("detour", outboundTag)
+        val directDoh = JSONObject()
+            .put("type", "https").put("tag", DIRECT_DNS_TAG)
+            .put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query")
+            .put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com"))
+        val rules = JSONArray()
+            .put(JSONObject().put("domain", JSONArray().put("mensura.cdn-apple.com"))
+                .put("action", "route").put("server", PROXY_DNS_TAG))
+            // CDN CNAME edge hosts must use direct DoH as well; routing this in
+            // dns.rules is required (route.rules has no DNS server selector).
+            .put(JSONObject().put("domain_suffix", JSONArray().put("aaplimg.com"))
+                .put("action", "route").put("server", DIRECT_DNS_TAG))
+        return JSONObject().put("servers", JSONArray().put(proxyDoh).put(directDoh))
+            .put("rules", rules).put("final", DIRECT_DNS_TAG).put("timeout", "3s")
     }
 }

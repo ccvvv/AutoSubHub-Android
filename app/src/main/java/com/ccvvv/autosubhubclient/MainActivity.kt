@@ -165,25 +165,206 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
-            text = "运行日志：等待操作"
+            setText("运行日志：等待操作", TextView.BufferType.EDITABLE)
+            isVerticalScrollBarEnabled = true
         }
         val runtimeLogScroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(runtimeLog)
+            isVerticalScrollBarEnabled = true
+            addView(runtimeLog, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (180 * resources.displayMetrics.density).toInt()
             )
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        // Keep the outer page ScrollView from stealing the log's vertical gesture.
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> Unit
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
         }
         root.addView(runtimeLogScroll)
-        runtimeLogAppender = { message ->
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    val existing = runtimeLog.text.toString()
-                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
-                        "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+        var expandedLogView: TextView? = null
+        var expandedLogScroll: ScrollView? = null
+        var expandedLogLineCount = 0
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            addView(Button(this@MainActivity).apply {
+                text = "放大日志"
+                setOnClickListener {
+                    val dialog = android.app.Dialog(this@MainActivity)
+                    val expandedText = TextView(this@MainActivity).apply {
+                        textSize = 12f
+                        typeface = Typeface.MONOSPACE
+                        setTextIsSelectable(true)
+                        setPadding(padding, padding / 2, padding, padding)
+                        setText(runtimeLog.text, TextView.BufferType.EDITABLE)
+                    }
+                    val expandedScroll = ScrollView(this@MainActivity).apply {
+                        isFillViewport = true
+                        isVerticalScrollBarEnabled = true
+                        addView(expandedText, ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ))
+                    }
+                    val header = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = "运行日志（最近 1200 行）"
+                            textSize = 16f
+                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(Button(this@MainActivity).apply {
+                            text = "复制"
+                            setOnClickListener {
+                                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("AutoSubHub 运行日志", expandedText.text))
+                                Toast.makeText(this@MainActivity, "日志已复制", Toast.LENGTH_SHORT).show()
+                            }
+                        })
+                        addView(Button(this@MainActivity).apply {
+                            text = "关闭"
+                            setOnClickListener { dialog.dismiss() }
+                        })
+                    }
+                    val content = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
+                        addView(header, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ))
+                        addView(expandedScroll, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                        ))
+                    }
+                    dialog.setContentView(content)
+                    dialog.setOnDismissListener {
+                        expandedLogView = null
+                        expandedLogScroll = null
+                        expandedLogLineCount = 0
+                    }
+                    dialog.show()
+                    dialog.window?.setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    expandedLogView = expandedText
+                    expandedLogScroll = expandedScroll
+                    expandedLogLineCount = expandedText.text.lines().size
+                    expandedScroll.post { expandedScroll.fullScroll(android.view.View.FOCUS_DOWN) }
                 }
+            })
+        })
+        val logHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val pendingLogLines = mutableListOf<String>()
+        val pendingLogLock = Any()
+        val logFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var runtimeLogLineCount = 0
+        var runtimeLogHasEntries = false
+        val logFlush = object : Runnable {
+            override fun run() {
+                val batch = synchronized(pendingLogLock) {
+                    val copy = pendingLogLines.toList()
+                    pendingLogLines.clear()
+                    copy
+                }
+                if (batch.isNotEmpty() && !isFinishing && !isDestroyed) {
+                    val wasAtBottom = runtimeLogScroll.getChildAt(0)?.let { child ->
+                        runtimeLogScroll.scrollY + runtimeLogScroll.height >= child.height - (24 * resources.displayMetrics.density).toInt()
+                    } ?: true
+                    val editable = runtimeLog.editableText
+                    if (!runtimeLogHasEntries) {
+                        editable.clear()
+                        runtimeLogLineCount = 0
+                        runtimeLogHasEntries = true
+                    }
+                    // Append in place: replacing the full TextView text on every tick
+                    // resets its layout/selection and causes visible flicker while scrolling.
+                    if (editable.isNotEmpty()) editable.append("\n")
+                    editable.append(batch.joinToString("\n"))
+                    runtimeLogLineCount += batch.size
+                    if (runtimeLogLineCount > 1200) {
+                        var removeLines = runtimeLogLineCount - 1200
+                        var cutIndex = -1
+                        for (index in 0 until editable.length) {
+                            if (editable[index] == '\n') {
+                                removeLines--
+                                if (removeLines == 0) {
+                                    cutIndex = index + 1
+                                    break
+                                }
+                            }
+                        }
+                        if (cutIndex > 0) {
+                            editable.delete(0, cutIndex)
+                            runtimeLogLineCount = 1200
+                        }
+                    }
+                    if (wasAtBottom) runtimeLogScroll.post {
+                        runtimeLogScroll.fullScroll(android.view.View.FOCUS_DOWN)
+                    }
+
+                    // Mirror incremental updates into the optional full-screen log viewer.
+                    expandedLogView?.let { expandedText ->
+                        val expandedScroll = expandedLogScroll
+                        val expandedWasAtBottom = expandedScroll?.let { scroll ->
+                            scroll.getChildAt(0)?.let { child ->
+                                scroll.scrollY + scroll.height >= child.height - (24 * resources.displayMetrics.density).toInt()
+                            } ?: true
+                        } ?: false
+                        val expandedEditable = expandedText.editableText
+                        if (expandedEditable.isNotEmpty()) expandedEditable.append("\n")
+                        expandedEditable.append(batch.joinToString("\n"))
+                        expandedLogLineCount += batch.size
+                        if (expandedLogLineCount > 1200) {
+                            var removeLines = expandedLogLineCount - 1200
+                            var cutIndex = -1
+                            for (index in 0 until expandedEditable.length) {
+                                if (expandedEditable[index] == '\n') {
+                                    removeLines--
+                                    if (removeLines == 0) {
+                                        cutIndex = index + 1
+                                        break
+                                    }
+                                }
+                            }
+                            if (cutIndex > 0) {
+                                expandedEditable.delete(0, cutIndex)
+                                expandedLogLineCount = 1200
+                            }
+                        }
+                        if (expandedWasAtBottom) expandedScroll?.post {
+                            expandedScroll.fullScroll(android.view.View.FOCUS_DOWN)
+                        }
+                    }
+                }
+                logFlushScheduled.set(false)
+                val hasMore = synchronized(pendingLogLock) { pendingLogLines.isNotEmpty() }
+                if (hasMore && logFlushScheduled.compareAndSet(false, true)) {
+                    logHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+        runtimeLogAppender = { message ->
+            val timestamp = "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}]"
+            synchronized(pendingLogLock) {
+                pendingLogLines.add("$timestamp $message")
+            }
+            if (logFlushScheduled.compareAndSet(false, true)) {
+                logHandler.postDelayed(logFlush, 1000L)
             }
         }
         fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
@@ -593,12 +774,19 @@ class MainActivity : Activity() {
         fun updateProbeProgress(message: String) {
             val progressLines = message.lines()
             val currentLine = progressLines.firstOrNull().orEmpty()
-            val currentNode = currentLine.substringAfter("正在测速:", currentLine)
-                .substringAfter(" / ", currentLine.substringAfter("正在测速:", currentLine))
-                .substringBefore("（").trim()
-            probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
-            probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
-                .ifBlank { "测速正在进行…" }
+            val isProgressEvent = currentLine.startsWith("正在测速:")
+            if (isProgressEvent) {
+                val currentNode = currentLine.substringAfter("正在测速:")
+                    .substringAfter(" / ", currentLine.substringAfter("正在测速:"))
+                    .substringBefore("（").trim()
+                probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
+                probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
+                    .ifBlank { "测速正在进行…" }
+            } else if (currentLine.startsWith("阶段开始：") || currentLine.startsWith("阶段完成：")) {
+                // Raw Network Quality diagnostics belong in the log window only.
+                // Do not replace the status TextView for every native output line.
+                probeStatus.text = progressLines.filter { !it.startsWith("＊－－") }.joinToString("\n")
+            }
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\s*阶段""").find(message)?.groupValues?.get(1)
@@ -671,7 +859,7 @@ class MainActivity : Activity() {
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
                 else probeTotalProgress.progress = percent * 10
                 probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
-            } else {
+            } else if (isProgressEvent) {
                 val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                 if (percent != null) {
                     if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
