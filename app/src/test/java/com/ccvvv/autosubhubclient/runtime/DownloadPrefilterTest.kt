@@ -69,10 +69,15 @@ class DownloadPrefilterTest {
         var now = 0L
         var calls = 0
         val result = DownloadPrefilter.measure(
-            fetch = { _, _ ->
-                calls++
-                now += 157L
-                if (calls == 19) 20_000L else 30_000L
+            fetch = { remainingMs, _ ->
+                if (remainingMs < 157L) {
+                    now += remainingMs
+                    0L
+                } else {
+                    calls++
+                    now += 157L
+                    if (calls == 19) 20_000L else 30_000L
+                }
             },
             nowMs = { now }
         )
