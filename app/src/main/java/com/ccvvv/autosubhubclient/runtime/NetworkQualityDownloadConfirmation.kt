@@ -32,10 +32,16 @@ internal class NetworkQualityDownloadConfirmation(
     fun evaluateTimeout(nowMs: Long): Snapshot {
         if (confirmedAtMs != null) return snapshot(false)
         val initialDeadline = phaseStartedAtMs + noDownloadTimeoutMs
-        val hardDeadline = initialDeadline + minimumDurationMs + schedulingGraceMs
+        val firstSampleDeadline = initialDeadline + schedulingGraceMs
+        val hardDeadline = initialDeadline + minimumDurationMs + schedulingGraceMs * 2L
         val since = qualifyingSinceMs
-        val deadline = if (since == null) { if (everQualified) hardDeadline else initialDeadline } else minOf(since + minimumDurationMs + schedulingGraceMs, hardDeadline)
-        if (nowMs < deadline) return snapshot(false)
+        val deadline = when {
+            since != null -> minOf(since + minimumDurationMs + schedulingGraceMs, hardDeadline)
+            everQualified -> hardDeadline
+            else -> firstSampleDeadline
+        }
+        // Equality remains eligible: the reader may have enqueued a sample at this instant.
+        if (nowMs <= deadline) return snapshot(false)
         return snapshot(true, if (everQualified) "download_confirmation_timeout" else "no_valid_download_sample")
     }
 
