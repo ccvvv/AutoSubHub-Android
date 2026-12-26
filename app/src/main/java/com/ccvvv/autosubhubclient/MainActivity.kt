@@ -662,11 +662,10 @@ class MainActivity : Activity() {
                 probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
                 probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
                     .ifBlank { "测速正在进行…" }
-            } else {
-                // Diagnostic output is not a node-progress event. Keep the last node label
-                // and never let percentages embedded in logs move progress indicators.
-                probeStatus.text = message.lines().filter { !it.startsWith("＊－－") }.joinToString("\n")
-                    .ifBlank { "测速正在进行…" }
+            } else if (currentLine.startsWith("阶段开始：") || currentLine.startsWith("阶段完成：")) {
+                // Raw Network Quality diagnostics belong in the log window only.
+                // Do not replace the status TextView for every native output line.
+                probeStatus.text = progressLines.filter { !it.startsWith("＊－－") }.joinToString("\n")
             }
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
