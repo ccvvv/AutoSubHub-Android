@@ -25,7 +25,7 @@ internal object NetworkQualityDnsPreflight {
         repeat(8) {
             val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
             check(remaining > 0) { "DNS 预检超时（${timeoutMs}ms）" }
-            val json = query(current, loopbackPort, remaining)
+            val json = query(current, loopbackPort, deadline)
             check(json.optInt("Status", -1) == 0) {
                 "DoH 返回 DNS 状态 ${json.optInt("Status", -1)}"
             }

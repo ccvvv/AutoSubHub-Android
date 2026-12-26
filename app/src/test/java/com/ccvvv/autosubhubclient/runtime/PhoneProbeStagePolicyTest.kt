@@ -124,6 +124,17 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
+    @Test fun networkQualityDecisionReasonExplainsFailureWithoutChangingGate() {
+        val incomplete = org.json.JSONObject()
+            .put("status", "incomplete")
+            .put("early_stop_reason", "max_runtime_exceeded")
+            .put("download_capacity_bps", 2_370_000)
+        val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(incomplete)
+        org.junit.Assert.assertTrue(reason.contains("2.37 Mbps < 参考阈值 5.00 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("20 秒硬超时"))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(incomplete))
+    }
+
     @Test fun tcpTimeoutAndRefusalAreDefinitive() {
         assertEquals("failed_timeout", PhoneProbeStagePolicy.classifyTcpFailure(
             "IOException", "dial tcp 1.2.3.4:443: i/o timeout"))
