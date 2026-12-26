@@ -5,6 +5,8 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 
 /** Three-second, serial-request download gate. Network Quality itself is not changed. */
 internal object DownloadPrefilter {
@@ -66,6 +68,10 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
+            val deadlineTask = DEADLINE_EXECUTOR.schedule(
+                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+            )
+            try {
             val code = connection.responseCode
             check(code in 200..299) { "Apple config HTTP $code" }
             val bytes = connection.inputStream.use { input ->
@@ -84,6 +90,9 @@ internal object DownloadPrefilter {
             return urls.optString("large_https_download_url")
                 .takeIf { it.startsWith("https://") }
                 ?: error("Apple config 缺少有效 large_https_download_url")
+            } finally {
+                deadlineTask.cancel(false)
+            }
         } finally {
             connection.disconnect()
         }
@@ -122,6 +131,10 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
+            val deadlineTask = DEADLINE_EXECUTOR.schedule(
+                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+            )
+            try {
             val code = connection.responseCode
             check(code in 200..299) { "Apple download HTTP $code" }
             val buffer = ByteArray(16 * 1024)
@@ -135,12 +148,20 @@ internal object DownloadPrefilter {
                         if (count > 0) received += count
                     }
                 }
-            } catch (_: java.io.IOException) {
+            } catch (readError: java.io.IOException) {
                 // Keep partial bytes delivered before the overall three-second window expired.
+                if (received == 0L) throw readError
             }
             return received
+            } finally {
+                deadlineTask.cancel(false)
+            }
         } finally {
             connection.disconnect()
         }
     }
+
+    private val DEADLINE_EXECUTOR = Executors.newSingleThreadScheduledExecutor(
+        ThreadFactory { runnable -> Thread(runnable, "prefilter-deadline").apply { isDaemon = true } }
+    )
 }
