@@ -165,7 +165,7 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
-            text = "运行日志：等待操作"
+            setText("运行日志：等待操作", TextView.BufferType.EDITABLE)
             height = (180 * resources.displayMetrics.density).toInt()
             isVerticalScrollBarEnabled = true
             movementMethod = android.text.method.ScrollingMovementMethod()
@@ -186,6 +186,8 @@ class MainActivity : Activity() {
         val pendingLogLines = mutableListOf<String>()
         val pendingLogLock = Any()
         val logFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var runtimeLogLineCount = 0
+        var runtimeLogHasEntries = false
         val logFlush = object : Runnable {
             override fun run() {
                 val batch = synchronized(pendingLogLock) {
@@ -197,14 +199,33 @@ class MainActivity : Activity() {
                     val wasAtBottom = runtimeLog.layout?.let {
                         runtimeLog.scrollY + runtimeLog.height >= it.height - runtimeLog.paddingBottom - (24 * resources.displayMetrics.density).toInt()
                     } ?: true
-                    val existing = runtimeLog.text.toString()
-                    val prefix = if (existing == "运行日志：等待操作") "" else "$existing\n"
-                    runtimeLog.text = prefix + batch.joinToString("\n")
-                    // Bound the live TextView size so long 35k-node runs do not
-                    // repeatedly rebuild an unbounded Spannable/string.
-                    val lines = runtimeLog.text.lines()
-                    if (lines.size > 1200) {
-                        runtimeLog.text = lines.takeLast(1200).joinToString("\n")
+                    val editable = runtimeLog.editableText
+                    if (!runtimeLogHasEntries) {
+                        editable.clear()
+                        runtimeLogLineCount = 0
+                        runtimeLogHasEntries = true
+                    }
+                    // Append in place: replacing the full TextView text on every tick
+                    // resets its layout/selection and causes visible flicker while scrolling.
+                    if (editable.isNotEmpty()) editable.append("\\n")
+                    editable.append(batch.joinToString("\\n"))
+                    runtimeLogLineCount += batch.size
+                    if (runtimeLogLineCount > 1200) {
+                        var removeLines = runtimeLogLineCount - 1200
+                        var cutIndex = -1
+                        for (index in 0 until editable.length) {
+                            if (editable[index] == '\\n') {
+                                removeLines--
+                                if (removeLines == 0) {
+                                    cutIndex = index + 1
+                                    break
+                                }
+                            }
+                        }
+                        if (cutIndex > 0) {
+                            editable.delete(0, cutIndex)
+                            runtimeLogLineCount = 1200
+                        }
                     }
                     if (wasAtBottom) runtimeLog.post {
                         runtimeLog.layout?.let { runtimeLog.scrollTo(0, it.height) }
@@ -213,7 +234,7 @@ class MainActivity : Activity() {
                 logFlushScheduled.set(false)
                 val hasMore = synchronized(pendingLogLock) { pendingLogLines.isNotEmpty() }
                 if (hasMore && logFlushScheduled.compareAndSet(false, true)) {
-                    logHandler.postDelayed(this, 750L)
+                    logHandler.postDelayed(this, 1000L)
                 }
             }
         }
@@ -223,7 +244,7 @@ class MainActivity : Activity() {
                 pendingLogLines.add("$timestamp $message")
             }
             if (logFlushScheduled.compareAndSet(false, true)) {
-                logHandler.postDelayed(logFlush, 750L)
+                logHandler.postDelayed(logFlush, 1000L)
             }
         }
         fun appendRuntimeLog(message: String) = runtimeLogAppender?.invoke(message)
