@@ -238,7 +238,7 @@ class SingBoxCoreManager(
             while (started.isAlive) {
                 val liveOutput = outputFile.takeIf { it.isFile }?.readText().orEmpty()
                 idlePattern.find(liveOutput)?.groupValues?.get(1)?.toLongOrNull()?.let { idleLatencyMs = it }
-                val progressLine = liveOutput.split('\\r', '\\n')
+                val progressLine = liveOutput.split('\r', '\n')
                     .lastOrNull { it.contains("Download:", ignoreCase = true) }.orEmpty()
                 val match = downloadPattern.find(progressLine)
                 if (match != null) {
