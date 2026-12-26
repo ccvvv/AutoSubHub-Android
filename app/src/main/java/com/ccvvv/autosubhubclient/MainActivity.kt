@@ -169,6 +169,7 @@ class MainActivity : Activity() {
         }
         val runtimeLogScroll = ScrollView(this).apply {
             isFillViewport = true
+            isNestedScrollingEnabled = true
             addView(runtimeLog)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -179,10 +180,17 @@ class MainActivity : Activity() {
         runtimeLogAppender = { message ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
+                    val logChild = runtimeLogScroll.getChildAt(0)
+                    val wasAtBottom = logChild == null ||
+                        runtimeLogScroll.scrollY + runtimeLogScroll.height >= logChild.height - padding
                     val existing = runtimeLog.text.toString()
-                    runtimeLog.text = (if (existing == "运行日志：等待操作") "" else "$existing\n") +
+                    val appended = (if (existing == "运行日志：等待操作") "" else "$existing\\n") +
                         "[${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}] $message"
-                    runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    // Bound the live log window so long probe runs do not grow the TextView indefinitely.
+                    runtimeLog.text = appended.lineSequence().toList().takeLast(1200).joinToString("\\n")
+                    if (wasAtBottom) {
+                        runtimeLogScroll.post { runtimeLogScroll.fullScroll(ViewGroup.FOCUS_DOWN) }
+                    }
                 }
             }
         }
@@ -939,6 +947,7 @@ class MainActivity : Activity() {
 
         val pageScroll = ScrollView(this).apply {
             isFillViewport = true
+            isNestedScrollingEnabled = true
             clipToPadding = false
             addView(root, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
