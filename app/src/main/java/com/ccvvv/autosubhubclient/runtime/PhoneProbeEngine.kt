@@ -1417,8 +1417,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val NETWORK_QUALITY_WORKERS = 2
-        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 30
+        private const val NETWORK_QUALITY_WORKERS = 1
+        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 10
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
