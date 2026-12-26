@@ -33,7 +33,7 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("node-target", dnsServers.getJSONObject(0).getString("detour"))
         assertEquals("https", dnsServers.getJSONObject(0).getString("type"))
         assertEquals("8.8.8.8", dnsServers.getJSONObject(0).getString("server"))
-        assertEquals("direct", dnsServers.getJSONObject(1).getString("detour"))
+        assertFalse(dnsServers.getJSONObject(1).has("detour"))
         assertEquals("1.1.1.1", dnsServers.getJSONObject(1).getString("server"))
         assertEquals(2, dns.getJSONArray("rules").length())
         val outbounds = result.getJSONArray("outbounds")
