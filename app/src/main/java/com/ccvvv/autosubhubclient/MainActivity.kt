@@ -593,12 +593,20 @@ class MainActivity : Activity() {
         fun updateProbeProgress(message: String) {
             val progressLines = message.lines()
             val currentLine = progressLines.firstOrNull().orEmpty()
-            val currentNode = currentLine.substringAfter("正在测速:", currentLine)
-                .substringAfter(" / ", currentLine.substringAfter("正在测速:", currentLine))
-                .substringBefore("（").trim()
-            probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
-            probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
-                .ifBlank { "测速正在进行…" }
+            val isProgressEvent = currentLine.startsWith("正在测速:")
+            if (isProgressEvent) {
+                val currentNode = currentLine.substringAfter("正在测速:")
+                    .substringAfter(" / ", currentLine.substringAfter("正在测速:"))
+                    .substringBefore("（").trim()
+                probeNodeLabel.text = if (currentNode.isBlank()) "当前节点：—" else "当前节点：$currentNode"
+                probeStatus.text = progressLines.drop(1).filter { !it.startsWith("＊－－") }.joinToString("\n")
+                    .ifBlank { "测速正在进行…" }
+            } else {
+                // Diagnostic output is not a node-progress event. Keep the last node label
+                // and never let percentages embedded in logs move progress indicators.
+                probeStatus.text = message.lines().filter { !it.startsWith("＊－－") }.joinToString("\n")
+                    .ifBlank { "测速正在进行…" }
+            }
             val rawStage = Regex("""正在测速[:：]([^/\n]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""阶段开始：([^；]+)""").find(message)?.groupValues?.get(1)?.trim()
                 ?: Regex("""(TCP|Sing-box实际代理|应用站点|流媒体|Network Quality)\s*阶段""").find(message)?.groupValues?.get(1)
@@ -671,7 +679,7 @@ class MainActivity : Activity() {
                 if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
                 else probeTotalProgress.progress = percent * 10
                 probeTotalLabel.text = "阶段累计：$displayedDone/$all · $percent%"
-            } else {
+            } else if (isProgressEvent) {
                 val percent = Regex("""(\d{1,3})%""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                 if (percent != null) {
                     if (android.os.Build.VERSION.SDK_INT >= 24) probeTotalProgress.setProgress(percent * 10, true)
