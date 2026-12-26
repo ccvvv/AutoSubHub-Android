@@ -40,7 +40,15 @@ internal object NetworkQualityConfigBuilder {
         val filtered = JSONArray()
         for (index in 0 until source.length()) {
             val outbound = source.getJSONObject(index)
-            if (outbound.optString("tag") in requiredTags) filtered.put(outbound)
+            if (outbound.optString("tag") in requiredTags) {
+                val retained = JSONObject(outbound.toString())
+                if (retained.optString("tag") == "direct") {
+                    // Do not inherit a system/custom resolver on direct: use the
+                    // isolated route.default_domain_resolver DoH tag instead.
+                    retained.remove("domain_resolver")
+                }
+                filtered.put(retained)
+            }
         }
         // DNS fallback only. route.final remains the tested node outbound.
         if (!requiredTags.contains("direct")) {
