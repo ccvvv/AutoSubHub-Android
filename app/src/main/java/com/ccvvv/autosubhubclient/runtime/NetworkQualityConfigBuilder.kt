@@ -73,7 +73,6 @@ internal object NetworkQualityConfigBuilder {
             .put("type", "https").put("tag", DIRECT_DNS_TAG)
             .put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query")
             .put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com"))
-            .put("detour", "direct")
         val rules = JSONArray()
             .put(JSONObject().put("domain", JSONArray().put("mensura.cdn-apple.com"))
                 .put("action", "route").put("server", PROXY_DNS_TAG))
