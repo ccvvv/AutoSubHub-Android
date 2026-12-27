@@ -75,7 +75,7 @@ class DownloadPrefilterTest {
             fetch = { remainingMs, _ ->
                 calls++
                 if (calls == 1) {
-                    now += 2_500L
+                    now += 2_667L
                     DownloadPrefilter.BYTE_LIMIT
                 } else {
                     now += remainingMs
