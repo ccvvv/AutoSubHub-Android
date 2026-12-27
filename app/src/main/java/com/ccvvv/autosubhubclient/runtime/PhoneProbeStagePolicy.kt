@@ -115,6 +115,7 @@ object PhoneProbeStagePolicy {
         val status = result.optString("status", "unknown")
         val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
+        val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
         val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 20)
         val idleTimeoutSeconds = result.optInt("idle_latency_timeout_seconds", 12)
         val noDownloadSeconds = result.optInt("no_download_seconds", 3)
@@ -133,7 +134,7 @@ object PhoneProbeStagePolicy {
             "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
         } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
-        val comparisonBps = if (steadyBps > 0L) steadyBps else downloadBps
+        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
         val comparisonMbps = String.format(java.util.Locale.US, "%.2f", comparisonBps / 1_000_000.0)
         val comparison = if (comparisonBps < referenceThresholdBps) {
             "稳态下载 $comparisonMbps Mbps < 参考阈值 $thresholdMbps Mbps"
