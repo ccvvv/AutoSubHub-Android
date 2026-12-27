@@ -92,31 +92,6 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         showStackTraces = true
     }
 
-    afterTest { descriptor, result ->
-        logger.lifecycle(
-            "TEST CASE ${result.resultType}: ${descriptor.className}.${descriptor.name}"
-        )
-        if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
-            result.exceptions.forEach { failure ->
-                logger.error(
-                    "TEST FAILURE: ${descriptor.className}.${descriptor.name}",
-                    failure
-                )
-            }
-        }
-    }
-
-    afterSuite { descriptor, result ->
-        if (descriptor.parent == null) {
-            logger.lifecycle(
-                "TEST SUITE SUMMARY: ${result.resultType}; " +
-                    "passed=${result.successfulTestCount}, " +
-                    "failed=${result.failedTestCount}, " +
-                    "skipped=${result.skippedTestCount}, " +
-                    "total=${result.testCount}"
-            )
-        }
-    }
 }
 
 dependencies {
