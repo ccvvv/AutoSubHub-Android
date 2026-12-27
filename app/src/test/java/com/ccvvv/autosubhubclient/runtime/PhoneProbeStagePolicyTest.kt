@@ -313,6 +313,7 @@ class PhoneProbeStagePolicyTest {
             .put("status", "incomplete")
             .put("early_stop_reason", "max_runtime_exceeded")
             .put("download_capacity_bps", 2_370_000)
+            .put("download_capacity_last_2s_bps", 2_370_000)
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(incomplete)
         org.junit.Assert.assertTrue(reason.contains("稳态下载 2.37 Mbps < 参考阈值 40.00 Mbps"))
         org.junit.Assert.assertTrue(reason.contains("20 秒硬超时"))
