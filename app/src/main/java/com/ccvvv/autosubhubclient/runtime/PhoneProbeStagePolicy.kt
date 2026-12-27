@@ -10,6 +10,8 @@ import org.json.JSONObject
 object PhoneProbeStagePolicy {
     /** One rollback point: set to 20 if the device/network shows connection pressure. */
     const val LIGHTWEIGHT_STAGE_WORKERS = 40
+    const val DOWNLOAD_PREFILTER_WORKERS = 5
+    const val NETWORK_QUALITY_WORKERS = 1
 
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
