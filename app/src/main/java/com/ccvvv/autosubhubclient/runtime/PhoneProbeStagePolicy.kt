@@ -144,7 +144,7 @@ object PhoneProbeStagePolicy {
         } else {
             "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
-        val lowSpeedPassNote = if (comparisonBps < referenceThresholdBps) {
+        val lowSpeedPassNote = if (status == "measured" && comparisonBps > 0L && comparisonBps < referenceThresholdBps) {
             "；低于 5 MB/s（40 Mbps）门槛，低速失败"
         } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
