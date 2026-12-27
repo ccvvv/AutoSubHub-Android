@@ -35,7 +35,10 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("https", dnsServers.getJSONObject(0).getString("type"))
         assertEquals("8.8.8.8", dnsServers.getJSONObject(0).getString("server"))
         assertFalse(dnsServers.getJSONObject(1).has("detour"))
-        assertEquals("1.1.1.1", dnsServers.getJSONObject(1).getString("server"))
+        assertEquals("223.5.5.5", dnsServers.getJSONObject(1).getString("server"))
+        assertEquals("dns.alidns.com", dnsServers.getJSONObject(1).getJSONObject("tls").getString("server_name"))
+        assertEquals("/dns-query", dnsServers.getJSONObject(1).getString("path"))
+        assertFalse((0 until dnsServers.length()).any { dnsServers.getJSONObject(it).optString("server") == "8.8.4.4" })
         assertEquals("network-quality-direct-doh", dnsServers.getJSONObject(1).getString("tag"))
 
         val dnsRules = dns.getJSONArray("rules")
@@ -45,6 +48,8 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("network-quality-proxy-doh", dnsRules.getJSONObject(0).getString("server"))
         assertEquals("aaplimg.com", dnsRules.getJSONObject(1)
             .getJSONArray("domain_suffix").getString(0))
+        assertEquals("cdn-apple.com", dnsRules.getJSONObject(1)
+            .getJSONArray("domain_suffix").getString(1))
         assertEquals("route", dnsRules.getJSONObject(1).getString("action"))
         assertEquals("network-quality-direct-doh", dnsRules.getJSONObject(1).getString("server"))
 
