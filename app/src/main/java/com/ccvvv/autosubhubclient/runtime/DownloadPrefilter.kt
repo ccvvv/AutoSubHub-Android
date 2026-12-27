@@ -124,8 +124,14 @@ internal object DownloadPrefilter {
                 try {
                     received = fetch(attemptRemainingMs, remainingBytes)
                     if (attempt > 1) {
-                        retrySucceeded++
-                        error = null
+                        if (received > 0L) {
+                            retrySucceeded++
+                            error = null
+                        } else {
+                            retryFailed++
+                            transportFailed = true
+                            error = "IOException: retry returned no download data"
+                        }
                     }
                     break
                 } catch (failure: Exception) {
