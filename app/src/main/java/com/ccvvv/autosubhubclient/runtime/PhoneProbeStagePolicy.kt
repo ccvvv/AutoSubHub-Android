@@ -13,22 +13,22 @@ object PhoneProbeStagePolicy {
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
     data class DownloadPrefilterSummary(
-        val belowOne: Int, val oneToThree: Int, val threeToFive: Int,
-        val fiveToTen: Int, val tenOrMore: Int, val noDataErrors: Int,
+        val belowThree: Int, val threeToFive: Int, val fiveToTen: Int,
+        val tenToTwenty: Int, val twentyOrMore: Int, val noDataErrors: Int,
         val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int
     ) {
-        val classified: Int get() = belowOne + oneToThree + threeToFive + fiveToTen + tenOrMore
+        val classified: Int get() = belowThree + threeToFive + fiveToTen + tenToTwenty + twentyOrMore
         val total: Int get() = classified + noDataErrors
         fun logLines(timestamp: String): String =
-            "[$timestamp] 预筛速度区间分布：<1 Mbps: $belowOne | 1-3 Mbps: $oneToThree | 3-5 Mbps: $threeToFive | 5-10 Mbps: $fiveToTen | >=10 Mbps: $tenOrMore" +
+            "[$timestamp] 预筛速度区间分布（MB/s）：<3: $belowThree | 3-5: $threeToFive | 5-10: $fiveToTen | 10-20: $tenToTwenty | >=20: $twentyOrMore" +
                 "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
                 (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
     /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
-        var belowOne = 0; var oneToThree = 0; var threeToFive = 0
-        var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
+        var belowThree = 0; var threeToFive = 0; var fiveToTen = 0
+        var tenToTwenty = 0; var twentyOrMore = 0; var noDataErrors = 0
         var passed = 0; var lowSpeedRejected = 0; var otherFailures = 0
         rows.forEach { row ->
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
@@ -42,11 +42,11 @@ object PhoneProbeStagePolicy {
             }
             if (speed.isFinite()) {
                 when {
-                    speed < 1.0 -> belowOne++
-                    speed < 3.0 -> oneToThree++
-                    speed < 5.0 -> threeToFive++
-                    speed < 10.0 -> fiveToTen++
-                    else -> tenOrMore++
+                    speed < 24.0 -> belowThree++
+                    speed < 40.0 -> threeToFive++
+                    speed < 80.0 -> fiveToTen++
+                    speed < 160.0 -> tenToTwenty++
+                    else -> twentyOrMore++
                 }
             }
             when {
@@ -56,7 +56,7 @@ object PhoneProbeStagePolicy {
             }
         }
         return DownloadPrefilterSummary(
-            belowOne, oneToThree, threeToFive, fiveToTen, tenOrMore,
+            belowThree, threeToFive, fiveToTen, tenToTwenty, twentyOrMore,
             noDataErrors, passed, lowSpeedRejected, otherFailures
         )
     }
@@ -111,7 +111,7 @@ object PhoneProbeStagePolicy {
         return confirmedUnlocks < requiredYes
     }
 
-    fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
+    fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String {
         val status = result.optString("status", "unknown")
         val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
@@ -124,14 +124,17 @@ object PhoneProbeStagePolicy {
         val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
         val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
         val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
+        val downloadMBps = String.format(java.util.Locale.US, "%.2f", downloadBps / 8_000_000.0)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
         val steadyBps = if (result.has("download_capacity_last_2s_bps")) {
             result.optLong("download_capacity_last_2s_bps", 0L)
         } else meanBps
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
+        val peakMBps = String.format(java.util.Locale.US, "%.2f", peakBps / 8_000_000.0)
         val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
+        val steadyMBps = String.format(java.util.Locale.US, "%.2f", steadyBps / 8_000_000.0)
         val measuredSummary = if (peakBps > 0L || steadyBps > 0L) {
-            "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
+            "；均值 $downloadMBps MB/s（$downloadMbps Mbps）、峰值 $peakMBps MB/s（$peakMbps Mbps）、最近2秒稳态均值 $steadyMBps MB/s（$steadyMbps Mbps）"
         } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
         val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
@@ -141,8 +144,8 @@ object PhoneProbeStagePolicy {
         } else {
             "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
-        val lowSpeedPassNote = if (downloadBps in 1 until 3_000_000L && comparisonBps < referenceThresholdBps) {
-            "；整窗均值低于 3 Mbps，标记为低速通过，便于后续过滤"
+        val lowSpeedPassNote = if (comparisonBps < referenceThresholdBps) {
+            "；低于 5 MB/s（40 Mbps）门槛，低速失败"
         } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
         val variationStatus = result.optString("download_variation_status")
@@ -181,8 +184,7 @@ object PhoneProbeStagePolicy {
         // Older/parser-only results may not contain the two-second steady
         // metric. Fall back to the whole-window mean only when steady data is absent.
         val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
-        val speedPassed = comparisonBps >= 5_000_000L ||
-            (meanBps in 1 until 3_000_000L)
+        val speedPassed = comparisonBps >= 40_000_000L
         if (!speedPassed) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
