@@ -31,7 +31,6 @@ object ReceiptStatusVerifier {
         require(localReceiptBytes.isNotEmpty()) { "Local receipt is empty" }
         return verify(
             ByteArrayInputStream(localReceiptBytes),
-            localReceiptBytes.size.toLong(),
             remotePendingBytes,
             remoteProcessedBytes,
             sha256(localReceiptBytes)
@@ -52,7 +51,6 @@ object ReceiptStatusVerifier {
 
     private fun verify(
         localInput: InputStream,
-        localLength: Long,
         remotePendingBytes: ByteArray?,
         remoteProcessedBytes: ByteArray?,
         digest: String
