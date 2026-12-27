@@ -281,6 +281,13 @@ class SingBoxCoreManager(
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             val samples = ArrayList<Double>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
+            val downloadRpmObservations = ArrayList<NetworkQualitySamplingPolicy.RpmObservation>()
+            fun finalDownloadRpm(): Int {
+                val latestSampleAt = sampleTimes.lastOrNull() ?: 0L
+                val latestRpmAt = downloadRpmObservations.lastOrNull()?.timestampNanos ?: 0L
+                val windowEnd = maxOf(latestSampleAt, latestRpmAt).takeIf { it > 0L } ?: System.nanoTime()
+                return NetworkQualitySamplingPolicy.lastRpmInWindow(downloadRpmObservations, windowEnd)
+            }
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
                 return result
@@ -290,6 +297,7 @@ class SingBoxCoreManager(
                     .put("download_capacity_peak", if (metrics.peakBps > 0L) formatProgressBitrate(metrics.peakBps) else "not_measured")
                     .put("download_capacity_last_2s_bps", metrics.last2sAverageBps)
                     .put("download_capacity_last_2s", if (metrics.last2sAverageBps > 0L) formatProgressBitrate(metrics.last2sAverageBps) else "not_measured")
+                    .put("download_rpm_final", finalDownloadRpm())
             }
             var lastAcceptedSampleAt = 0L
             var downloadPhaseAt = 0L
@@ -300,7 +308,6 @@ class SingBoxCoreManager(
             var phase = "启动阶段"
             var lastHeartbeatAt = processStartedAt
             var lowSpeedSince = 0L
-            var lastDownloadRpm = -1
             var earlyResult: JSONObject? = null
 
             fun partial(status: String, reason: String, elapsedMs: Long): JSONObject {
@@ -314,8 +321,8 @@ class SingBoxCoreManager(
                     .put("incomplete", status == "incomplete").put("idle_latency_ms", idleLatencyMs)
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
-                    .put("download_capacity_accuracy", "Low").put("download_rpm", lastDownloadRpm)
-                    .put("download_rpm_final", lastDownloadRpm)
+                    .put("download_capacity_accuracy", "Low").put("download_rpm", finalDownloadRpm())
+                    .put("download_rpm_final", finalDownloadRpm())
                     .put("download_rpm_accuracy", "Low").put("upload_capacity_bps", 0)
                     .put("upload_capacity", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "not_tested")
                     .put("upload_capacity_accuracy", "Low")
@@ -333,7 +340,7 @@ class SingBoxCoreManager(
 
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
-                val canJudge = idleLatencyMs > 0L && average > 0L && lastDownloadRpm >= 0
+                val canJudge = idleLatencyMs > 0L && average > 0L
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
                     .put("early_stop", true)
@@ -347,8 +354,8 @@ class SingBoxCoreManager(
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
-                    .put("download_rpm", lastDownloadRpm)
-                    .put("download_rpm_final", lastDownloadRpm)
+                    .put("download_rpm", finalDownloadRpm())
+                    .put("download_rpm_final", finalDownloadRpm())
                     .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low"))
             }
 
@@ -366,7 +373,8 @@ class SingBoxCoreManager(
                     .put("download_capacity_bps", metrics.meanBps)
                     .put("download_capacity", if (metrics.meanBps > 0L) formatProgressBitrate(metrics.meanBps) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
-                    .put("download_rpm", lastDownloadRpm.coerceAtLeast(0))
+                    .put("download_rpm", finalDownloadRpm())
+                    .put("download_rpm_final", finalDownloadRpm())
                     .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low")
                     .put("upload_capacity_bps", 0).put("upload_capacity", "未执行（仅下载模式）")
                     .put("upload_capacity_accuracy", "Low").put("upload_rpm", 0)
@@ -447,7 +455,9 @@ class SingBoxCoreManager(
                         val bps = parseProgressBitrate(match.groupValues[1], match.groupValues[2])
                         val rpm = match.groupValues[3].toIntOrNull() ?: 0
                         val at = System.nanoTime()
-                        lastDownloadRpm = rpm
+                        if (downloadPhaseAt > 0L) downloadRpmObservations.add(
+                            NetworkQualitySamplingPolicy.RpmObservation(at, rpm)
+                        )
                         onProgress("下载观测：${String.format(java.util.Locale.US, "%.3f", bps / 8.0 / 1024.0 / 1024.0)} MB/s；RPM=$rpm")
                         val confirmation = downloadConfirmation?.onSample(
                             speedBps = bps,
@@ -576,7 +586,6 @@ class SingBoxCoreManager(
             val variationStatus = if (variationSamples.size < 2) "insufficient"
                 else if (variationPct > PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT) "high" else "normal"
             return attachDownloadMetrics(parsedResult)
-                .put("download_rpm_final", parsedResult.optInt("download_rpm", -1))
                 .put("download_variation_pct", variationPct)
                 .put("download_variation_status", variationStatus)
                 .put("download_variation_threshold_pct", PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT)
