@@ -124,7 +124,7 @@ internal object PrefilterObservability {
         }
         val classification = if (isError) classify(exceptionType, error, failureCategory, retryable) else null
         val endedAt = System.currentTimeMillis()
-        val safeStack = stackTrace?.lineSequence()?.take(12)?.joinToString("\n")?.take(6000)
+        val safeStack = redact(stackTrace?.lineSequence()?.take(12)?.joinToString("\n")?.take(6000))
         val digest = sha256(nodeId)
         val params = JSONObject()
             .put("threshold_unit", "Mbps")
@@ -202,6 +202,13 @@ internal object PrefilterObservability {
     fun reportMarkdown(events: List<JSONObject>): String {
         val summary = summarize(events)
         val out = StringBuilder()
+        val failedSpeeds = events.filter { it.optString("outcome") == "FAILED" && it.optBoolean("result_valid") }
+            .mapNotNull { event -> if (event.isNull("actual")) null else event.optDouble("actual") / 8.0 }
+        val testCounts = events.filter { it.optString("outcome") == "ERROR" }
+            .groupingBy { it.optString("test_case", "UNKNOWN") }.eachCount()
+        val envCounts = events.filter { it.optString("outcome") == "ERROR" }
+            .groupingBy { it.optJSONObject("env")?.optString("os_sdk", "UNKNOWN") ?: "UNKNOWN" }.eachCount()
+        val topCodes = summary.errorCounts.entries.filter { it.value > 0 }.sortedByDescending { it.value }.take(3)
         out.appendLine("# 快速筛选阶段质量分析")
         out.appendLine()
         out.appendLine("| 指标 | 数量 |")
@@ -211,11 +218,26 @@ internal object PrefilterObservability {
         out.appendLine("| FAILED（有效速度不达标） | ${summary.failed} |")
         out.appendLine("| ERROR（测试异常，不计入速度不达标） | ${summary.errors} |")
         out.appendLine()
+        out.appendLine("## FAILED 实测速度分布（MB/s）")
+        out.appendLine()
+        out.appendLine("- 低于 3 MB/s：${failedSpeeds.count { it < 3.0 }}")
+        out.appendLine("- 3～5 MB/s：${failedSpeeds.count { it >= 3.0 && it < 5.0 }}")
+        out.appendLine("- 5 MB/s 及以上：${failedSpeeds.count { it >= 5.0 }}（需核对阈值/判定规则一致性）")
+        out.appendLine()
         out.appendLine("## ERROR 错误码分布")
         out.appendLine()
         out.appendLine("| error_code | count |")
         out.appendLine("|---|---:|")
         summary.errorCounts.toSortedMap().forEach { (code, count) -> out.appendLine("| $code | $count |") }
+        out.appendLine()
+        out.appendLine("### Top 3 错误类别")
+        topCodes.forEachIndexed { index, item -> out.appendLine("${index + 1}. ${item.key}：${item.value}") }
+        if (topCodes.isEmpty()) out.appendLine("暂无 ERROR 样本。")
+        out.appendLine()
+        out.appendLine("## 测试项与环境分布（ERROR）")
+        out.appendLine()
+        testCounts.toSortedMap().forEach { (test, count) -> out.appendLine("- test_case=$test：$count") }
+        envCounts.toSortedMap().forEach { (sdk, count) -> out.appendLine("- os_sdk=$sdk：$count") }
         out.appendLine()
         out.appendLine("## 重试情况")
         out.appendLine()
@@ -227,6 +249,74 @@ internal object PrefilterObservability {
         out.appendLine()
         out.appendLine("只有 outcome=FAILED 且 result_valid=true 的记录计入速度不达标。ERROR 仅用于异常分类；ERROR 速度不达标计数固定为 0。")
         return out.toString()
+    }
+
+    fun analyzeSingle(event: JSONObject): JSONObject {
+        val outcome = event.optString("outcome", "UNKNOWN")
+        val evidence = JSONObject()
+            .put("outcome", outcome)
+            .put("node_id", event.optString("node_id", "UNKNOWN"))
+            .put("test_case", event.optString("test_case", "UNKNOWN"))
+            .put("exception_type", if (event.isNull("exception_type")) JSONObject.NULL else event.optString("exception_type"))
+            .put("error_message", if (event.isNull("error_message")) JSONObject.NULL else redact(event.optString("error_message")))
+            .put("stack_trace_hash", if (event.isNull("stack_trace_hash")) JSONObject.NULL else event.optString("stack_trace_hash"))
+            .put("duration_ms", if (event.has("duration_ms")) event.optLong("duration_ms") else JSONObject.NULL)
+        return when (outcome) {
+            "ERROR" -> {
+                val classification = classify(
+                    event.optString("exception_type").takeIf { it.isNotBlank() },
+                    event.optString("error_message").takeIf { it.isNotBlank() },
+                    event.optString("error_category").takeIf { it.isNotBlank() },
+                    if (event.has("retryable") && !event.isNull("retryable")) event.optBoolean("retryable") else null
+                )
+                val action = when (classification.code) {
+                    "TIMEOUT", "CONNECTION_FAILED" -> "可重试：保留原始事件并按原参数进行一次受控重测"
+                    "DEPENDENCY_UNAVAILABLE", "ENV_ERROR", "SCRIPT_EXCEPTION", "PARSE_ERROR" -> "需修复：先检查依赖、环境或解析/脚本异常，再重测"
+                    "DATA_MISSING", "RESULT_INVALID" -> "需人工复核：检查数据完整性与结果校验链路"
+                    else -> "需人工复核：证据不足，补充原始结果和上下文"
+                }
+                JSONObject()
+                    .put("node_id", event.optString("node_id", "UNKNOWN"))
+                    .put("outcome", "ERROR")
+                    .put("error_code", classification.code)
+                    .put("root_cause_hypothesis", classification.category)
+                    .put("evidence", evidence)
+                    .put("is_speed_failure", false)
+                    .put("recommendation", action)
+                    .put("confidence", if (classification.code == "UNKNOWN") "LOW" else "MEDIUM")
+            }
+            "FAILED" -> {
+                val valid = event.optBoolean("result_valid", false)
+                val hasActual = event.has("actual") && !event.isNull("actual")
+                val hasThreshold = event.has("threshold") && !event.isNull("threshold")
+                val verified = valid && hasActual && hasThreshold
+                JSONObject()
+                    .put("node_id", event.optString("node_id", "UNKNOWN"))
+                    .put("outcome", "FAILED")
+                    .put("error_code", JSONObject.NULL)
+                    .put("root_cause_hypothesis", if (verified) "VALID_LOW_SPEED_MEASUREMENT" else "INSUFFICIENT_EVIDENCE")
+                    .put("evidence", evidence.put("threshold", if (hasThreshold) event.optDouble("threshold") else JSONObject.NULL)
+                        .put("actual", if (hasActual) event.optDouble("actual") else JSONObject.NULL))
+                    .put("is_speed_failure", verified)
+                    .put("recommendation", if (verified) "确认速度不达标；无需按 ERROR 重试" else "需人工复核：FAILED 记录缺少有效阈值或实测值")
+                    .put("confidence", if (verified) "HIGH" else "LOW")
+            }
+            "PASSED" -> JSONObject()
+                .put("node_id", event.optString("node_id", "UNKNOWN"))
+                .put("outcome", "PASSED")
+                .put("is_speed_failure", false)
+                .put("recommendation", "无需处理")
+                .put("confidence", "HIGH")
+            else -> JSONObject()
+                .put("node_id", event.optString("node_id", "UNKNOWN"))
+                .put("outcome", "UNKNOWN")
+                .put("error_code", "UNKNOWN")
+                .put("root_cause_hypothesis", "INSUFFICIENT_EVIDENCE")
+                .put("evidence", evidence)
+                .put("is_speed_failure", false)
+                .put("recommendation", "需人工复核：缺少有效 outcome 或关键字段")
+                .put("confidence", "LOW")
+        }
     }
 
     private fun redact(value: String?): String? {
