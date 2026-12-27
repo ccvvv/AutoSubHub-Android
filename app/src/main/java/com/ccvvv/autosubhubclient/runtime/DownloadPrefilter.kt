@@ -21,7 +21,7 @@ internal object DownloadPrefilter {
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     // Independently tunable: neither value is coupled to WINDOW_MS.
-    const val CONFIG_CONNECT_TIMEOUT_MS = 8_000L
+    const val CONFIG_CONNECT_TIMEOUT_MS = 5_000L
     const val CONFIG_READ_TIMEOUT_MS = 8_000L
     const val RETRY_BACKOFF_MS = 250L
     const val MAX_RETRIES = 1
@@ -159,7 +159,7 @@ internal object DownloadPrefilter {
         }
         return Result(
             status, total, elapsed, speed, requestCount, error,
-            if (transportFailed || total == 0L && error != null) "download_failed" else null,
+            if (transportFailed || total == 0L) "download_failed" else null,
             downloadStats = RetryStats(downloadAttempts, retrySucceeded, retryFailed)
         )
     }
