@@ -303,8 +303,7 @@ object PhoneProbeStagePolicy {
                 type.contains("ConnectException", true) || type.contains("SocketException", true) ||
                 combined.contains("connection reset") || combined.contains("connection refused") ||
                 combined.contains("broken pipe") -> "connection_error"
-            state == "test_error" -> "test_error"
-            state == "unknown" && detail.isBlank() -> "test_error"
+            state in setOf("test_error", "failed", "error", "unknown") -> "test_error"
             else -> "unlock_failed"
         }
     }
