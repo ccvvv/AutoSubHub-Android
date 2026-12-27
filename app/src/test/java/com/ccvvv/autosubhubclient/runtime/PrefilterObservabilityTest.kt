@@ -54,14 +54,18 @@ class PrefilterObservabilityTest {
     @Test fun errorCodeClassificationUsesOnlyAllowedCodes() {
         val timeout = PrefilterObservability.classify("java.net.SocketTimeoutException", "read timed out", null, true)
         val connection = PrefilterObservability.classify("java.net.ConnectException", "connection refused", null, true)
+        val dependency = PrefilterObservability.classify("DownloadPrefilter\$HttpStatusException", "HTTP 503", "config_failed", false)
+        val parse = PrefilterObservability.classify("org.json.JSONException", "unexpected token", null, false)
         val unknown = PrefilterObservability.classify(null, "unrecognized failure", null, null)
         assertEquals("TIMEOUT", timeout.code)
         assertEquals("CONNECTION_FAILED", connection.code)
+        assertEquals("DEPENDENCY_UNAVAILABLE", dependency.code)
+        assertEquals("PARSE_ERROR", parse.code)
         assertEquals("UNKNOWN", unknown.code)
         assertTrue(setOf(
             "TIMEOUT", "CONNECTION_FAILED", "DEPENDENCY_UNAVAILABLE", "PARSE_ERROR",
             "SCRIPT_EXCEPTION", "ENV_ERROR", "DATA_MISSING", "RESULT_INVALID", "UNKNOWN"
-        ).containsAll(listOf(timeout.code, connection.code, unknown.code)))
+        ).containsAll(listOf(timeout.code, connection.code, dependency.code, parse.code, unknown.code)))
     }
 
     @Test fun summaryKeepsErrorsOutOfSpeedFailureCount() {
