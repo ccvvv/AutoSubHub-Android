@@ -15,7 +15,9 @@ class DownloadPrefilterTest {
             fetch = { remainingMs, remainingBytes ->
                 val maxBytes = (mbps * 1_000_000.0 / 8.0 * remainingMs / 1000.0).toLong()
                 val bytes = minOf(remainingBytes, maxBytes)
-                val elapsed = kotlin.math.ceil(bytes * 8.0 / mbps / 1_000.0).toLong()
+                val elapsed = if (bytes >= remainingBytes) {
+                    kotlin.math.ceil(remainingBytes * 8.0 / mbps / 1_000.0).toLong()
+                } else remainingMs
                 now += elapsed.coerceAtLeast(1L)
                 bytes
             },
@@ -116,7 +118,7 @@ class DownloadPrefilterTest {
         val result = runAtRate(38.0)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
-        assertEquals(14_250_000L, result.totalBytes)
+        assertEquals(14_246_500L, result.totalBytes)
         assertEquals(38.0, result.avgSpeedMbps, 0.5)
         assertEquals(null, result.failureCategory)
     }
