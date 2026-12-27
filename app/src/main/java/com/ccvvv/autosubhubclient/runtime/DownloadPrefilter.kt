@@ -9,6 +9,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.ConnectException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -62,6 +63,11 @@ internal object DownloadPrefilter {
         if (failure is CancellationException || failure is InterruptedException) return false
         if (failure is HttpStatusException) return failure.statusCode in 500..599
         if (failure is SocketTimeoutException || failure is SocketException || failure is ConnectException) return true
+        if (failure is UnknownHostException) {
+            val message = failure.message.orEmpty().lowercase()
+            return listOf("temporary", "temporarily", "try again", "servfail", "dns timeout", "timed out")
+                .any { message.contains(it) }
+        }
         if (failure is javax.net.ssl.SSLHandshakeException) {
             val message = failure.message.orEmpty().lowercase()
             return listOf("closed", "reset", "timeout", "timed out", "eof", "peer shut down", "unexpected end")
