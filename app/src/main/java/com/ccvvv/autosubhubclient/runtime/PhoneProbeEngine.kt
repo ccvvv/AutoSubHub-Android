@@ -879,11 +879,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val errorCount = java.util.concurrent.atomic.AtomicInteger(0)
-                    val belowOneMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val oneToThreeMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val threeToFiveMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val fiveToTenMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val tenMbpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
+                    val belowThreeMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val threeToFiveMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val fiveToTenMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val tenToTwentyMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val twentyMBpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
                     try {
                         runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
@@ -908,11 +908,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 24.0 -> belowOneMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 40.0 -> threeToFiveMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 80.0 -> fiveToTenMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 160.0 -> tenMbpsOrMore.incrementAndGet()
-                                else -> tenMbpsOrMore.incrementAndGet()
+                                measured.avgSpeedMbps < 24.0 -> belowThreeMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 40.0 -> threeToFiveMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 80.0 -> fiveToTenMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 160.0 -> tenToTwentyMBps.incrementAndGet()
+                                else -> twentyMBpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
                             if (passed) {
