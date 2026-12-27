@@ -63,9 +63,10 @@ class SingBoxBatchConfigBuilderTest {
         )
         assertEquals(40, built.selectorTags.size)
         assertEquals(40, built.inboundPorts.size)
-        assertEquals(40, built.config!!.getJSONArray("inbounds").length())
-        assertEquals(42, built.config.getJSONArray("outbounds").length())
-        assertEquals(40, built.config.getJSONObject("route").getJSONArray("rules").length())
+        val config = built.config!!
+        assertEquals(40, config.getJSONArray("inbounds").length())
+        assertEquals(42, config.getJSONArray("outbounds").length())
+        assertEquals(40, config.getJSONObject("route").getJSONArray("rules").length())
     }
 
     @Test fun unsupportedNodeIsReportedWithoutDiscardingSupportedNodes() {
