@@ -277,6 +277,7 @@ internal object DownloadPrefilter {
         val remaining = (deadlineMs - nowMs()).coerceAtLeast(0L)
         if (remaining <= 0L) return 0L
         val connection = URL(target).openConnection(proxy) as HttpURLConnection
+        var received = 0L
         try {
             val timeout = remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
             connection.connectTimeout = timeout
@@ -291,7 +292,6 @@ internal object DownloadPrefilter {
                 val code = connection.responseCode
                 if (code !in 200..299) throw HttpStatusException(code)
                 val buffer = ByteArray(16 * 1024)
-                var received = 0L
                 connection.inputStream.use { input ->
                     while (received < remainingBytes && nowMs() < deadlineMs) {
                         val count = input.read(buffer,
@@ -301,6 +301,12 @@ internal object DownloadPrefilter {
                     }
                 }
                 return received
+            } catch (failure: IOException) {
+                // The timer deliberately disconnects at the end of the measurement window.
+                // Preserve bytes already received; do not misclassify our own deadline as a
+                // remote Socket closed failure and trigger a misleading retry.
+                if (nowMs() >= deadlineMs) return received
+                throw failure
             } finally {
                 deadlineTask.cancel(false)
             }
