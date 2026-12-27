@@ -252,8 +252,6 @@ object PhoneProbeStagePolicy {
     }
 
     const val NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM = 50
-    const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
-    const val NETWORK_QUALITY_MAX_IDLE_LATENCY_MS = 1200L
 
     /** Classifies only explicit endpoint-connect failures as definitive node failures. */
     fun classifyTcpFailure(errorType: String?, message: String?): String {
