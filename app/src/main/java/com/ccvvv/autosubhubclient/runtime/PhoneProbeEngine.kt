@@ -1007,12 +1007,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("dns_preflight_error", reason)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val finalDownloadRpm = probeResult.optInt("download_rpm_final",
-                            probeResult.optInt("download_rpm", -1))
-                        if (finalDownloadRpm >= 0) {
-                            probeResult.put("download_rpm", finalDownloadRpm)
-                                .put("download_rpm_final", finalDownloadRpm)
-                        }
+                        val finalDownloadRpm = probeResult.optInt("download_rpm_final", 0)
+                        probeResult.put("download_rpm", finalDownloadRpm)
+                            .put("download_rpm_final", finalDownloadRpm)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
                         stageTimes.put("network_quality_total_ms", elapsed)
@@ -1021,7 +1018,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("status", if (passed) "passed" else "failed"))
                         val dnsError = probeResult.optString("status") == "dns_error"
                         row.put("status", if (dnsError) "dns_error" else if (passed) "passed" else "failed")
-                        if (!passed) row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
+                        val failureReason = PhoneProbeStagePolicy.networkQualityFailureReason(
+                            probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
+                        )
+                        if (!passed) {
+                            row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
+                                .put("failure_reason", failureReason ?: "network_quality_failed")
+                            probeResult.put("failure_reason", failureReason ?: "network_quality_failed")
+                        }
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
@@ -1059,7 +1063,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
                                 "最近2秒稳态均值：${speedFormat.format(downloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
-                                "稳态波动率：${String.format(java.util.Locale.US, "%.2f", probeResult.optDouble("download_variation_pct", Double.NaN))}%\n" +
+                                "最终稳态下载 RPM：$finalDownloadRpm（门槛 ${PhoneProbeStagePolicy.NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM}）\n" +
+                                "失败原因：${failureReason ?: "无"}\n" +
+"稳态波动率：${String.format(java.util.Locale.US, "%.2f", probeResult.optDouble("download_variation_pct", Double.NaN))}%\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；" +
                                 "峰值：${speedFormat.format(peakDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", peakDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "$uploadSummary\n$responsivenessSummary"
@@ -1072,7 +1078,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             }
             val ordered = synchronized(results) {
                 results.sortedWith(
-                    compareByDescending<JSONObject> { row ->
+                    compareByDescending<JSONObject> { row -> row.optString("status") == "passed" }
+                        .thenByDescending { row ->
                         val quality = row.optJSONObject("network_quality_check")
                         quality?.let {
                             it.optLong("download_capacity_last_2s_bps", 0L).takeIf { value -> value > 0L }
