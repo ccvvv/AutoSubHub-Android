@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Apple CDN prefilter. Config discovery is independent from the 3-second throughput window. */
 internal object DownloadPrefilter {
@@ -50,6 +51,12 @@ internal object DownloadPrefilter {
 
     internal class HttpStatusException(val statusCode: Int) :
         IOException("HTTP $statusCode")
+
+    internal fun isWindowDeadlineDisconnect(
+        deadlineDisconnectTriggered: Boolean,
+        nowMs: Long,
+        deadlineMs: Long
+    ): Boolean = deadlineDisconnectTriggered || nowMs >= deadlineMs
 
     internal fun isRetryable(failure: Throwable): Boolean {
         if (failure is CancellationException || failure is InterruptedException) return false
@@ -99,91 +106,92 @@ internal object DownloadPrefilter {
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
         sleep: (Long) -> Unit = { Thread.sleep(it) }
     ): Result {
-        val started = nowMs()
-        val deadline = started + WINDOW_MS
-        var total = 0L
         var requestCount = 0
         var downloadAttempts = 0
         var retrySucceeded = 0
         var retryFailed = 0
-        var error: String? = null
-        var transportFailed = false
-        var excludedRetryBackoffMs = 0L
+        var lastError: String? = null
+        var finalBytes = 0L
+        var finalElapsedMs = 0L
+        var finalFailure = false
 
-        while (true) {
-            val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
-            // BYTE_LIMIT is the per-request chunk size, not a cap on the full 3-second sample.
-            // A fast node may need multiple chunks to satisfy the one-second minimum sample.
-            val remainingBytes = BYTE_LIMIT
-            if (remainingMs <= 0L) break
-
-            var received = 0L
-            var attempt = 0
-            while (attempt <= MAX_RETRIES) {
-                if (attempt > 0 && nowMs() >= deadline) break
-                attempt++
-                downloadAttempts++
-                val attemptRemainingMs = (deadline - nowMs()).coerceAtLeast(0L)
-                if (attemptRemainingMs <= 0L) break
-                try {
-                    received = fetch(attemptRemainingMs, remainingBytes)
-                    if (attempt > 1) {
-                        if (received > 0L) {
-                            retrySucceeded++
-                            error = null
-                        } else {
-                            retryFailed++
-                            transportFailed = true
-                            error = "IOException: retry returned no download data"
+        // A retry is a fresh, complete measurement window. Bytes from a failed
+        // window are deliberately discarded so partial transfers cannot inflate
+        // or corrupt the next attempt's throughput sample.
+        for (windowAttempt in 0..MAX_RETRIES) {
+            downloadAttempts++
+            val started = nowMs()
+            val deadline = started + WINDOW_MS
+            var attemptBytes = 0L
+            try {
+                while (nowMs() < deadline) {
+                    val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
+                    if (remainingMs <= 0L) break
+                    // BYTE_LIMIT is a per-request chunk size, not a total-window cap.
+                    requestCount++
+                    val received = fetch(remainingMs, BYTE_LIMIT)
+                    if (received <= 0L) {
+                        if (attemptBytes == 0L) {
+                            throw IOException("download returned no data")
                         }
-                    }
-                    break
-                } catch (failure: Exception) {
-                    if (failure is CancellationException) throw failure
-                    if (failure is InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw failure
-                    }
-                    error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
-                    if (attempt > MAX_RETRIES || !isRetryable(failure)) {
-                        transportFailed = true
-                        if (attempt > 1) retryFailed++
                         break
                     }
-                    try {
-                        sleep(RETRY_BACKOFF_MS)
-                        excludedRetryBackoffMs += RETRY_BACKOFF_MS
-                    } catch (interrupted: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw interrupted
+                    attemptBytes += minOf(received, BYTE_LIMIT)
+                    val elapsed = (nowMs() - started).coerceAtLeast(1L)
+                    val speedMbps = attemptBytes * 8.0 / elapsed / 1000.0
+                    if (attemptBytes >= BYTE_LIMIT &&
+                        elapsed >= MIN_EARLY_STOP_ELAPSED_MS &&
+                        speedMbps >= MIN_SPEED_MBPS) {
+                        break
                     }
                 }
+                if (attemptBytes <= 0L) throw IOException("download returned no data")
+                finalBytes = attemptBytes
+                finalElapsedMs = (nowMs() - started).coerceAtLeast(1L)
+                finalFailure = false
+                lastError = null
+                if (windowAttempt > 0) retrySucceeded++
+                break
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (failure is InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw failure
+                }
+                lastError = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
+                // Do not retain bytes from a failed measurement window.
+                finalBytes = 0L
+                finalElapsedMs = 0L
+                finalFailure = true
+                if (windowAttempt >= MAX_RETRIES || !isRetryable(failure)) {
+                    if (windowAttempt > 0) retryFailed++
+                    break
+                }
+                try {
+                    sleep(RETRY_BACKOFF_MS)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw interrupted
+                }
             }
-            if (attempt == 1 && error != null && nowMs() >= deadline && !transportFailed) {
-                transportFailed = true
-                retryFailed++
-            }
-            requestCount++
-            if (transportFailed || received <= 0L) break
-            total += minOf(received, remainingBytes)
-            val elapsedSoFar = (nowMs() - started - excludedRetryBackoffMs).coerceAtLeast(1L)
-            val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
-            if (total >= BYTE_LIMIT && elapsedSoFar >= MIN_EARLY_STOP_ELAPSED_MS &&
-                speedSoFar >= MIN_SPEED_MBPS) break
         }
 
-        val elapsed = (nowMs() - started).coerceAtLeast(1L)
-        val measuredElapsed = (elapsed - excludedRetryBackoffMs).coerceAtLeast(1L)
-        val speed = total * 8.0 / measuredElapsed / 1000.0
+        val speed = if (finalBytes > 0L && finalElapsedMs > 0L) {
+            finalBytes * 8.0 / finalElapsedMs / 1000.0
+        } else 0.0
         val status = when {
-            transportFailed -> "prefilter_error"
-            total == 0L -> "prefilter_error"
+            finalFailure || finalBytes == 0L -> "prefilter_error"
             speed >= MIN_SPEED_MBPS -> "prefilter_passed"
             else -> "prefilter_failed"
         }
         return Result(
-            status, total, elapsed, speed, requestCount, error,
-            if (transportFailed || total == 0L) "download_failed" else null,
+            status = status,
+            totalBytes = finalBytes,
+            elapsedMs = finalElapsedMs,
+            avgSpeedMbps = speed,
+            requestCount = requestCount,
+            error = lastError,
+            failureCategory = if (status == "prefilter_error") "download_failed" else null,
             downloadStats = RetryStats(downloadAttempts, retrySucceeded, retryFailed)
         )
     }
@@ -257,12 +265,13 @@ internal object DownloadPrefilter {
             )
         }
         val target = configResult.first
+        // Freeze config timing before the independent download measurement starts.
+        val configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L)
         val measured = measure(fetch = { remainingMs, remainingBytes ->
             val deadline = nowMs() + remainingMs
             downloadOnce(target, proxy, deadline, remainingBytes, nowMs)
         }, nowMs = nowMs)
-        return measured.copy(configStats = configResult.second,
-            configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L))
+        return measured.copy(configStats = configResult.second, configElapsedMs = configElapsedMs)
     }
 
     private fun downloadOnce(
@@ -275,6 +284,7 @@ internal object DownloadPrefilter {
         val remaining = (deadlineMs - nowMs()).coerceAtLeast(0L)
         if (remaining <= 0L) return 0L
         val connection = URL(target).openConnection(proxy) as HttpURLConnection
+        var received = 0L
         try {
             val timeout = remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
             connection.connectTimeout = timeout
@@ -282,14 +292,17 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
+            val deadlineDisconnectTriggered = AtomicBoolean(false)
             val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+                {
+                    deadlineDisconnectTriggered.set(true)
+                    connection.disconnect()
+                }, timeout.toLong(), TimeUnit.MILLISECONDS
             )
             try {
                 val code = connection.responseCode
                 if (code !in 200..299) throw HttpStatusException(code)
                 val buffer = ByteArray(16 * 1024)
-                var received = 0L
                 connection.inputStream.use { input ->
                     while (received < remainingBytes && nowMs() < deadlineMs) {
                         val count = input.read(buffer,
@@ -299,6 +312,12 @@ internal object DownloadPrefilter {
                     }
                 }
                 return received
+            } catch (failure: IOException) {
+                // The timer deliberately disconnects at the end of the measurement window.
+                // Preserve bytes already received; do not misclassify our own deadline as a
+                // remote Socket closed failure and trigger a misleading retry.
+                if (isWindowDeadlineDisconnect(deadlineDisconnectTriggered.get(), nowMs(), deadlineMs)) return received
+                throw failure
             } finally {
                 deadlineTask.cancel(false)
             }
