@@ -101,7 +101,12 @@ internal object DownloadPrefilter {
         while (true) {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
             val remainingBytes = (BYTE_LIMIT - total).coerceAtLeast(0L)
-            if (remainingMs <= 0L || remainingBytes <= 0L) break
+            if (remainingMs <= 0L) break
+            if (remainingBytes <= 0L) {
+                val minimumWait = (MIN_EARLY_STOP_ELAPSED_MS - (nowMs() - started)).coerceAtLeast(0L)
+                if (minimumWait > 0L) sleep(minimumWait)
+                break
+            }
 
             var received = 0L
             var attempt = 0
