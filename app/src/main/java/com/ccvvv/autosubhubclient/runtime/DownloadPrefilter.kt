@@ -77,7 +77,11 @@ internal object DownloadPrefilter {
                 sleep(RETRY_BACKOFF_MS)
                 operation() to RetryStats(attempts = 2, retrySucceeded = 1)
             } catch (second: Exception) {
-                if (second is InterruptedException) Thread.currentThread().interrupt()
+                if (second is InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw second
+                }
+                if (second is CancellationException) throw second
                 throw RetryExhaustedException(first, second, RetryStats(2, retryFailed = 1))
             }
         }
@@ -151,9 +155,7 @@ internal object DownloadPrefilter {
                         excludedRetryBackoffMs += RETRY_BACKOFF_MS
                     } catch (interrupted: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        transportFailed = true
-                        error = "InterruptedException: retry cancelled"
-                        break
+                        throw interrupted
                     }
                 }
             }
