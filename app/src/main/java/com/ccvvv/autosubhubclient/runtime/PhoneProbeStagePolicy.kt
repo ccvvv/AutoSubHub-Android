@@ -301,7 +301,7 @@ object PhoneProbeStagePolicy {
                 .any { combined.contains(it) } -> "connection_limit"
             state == "timeout" || type.contains("SocketTimeoutException", true) ||
                 combined.contains("timed out") || combined.contains("timeout") -> "timeout"
-            state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error") ||
+            state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error", "tls_failed") ||
                 type.contains("ConnectException", true) || type.contains("SocketException", true) ||
                 combined.contains("connection reset") || combined.contains("connection refused") ||
                 combined.contains("broken pipe") -> "connection_error"
