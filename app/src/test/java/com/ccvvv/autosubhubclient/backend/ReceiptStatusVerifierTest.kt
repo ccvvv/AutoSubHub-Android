@@ -8,9 +8,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], manifest = Config.NONE)
+@GraphicsMode(GraphicsMode.Mode.LEGACY)
 class ReceiptStatusVerifierTest {
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -83,11 +85,16 @@ class ReceiptStatusVerifierTest {
                 out.write("]}")
             }
             val started = System.nanoTime()
-            val status = ReceiptStatusVerifier.verify(file, null, null)
+            val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            val processed = """{"schema_version":1,"status":"processed","receipt_sha256":"$digest","candidate_commit":"$candidate"}"""
+                .toByteArray(Charsets.UTF_8)
+            val status = ReceiptStatusVerifier.verify(file, null, processed)
             val elapsedMs = (System.nanoTime() - started) / 1_000_000L
 
             assertTrue("fixture should be about 20 MB", file.length() >= 19L * 1024L * 1024L)
-            assertEquals("unverified", status.status)
+            assertEquals("processed", status.status)
+            assertTrue(status.verified)
             assertTrue("streaming parse should finish within 15 seconds; was ${elapsedMs}ms", elapsedMs < 15_000L)
             assertEquals(candidate, status.candidateCommit)
         } finally {
