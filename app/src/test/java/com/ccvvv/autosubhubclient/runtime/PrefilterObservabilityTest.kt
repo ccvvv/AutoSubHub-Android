@@ -88,4 +88,26 @@ class PrefilterObservabilityTest {
         assertTrue(report.contains("ERROR"))
         assertTrue(report.contains("ERROR 速度不达标计数固定为 0"))
     }
+    @Test fun singleErrorAnalysisNeverCallsItSpeedFailure() {
+        val result = PrefilterObservability.analyzeSingle(
+            event("prefilter_error", "SocketTimeoutException: read timed out", "java.net.SocketTimeoutException")
+        )
+        assertEquals("ERROR", result.getString("outcome"))
+        assertEquals("TIMEOUT", result.getString("error_code"))
+        assertFalse(result.getBoolean("is_speed_failure"))
+        assertTrue(result.getString("recommendation").contains("可重试"))
+    }
+
+    @Test fun singleFailedAnalysisRequiresValidActualAndThreshold() {
+        val valid = PrefilterObservability.analyzeSingle(event("prefilter_failed"))
+        assertTrue(valid.getBoolean("is_speed_failure"))
+        assertEquals("HIGH", valid.getString("confidence"))
+    }
+
+    @Test fun sensitiveTextIsRedactedFromErrorMessageAndStack() {
+        val row = event("prefilter_error", "token=abc123 192.0.2.1", "java.net.SocketTimeoutException")
+        assertFalse(row.getString("error_message").contains("abc123"))
+        assertFalse(row.getString("error_message").contains("192.0.2.1"))
+    }
+
 }
