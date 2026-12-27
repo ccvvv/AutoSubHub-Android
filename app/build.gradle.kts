@@ -1,3 +1,5 @@
+import org.gradle.kotlin.dsl.KotlinClosure2
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -67,6 +69,12 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         showCauses = true
         showStackTraces = true
     }
+    afterTest(KotlinClosure2<org.gradle.api.tasks.testing.TestDescriptor, org.gradle.api.tasks.testing.TestResult, Unit>({ descriptor, result ->
+        if (result.resultType == org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) {
+            logger.lifecycle("FAILED TEST: ${descriptor.className}.${descriptor.name}")
+            result.exceptions.forEach { logger.lifecycle(it.stackTraceToString()) }
+        }
+    }))
     afterSuite(KotlinClosure2<org.gradle.api.tasks.testing.TestDescriptor, org.gradle.api.tasks.testing.TestResult, Unit>({ descriptor, result ->
         if (descriptor.parent == null) {
             logger.lifecycle("UNIT TEST SUMMARY: total=${result.testCount}, passed=${result.successfulTestCount}, failed=${result.failedTestCount}, skipped=${result.skippedTestCount}")
