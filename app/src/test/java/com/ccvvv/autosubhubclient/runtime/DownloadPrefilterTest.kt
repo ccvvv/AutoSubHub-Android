@@ -33,6 +33,11 @@ class DownloadPrefilterTest {
         assertEquals(3.5, result.avgSpeedMbps, 0.01)
     }
 
+    @Test fun byteToMbpsFormulaMatchesThreeMbpsReferenceCase() {
+        val speedMbps = 1_125_000L * 8.0 / 3_000L / 1000.0
+        assertEquals(3.0, speedMbps, 0.0001)
+    }
+
     @Test fun threeMbpsBoundaryPassesAtOneMillionBytes() {
         var now = 0L
         val result = DownloadPrefilter.measure(
