@@ -26,7 +26,7 @@ object PhoneProbeStagePolicy {
         val downloadRetrySucceeded: Int, val downloadRetryFailed: Int
     ) {
         val classified: Int get() = belowThree + threeToFive + fiveToTen + tenToTwenty + twentyOrMore
-        val total: Int get() = classified + noDataErrors + configFailures + downloadFailures
+        val total: Int get() = classified + configFailures + downloadFailures + otherFailures
         fun logLines(timestamp: String): String =
             "[$timestamp] 预筛速度区间分布（MB/s）：<3: $belowThree | 3-5: $threeToFive | 5-10: $fiveToTen | 10-20: $tenToTwenty | >=20: $twentyOrMore" +
                 "\n[$timestamp] 预筛结果：通过 $passed，低速淘汰 $lowSpeedRejected，配置失败 $configFailures，下载失败 $downloadFailures" +
