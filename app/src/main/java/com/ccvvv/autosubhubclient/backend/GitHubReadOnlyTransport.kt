@@ -213,22 +213,14 @@ class GitHubReadOnlyTransport(
     }
 
     fun inspectLocalReceipt(receiptFile: File): RemoteReceiptStatus {
-        require(receiptFile.isFile) { "本地回执文件不存在" }
-        val localBytes = receiptFile.readBytes()
-        require(localBytes.isNotEmpty()) { "本地回执为空" }
-        val local = JSONObject(String(localBytes, Charsets.UTF_8))
-        val digest = sha256(localBytes)
+        require(receiptFile.isFile && receiptFile.length() > 0L) { "本地回执文件不存在或为空" }
+        // Hash the file as a stream; do not read the 20 MB receipt into a ByteArray or JSONObject.
+        val digest = ReceiptStatusVerifier.sha256(receiptFile)
         val (owner, repository) = config.ownerAndRepository
         val root = "https://raw.githubusercontent.com/$owner/$repository/${config.dataBranch}/receipts"
         val processed = requestOptional("$root/processed/$digest.json", GITHUB_RAW)
         val pending = requestOptional("https://raw.githubusercontent.com/$owner/$repository/$RECEIPT_BRANCH/receipts/latest.json", GITHUB_RAW)
-        val current = ReceiptStatusVerifier.verify(localBytes, pending, processed)
-        if (current.verified) return current
-
-        // Do not fall back to the GitHub REST commits API: raw-file verification is
-        // authoritative for current receipts. Legacy history without an immutable
-        // processed/<sha>.json proof remains unverified and is safely retained locally.
-        return current
+        return ReceiptStatusVerifier.verify(receiptFile, pending, processed)
     }
 
     private fun requestOptional(url: String, accept: String): ByteArray? = try {
