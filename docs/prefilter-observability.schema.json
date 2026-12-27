@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AutoSubHub download prefilter structured event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "trace_id",
+    "node_id",
+    "stage",
+    "test_case",
+    "outcome",
+    "error_code",
+    "error_category",
+    "error_message",
+    "start_time",
+    "end_time",
+    "duration_ms",
+    "attempt",
+    "retry_count",
+    "threshold",
+    "expected",
+    "actual",
+    "result_valid",
+    "input_digest",
+    "params",
+    "env",
+    "exception_type",
+    "stack_trace_hash",
+    "stack_trace",
+    "raw_result_ref",
+    "log_level",
+    "retryable"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "node_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "const": "download_prefilter"
+    },
+    "test_case": {
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "FAILED",
+        "ERROR",
+        "PASSED"
+      ]
+    },
+    "error_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "TIMEOUT",
+        "CONNECTION_FAILED",
+        "DEPENDENCY_UNAVAILABLE",
+        "PARSE_ERROR",
+        "SCRIPT_EXCEPTION",
+        "ENV_ERROR",
+        "DATA_MISSING",
+        "RESULT_INVALID",
+        "UNKNOWN",
+        null
+      ]
+    },
+    "error_category": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "error_message": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "start_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "end_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "retry_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "threshold": {
+      "type": "number",
+      "minimum": 0
+    },
+    "expected": {
+      "type": "string"
+    },
+    "actual": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "result_valid": {
+      "type": "boolean"
+    },
+    "input_digest": {
+      "type": "string"
+    },
+    "params": {
+      "type": "object"
+    },
+    "env": {
+      "type": "object"
+    },
+    "exception_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stack_trace_hash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stack_trace": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 6000
+    },
+    "raw_result_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "log_level": {
+      "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR"
+      ]
+    },
+    "retryable": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "total_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "elapsed_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "avg_speed_mbps": {
+      "type": "number",
+      "minimum": 0
+    },
+    "avg_speed_MBps": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "FAILED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "type": "null"
+          },
+          "result_valid": {
+            "const": true
+          },
+          "actual": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "ERROR"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "TIMEOUT",
+              "CONNECTION_FAILED",
+              "DEPENDENCY_UNAVAILABLE",
+              "PARSE_ERROR",
+              "SCRIPT_EXCEPTION",
+              "ENV_ERROR",
+              "DATA_MISSING",
+              "RESULT_INVALID",
+              "UNKNOWN"
+            ]
+          },
+          "result_valid": {
+            "const": false
+          },
+          "actual": {
+            "type": "null"
+          },
+          "exception_type": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "PASSED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "error_code": {
+            "type": "null"
+          },
+          "result_valid": {
+            "const": true
+          },
+          "actual": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  ]
+}
