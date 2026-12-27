@@ -904,14 +904,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 passedCount.incrementAndGet()
                             } else {
                                 row.put("status", measured.status).put("failure_stage", "download_prefilter")
-                                failedCount.incrementAndGet()
+                                if (measured.status == "prefilter_failed") failedCount.incrementAndGet()
                                 onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
                             }
                         }
                     } finally { stopExecutor(prefilterPool) }
                     onProgress(
-                        "快速下载预筛结束：候选 ${prefilterTargets.size}；通过 ${passedCount.get()}；淘汰 ${failedCount.get()}（低速 + 失败）；无数据错误 ${errorCount.get()}\n" +
-                            "实测速度分布（Mbps）：<1 ${belowOneMbps.get()}；1–3 ${oneToThreeMbps.get()}；3–5 ${threeToFiveMbps.get()}；5–10 ${fiveToTenMbps.get()}；≥10 ${tenMbpsOrMore.get()}"
+                        "预筛速度区间分布：<1 Mbps: ${belowOneMbps.get()} | 1-3 Mbps: ${oneToThreeMbps.get()} | 3-5 Mbps: ${threeToFiveMbps.get()} | 5-10 Mbps: ${fiveToTenMbps.get()} | >=10 Mbps: ${tenMbpsOrMore.get()}\n" +
+                            "预筛完成：通过 ${passedCount.get()}/${prefilterTargets.size}，淘汰 ${failedCount.get() + errorCount.get()}（低速 ${failedCount.get()} + 失败 ${errorCount.get()}）"
                     )
                 } else onProgress("快速下载预筛：无待筛节点")
             }
@@ -1548,7 +1548,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 10
+        private const val DOWNLOAD_PREFILTER_WORKERS = 5
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
         private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
