@@ -61,12 +61,13 @@ internal object PrefilterObservability {
         val code = when {
             type.contains("SocketTimeoutException") || type.contains("TimeoutException") ||
                 text.contains("timed out") || text.contains("timeout") -> "TIMEOUT"
+            type.contains("HttpStatusException") -> "DEPENDENCY_UNAVAILABLE"
             type.contains("UnknownHostException") || type.contains("ConnectException") ||
                 type.contains("SocketException") || text.contains("connection refused") ||
                 text.contains("connection reset") || text.contains("network is unreachable") -> "CONNECTION_FAILED"
             text.contains("dependency") || text.contains("core not ready") ||
                 text.contains("service unavailable") -> "DEPENDENCY_UNAVAILABLE"
-            type.contains("ParseException") || type.contains("JsonException") ||
+            type.contains("ParseException") || type.contains("JsonException") || type.contains("JSONException") ||
                 type.contains("Yaml") || text.contains("parse") || text.contains("invalid json") -> "PARSE_ERROR"
             type.contains("SecurityException") || text.contains("permission denied") ||
                 text.contains("operation not permitted") -> "ENV_ERROR"
@@ -133,6 +134,7 @@ internal object PrefilterObservability {
             .put("concurrency", concurrency)
             .put("config_connect_timeout_ms", DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
             .put("config_read_timeout_ms", DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
+             .put("config_elapsed_ms", configElapsedMs)
             .put("config_attempts", configAttempts)
             .put("config_retry_succeeded", configRetrySucceeded)
             .put("config_retry_failed", configRetryFailed)
@@ -161,7 +163,7 @@ internal object PrefilterObservability {
             .put("result_valid", !isError)
             .put("input_digest", digest)
             .put("params", params)
-            .put("env", JSONObject().put("os_sdk", Build.VERSION.SDK_INT))
+            .put("env", JSONObject().put("os_sdk", Build.VERSION.SDK_INT).put("os_release", Build.VERSION.RELEASE ?: "UNKNOWN"))
             .put("exception_type", if (isError) exceptionType ?: JSONObject.NULL else JSONObject.NULL)
             .put("stack_trace_hash", if (isError && safeStack != null) sha256(safeStack) else JSONObject.NULL)
             .put("stack_trace", if (isError) safeStack ?: JSONObject.NULL else JSONObject.NULL)
