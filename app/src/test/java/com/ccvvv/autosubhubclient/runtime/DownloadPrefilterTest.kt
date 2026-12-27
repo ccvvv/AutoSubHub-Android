@@ -75,19 +75,19 @@ class DownloadPrefilterTest {
             fetch = { remainingMs, _ ->
                 calls++
                 if (calls == 1) {
-                    now += 2_000L
+                    now += 2_500L
                     DownloadPrefilter.BYTE_LIMIT
                 } else {
                     now += remainingMs
-                    250_000L
+                    100_000L
                 }
             },
             nowMs = { now }
         )
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
-        assertEquals(1_250_000L, result.totalBytes)
-        assertEquals(3.333, result.avgSpeedMbps, 0.01)
+        assertEquals(1_100_000L, result.totalBytes)
+        assertEquals(2.933, result.avgSpeedMbps, 0.01)
         assertEquals(2, calls)
     }
 
