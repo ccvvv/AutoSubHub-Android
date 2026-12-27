@@ -85,6 +85,24 @@ class DownloadPrefilterTest {
         )
     }
 
+    @Test fun scheduledWindowDisconnectIsNotMistakenForRemoteSocketFailure() {
+        assertTrue(DownloadPrefilter.isWindowDeadlineDisconnect(
+            deadlineDisconnectTriggered = true,
+            nowMs = 2_999L,
+            deadlineMs = 3_000L
+        ))
+        assertFalse(DownloadPrefilter.isWindowDeadlineDisconnect(
+            deadlineDisconnectTriggered = false,
+            nowMs = 2_999L,
+            deadlineMs = 3_000L
+        ))
+        assertTrue(DownloadPrefilter.isWindowDeadlineDisconnect(
+            deadlineDisconnectTriggered = false,
+            nowMs = 3_000L,
+            deadlineMs = 3_000L
+        ))
+    }
+
     @Test fun configTimeoutsAreIndependentAndNotCappedByThreeSecondWindow() {
         assertTrue(DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
         assertTrue(DownloadPrefilter.CONFIG_READ_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
