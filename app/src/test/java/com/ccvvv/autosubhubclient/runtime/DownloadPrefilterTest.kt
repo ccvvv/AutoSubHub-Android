@@ -31,16 +31,6 @@ class DownloadPrefilterTest {
         }
     }
 
-    private fun logResult(scenario: String, result: DownloadPrefilter.Result) {
-        println("PREFILTER $scenario: status=${result.status}, bytes=${result.totalBytes}, " +
-            "elapsedMs=${result.elapsedMs}, speedMbps=${result.avgSpeedMbps}, " +
-            "configAttempts=${result.configStats.attempts}, " +
-            "downloadAttempts=${result.downloadStats.attempts}, " +
-            "downloadRetrySucceeded=${result.downloadStats.retrySucceeded}, " +
-            "downloadRetryFailed=${result.downloadStats.retryFailed}, " +
-            "category=${result.failureCategory}, error=${result.error}")
-    }
-
     @Test fun socketClosedAfterFirstChunkIsReportedAsDownloadError() {
         var now = 0L
         var calls = 0
