@@ -296,7 +296,7 @@ object PhoneProbeStagePolicy {
         return when {
             state == "passed" || state == "yes" -> "passed"
             state in setOf("service_restricted", "http_rejected", "no") ||
-                Regex("""http\\s+[45]\\d{2}""").containsMatchIn(combined) -> "unlock_failed"
+                Regex("""http\s+[45]\d{2}""").containsMatchIn(combined) -> "unlock_failed"
             listOf("too many open files", "too many connections", "connection limit",
                 "max connections", "emfile", "enfile", "连接数过多", "连接数量过多")
                 .any { combined.contains(it) } -> "connection_limit"
