@@ -70,12 +70,12 @@ internal object DownloadPrefilter {
     ): Pair<T, RetryStats> {
         return try {
             operation() to RetryStats(attempts = 1)
-        } catch (first: Throwable) {
+        } catch (first: Exception) {
             if (!retryable(first)) throw first
             try {
                 sleep(RETRY_BACKOFF_MS)
                 operation() to RetryStats(attempts = 2, retrySucceeded = 1)
-            } catch (second: Throwable) {
+            } catch (second: Exception) {
                 if (second is InterruptedException) Thread.currentThread().interrupt()
                 throw RetryExhaustedException(first, second, RetryStats(2, retryFailed = 1))
             }
@@ -130,7 +130,12 @@ internal object DownloadPrefilter {
                         error = null
                     }
                     break
-                } catch (failure: Throwable) {
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    if (failure is InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw failure
+                    }
                     error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
                     if (attempt > MAX_RETRIES || !isRetryable(failure)) {
                         transportFailed = true
@@ -226,7 +231,12 @@ internal object DownloadPrefilter {
     ): Result {
         val configResult = try {
             withOneRetry(operation = { resolveDownloadUrlOnce(proxy, CONFIG_CONNECT_TIMEOUT_MS, CONFIG_READ_TIMEOUT_MS) })
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            if (failure is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw failure
+            }
             val exhausted = failure as? RetryExhaustedException
             val stats = exhausted?.stats ?: RetryStats(attempts = 1)
             return Result(
