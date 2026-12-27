@@ -143,6 +143,21 @@ class DownloadPrefilterTest {
         }
     }
 
+    @Test fun temporaryDnsErrorsAreRetryableButPermanentHostMissesAreNot() {
+        assertTrue(DownloadPrefilter.isRetryable(
+            java.net.UnknownHostException("Temporary failure in name resolution")
+        ))
+        assertTrue(DownloadPrefilter.isRetryable(
+            java.net.UnknownHostException("DNS server returned SERVFAIL; try again")
+        ))
+        assertFalse(DownloadPrefilter.isRetryable(
+            java.net.UnknownHostException("invalid hostname")
+        ))
+        assertTrue(DownloadPrefilter.isRetryable(
+            SocketException("Network is unreachable")
+        ))
+    }
+
     @Test fun configDoesNotRetryFourHundredOrCancellation() {
         assertFalse(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(404)))
         assertFalse(DownloadPrefilter.isRetryable(CancellationException("cancelled")))
