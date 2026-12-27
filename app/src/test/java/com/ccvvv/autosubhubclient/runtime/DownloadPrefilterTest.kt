@@ -66,6 +66,8 @@ class DownloadPrefilterTest {
         assertFalse(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(404)))
         assertFalse(DownloadPrefilter.isRetryable(CancellationException("cancelled")))
         assertFalse(DownloadPrefilter.isRetryable(IllegalStateException("invalid config")))
+        assertFalse(DownloadPrefilter.isRetryable(javax.net.ssl.SSLHandshakeException("certificate verify failed")))
+        assertTrue(DownloadPrefilter.isRetryable(javax.net.ssl.SSLHandshakeException("connection closed")))
         assertTrue(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(503)))
     }
 
