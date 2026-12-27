@@ -72,5 +72,5 @@ dependencies {
     implementation("org.yaml:snakeyaml:2.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    implementation("com.google.code.gson:gson:2.11.0")
 }
