@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  */
 data class NetworkQualityRuntimeConfig(
     val maxRuntimeSeconds: Int = 20,
-    val idleLatencyTimeoutSeconds: Int = 12,
+    val idleLatencyTimeoutSeconds: Int = 10,
     val noDownloadSeconds: Int = 3,
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
@@ -305,15 +305,17 @@ class SingBoxCoreManager(
 
             fun partial(status: String, reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
-                val variationPct = coefficientOfVariationPct(samples)
-                val variationStatus = if (samples.size < 2) "insufficient"
-                    else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+                val variationSamples = samples.takeLast(minOf(samples.size, runtimeConfig.downloadStableSeconds + 1))
+                val variationPct = coefficientOfVariationPct(variationSamples)
+                val variationStatus = if (variationSamples.size < 2) "insufficient"
+                    else if (variationPct > PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT) "high" else "normal"
                 return attachDownloadMetrics(JSONObject()
                     .put("status", status).put("early_stop", true).put("early_stop_reason", reason)
                     .put("incomplete", status == "incomplete").put("idle_latency_ms", idleLatencyMs)
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", "Low").put("download_rpm", lastDownloadRpm)
+                    .put("download_rpm_final", lastDownloadRpm)
                     .put("download_rpm_accuracy", "Low").put("upload_capacity_bps", 0)
                     .put("upload_capacity", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "not_tested")
                     .put("upload_capacity_accuracy", "Low")
@@ -323,7 +325,7 @@ class SingBoxCoreManager(
                     .put("download_stability_samples", samples.size)
                     .put("download_variation_pct", variationPct)
                     .put("download_variation_status", variationStatus)
-                    .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                    .put("download_variation_threshold_pct", PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT)
                     .put("download_samples_bps", org.json.JSONArray(samples))
                     .put("process_elapsed_ms", elapsedMs)
                     .put("native_output", synchronized(captured) { captured.joinToString("\n").takeLast(12000) }))
@@ -345,7 +347,8 @@ class SingBoxCoreManager(
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
-                    .put("download_rpm", lastDownloadRpm.coerceAtLeast(0))
+                    .put("download_rpm", lastDownloadRpm)
+                    .put("download_rpm_final", lastDownloadRpm)
                     .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low"))
             }
 
@@ -376,9 +379,9 @@ class SingBoxCoreManager(
                     .put("download_stability_observation_ms", stableWindowSpan)
                     .put("download_stability_window_samples", stableWindowCount)
                     .put("download_stability_range_pct", rangePct)
-                    .put("download_variation_pct", coefficientOfVariationPct(samples))
-                    .put("download_variation_status", if (coefficientOfVariationPct(samples) > runtimeConfig.downloadStableThreshold) "high" else "normal")
-                    .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                    .put("download_variation_pct", stablePct)
+                    .put("download_variation_status", if (stablePct > PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT) "high" else "normal")
+                    .put("download_variation_threshold_pct", PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT)
                     .put("download_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadPhaseAt)))
             }
 
@@ -568,13 +571,15 @@ class SingBoxCoreManager(
             outputFile.writeText(output)
             check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
             val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
-            val variationPct = coefficientOfVariationPct(samples)
-            val variationStatus = if (samples.size < 2) "insufficient"
-                else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            val variationSamples = samples.takeLast(minOf(samples.size, runtimeConfig.downloadStableSeconds + 1))
+            val variationPct = coefficientOfVariationPct(variationSamples)
+            val variationStatus = if (variationSamples.size < 2) "insufficient"
+                else if (variationPct > PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT) "high" else "normal"
             return attachDownloadMetrics(parsedResult)
+                .put("download_rpm_final", parsedResult.optInt("download_rpm", -1))
                 .put("download_variation_pct", variationPct)
                 .put("download_variation_status", variationStatus)
-                .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                .put("download_variation_threshold_pct", PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT)
                 .put("test_mode", "native_serial_download_first")
                 .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                 .put("idle_latency_timeout_seconds", runtimeConfig.idleLatencyTimeoutSeconds)

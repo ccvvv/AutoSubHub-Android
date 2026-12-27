@@ -34,6 +34,7 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("node-target", dnsServers.getJSONObject(0).getString("detour"))
         assertEquals("https", dnsServers.getJSONObject(0).getString("type"))
         assertEquals("8.8.8.8", dnsServers.getJSONObject(0).getString("server"))
+        assertEquals("https", dnsServers.getJSONObject(1).getString("type"))
         assertFalse(dnsServers.getJSONObject(1).has("detour"))
         assertEquals("223.5.5.5", dnsServers.getJSONObject(1).getString("server"))
         assertEquals("dns.alidns.com", dnsServers.getJSONObject(1).getJSONObject("tls").getString("server_name"))
