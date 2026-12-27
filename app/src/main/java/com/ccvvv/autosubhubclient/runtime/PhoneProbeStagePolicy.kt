@@ -8,6 +8,9 @@ import org.json.JSONObject
  * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
+    /** One rollback point: set to 20 if the device/network shows connection pressure. */
+    const val LIGHTWEIGHT_STAGE_WORKERS = 40
+
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
@@ -279,6 +282,30 @@ object PhoneProbeStagePolicy {
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(20, requestedWorkers, eligibleNodes)
+        return minOf(LIGHTWEIGHT_STAGE_WORKERS, requestedWorkers, eligibleNodes)
+    }
+
+    /** Separates ordinary service/unlock rejection from transport pressure and test faults. */
+    fun classifyProbeFailure(status: String?, errorType: String? = null, message: String? = null): String {
+        val state = status.orEmpty().lowercase()
+        val type = errorType.orEmpty()
+        val detail = message.orEmpty()
+        val combined = "$state $type $detail".lowercase()
+        return when {
+            state == "passed" || state == "yes" -> "passed"
+            state in setOf("service_restricted", "http_rejected", "no") -> "unlock_failed"
+            listOf("too many open files", "too many connections", "connection limit",
+                "max connections", "emfile", "enfile", "连接数过多", "连接数量过多")
+                .any { combined.contains(it) } -> "connection_limit"
+            state == "timeout" || type.contains("SocketTimeoutException", true) ||
+                combined.contains("timed out") || combined.contains("timeout") -> "timeout"
+            state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error") ||
+                type.contains("ConnectException", true) || type.contains("SocketException", true) ||
+                combined.contains("connection reset") || combined.contains("connection refused") ||
+                combined.contains("broken pipe") -> "connection_error"
+            state == "test_error" -> "test_error"
+            state == "unknown" && detail.isBlank() -> "test_error"
+            else -> "unlock_failed"
+        }
     }
 }
