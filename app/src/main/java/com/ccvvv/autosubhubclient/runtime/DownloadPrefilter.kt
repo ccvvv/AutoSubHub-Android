@@ -47,7 +47,7 @@ internal object DownloadPrefilter {
             }
             requestCount++
             if (received > 0L) total += received
-            if (total == 0L && received <= 0L) break
+            if (received <= 0L) break
             val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
             val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
             if (total >= BYTE_LIMIT && speedSoFar >= MIN_SPEED_MBPS) break
