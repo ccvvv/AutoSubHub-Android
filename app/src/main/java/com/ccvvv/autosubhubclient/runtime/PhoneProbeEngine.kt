@@ -464,12 +464,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
                 val receiptBuildStartedAt = System.nanoTime()
-                UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=$tested total=${bundle.candidateCount}")
+                UploadDiagnostics.setUploadContext("RECEIPT_BUILD_START")
+                UploadDiagnostics.setUploadContext("RECEIPT_BUILD_START")
+            UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=$tested total=${bundle.candidateCount}")
                 try {
                     atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
                     atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
                     atomicCopy(bundle.manifestFile, File(taskDir, "receipt.manifest.json"))
                 } finally {
+                    UploadDiagnostics.setUploadContext("RECEIPT_BUILD_END", receiptFile.length())
                     UploadDiagnostics.log(
                         filesDir, "RECEIPT_BUILD_END",
                         "task_id=$task receipt_bytes=${receiptFile.length()} elapsed_ms=${(System.nanoTime() - receiptBuildStartedAt) / 1_000_000L}"
@@ -1115,6 +1118,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
                 atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
             } finally {
+                UploadDiagnostics.setUploadContext("RECEIPT_BUILD_END", receiptFile.length())
                 UploadDiagnostics.log(
                     filesDir, "RECEIPT_BUILD_END",
                     "task_id=$task receipt_bytes=${receiptFile.length()} elapsed_ms=${(System.nanoTime() - receiptBuildStartedAt) / 1_000_000L}"
