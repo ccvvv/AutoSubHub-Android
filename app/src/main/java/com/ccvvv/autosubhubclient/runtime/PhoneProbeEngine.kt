@@ -879,11 +879,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val errorCount = java.util.concurrent.atomic.AtomicInteger(0)
-                    val belowOneMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val oneToThreeMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val threeToFiveMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val fiveToTenMbps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val tenMbpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
+                    val belowThreeMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val threeToFiveMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val fiveToTenMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val tenToTwentyMBps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val twentyMBpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
                     try {
                         runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
@@ -894,9 +894,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("status", measured.status)
                                 .put("total_bytes", measured.totalBytes)
                                 .put("elapsed_ms", measured.elapsedMs)
-                                .put("avg_speed_mbps", measured.avgSpeedMbps)
+                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
+                                .put("avg_speed_MBps", measured.avgSpeedMbps / 8.0)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
+                                .put("threshold_MBps", DownloadPrefilter.MIN_SPEED_MBPS / 8.0)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
+                                .put("minimum_early_stop_elapsed_ms", DownloadPrefilter.MIN_EARLY_STOP_ELAPSED_MS)
                                 .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
                                 .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
@@ -905,11 +908,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
-                                else -> tenMbpsOrMore.incrementAndGet()
+                                measured.avgSpeedMbps < 24.0 -> belowThreeMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 40.0 -> threeToFiveMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 80.0 -> fiveToTenMBps.incrementAndGet()
+                                measured.avgSpeedMbps < 160.0 -> tenToTwentyMBps.incrementAndGet()
+                                else -> twentyMBpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
                             if (passed) {
@@ -1018,24 +1021,26 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             probeResult.optLong("download_capacity_bps", 0L))
                         val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
                             .takeIf { it > 0L } ?: meanDownloadBps
-                        val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
-                        val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
+                        val peakDownloadBps = probeResult.optLong("download_capacity_peak_bps", 0L)
+                        val downloadMBps = steadyDownloadBps / 8_000_000.0
+                        val meanDownloadMBps = meanDownloadBps / 8_000_000.0
+                        val peakDownloadMBps = peakDownloadBps / 8_000_000.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
-                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8_000_000.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
-                            meanDownloadBps in 1 until 3_000_000L
+                        val lowSpeedFailure = !passed && probeResult.optString("status") == "measured" &&
+                            steadyDownloadBps > 0L && steadyDownloadBps < 40_000_000L
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
                             probeResult.optInt("download_rpm", -1) == 0
                         val verdictTags = buildList {
-                            if (meanLowSpeedPass) add("低速通过")
+                            if (lowSpeedFailure) add("低速失败")
                             if (highVariation) add("高波动")
                             if (highLatencyOrLowResponse) add("高延迟/低响应")
                         }
                         val verdict = if (passed) {
-                            if (verdictTags.isEmpty()) "通过" else "通过（${verdictTags.joinToString("、")}）"
-                        } else "未通过"
+                            if (verdictTags.isEmpty()) "正常通过" else "通过（${verdictTags.joinToString("、")}）"
+                        } else if (lowSpeedFailure) "低速失败" else "未通过"
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
@@ -1055,8 +1060,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
-                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
-                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
+                                "最近2秒稳态均值：${speedFormat.format(downloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；" +
+                                "峰值：${speedFormat.format(peakDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", peakDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
@@ -1590,7 +1596,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 10
+        private const val DOWNLOAD_PREFILTER_WORKERS = 5
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
         private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
@@ -1603,7 +1609,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 3000
         private const val NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS = 100_000L
         private const val NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS = 2
-        private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
+        private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 40_000_000L
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
