@@ -996,7 +996,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 concurrency = prefilterWorkers
                             )
                             detail.put("observability_event", observabilityEvent)
-                            onProgress("PREFILTER_EVENT_JSONL=" + observabilityEvent.toString())
+                            onProgress(observabilityEvent.toString())
                             row.put("download_prefilter", detail)
                                 .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
