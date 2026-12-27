@@ -122,7 +122,10 @@ internal object DownloadPrefilter {
                 if (attemptRemainingMs <= 0L) break
                 try {
                     received = fetch(attemptRemainingMs, remainingBytes)
-                    if (attempt > 1) retrySucceeded++
+                    if (attempt > 1) {
+                        retrySucceeded++
+                        error = null
+                    }
                     break
                 } catch (failure: Throwable) {
                     error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
