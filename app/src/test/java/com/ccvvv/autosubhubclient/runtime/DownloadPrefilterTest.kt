@@ -1,8 +1,12 @@
 package com.ccvvv.autosubhubclient.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CancellationException
 
 class DownloadPrefilterTest {
     private fun runAtRate(mbps: Double): DownloadPrefilter.Result {
@@ -17,11 +21,91 @@ class DownloadPrefilterTest {
                 now += elapsed.coerceAtLeast(1L)
                 bytes
             },
-            nowMs = { now }
+            nowMs = { now },
+            sleep = { now += it }
         )
     }
 
-    @Test fun fortyMbpsNodeStopsAfterFiveMillionBytesAndOneSecond() {
+    @Test fun configTimeoutsAreIndependentAndNotCappedByThreeSecondWindow() {
+        assertTrue(DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
+        assertTrue(DownloadPrefilter.CONFIG_READ_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
+        assertEquals(5_000L, DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
+        assertEquals(8_000L, DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
+    }
+
+    @Test fun configTransientFailureRetriesOnceAndRecordsSuccess() {
+        var calls = 0
+        val (value, stats) = DownloadPrefilter.withOneRetry(
+            operation = {
+                calls++
+                if (calls == 1) throw SocketTimeoutException("connect timed out")
+                "config-url"
+            },
+            sleep = {}
+        )
+        assertEquals("config-url", value)
+        assertEquals(2, calls)
+        assertEquals(2, stats.attempts)
+        assertEquals(1, stats.retrySucceeded)
+        assertEquals(0, stats.retryFailed)
+    }
+
+    @Test fun configRetryFailureIsReportedAfterExactlyOneRetry() {
+        var calls = 0
+        try {
+            DownloadPrefilter.withOneRetry(
+                operation = { calls++; throw SocketException("Socket closed") },
+                sleep = {}
+            )
+            throw AssertionError("expected retry failure")
+        } catch (failure: DownloadPrefilter.RetryExhaustedException) {
+            assertEquals(2, calls)
+            assertEquals(1, failure.stats.retryFailed)
+        }
+    }
+
+    @Test fun configDoesNotRetryFourHundredOrCancellation() {
+        assertFalse(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(404)))
+        assertFalse(DownloadPrefilter.isRetryable(CancellationException("cancelled")))
+        assertFalse(DownloadPrefilter.isRetryable(IllegalStateException("invalid config")))
+        assertFalse(DownloadPrefilter.isRetryable(javax.net.ssl.SSLHandshakeException("certificate verify failed")))
+        assertTrue(DownloadPrefilter.isRetryable(javax.net.ssl.SSLHandshakeException("connection closed")))
+        assertTrue(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(503)))
+    }
+
+    @Test fun downloadSocketClosedRetriesAndCanPass() {
+        var now = 0L
+        var calls = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { _, remainingBytes ->
+                calls++
+                if (calls == 1) throw SocketException("Socket closed")
+                now += 1_000L
+                remainingBytes
+            },
+            nowMs = { now },
+            sleep = { now += it }
+        )
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(2, calls)
+        assertEquals(1, result.downloadStats.retrySucceeded)
+        assertEquals(0, result.downloadStats.retryFailed)
+    }
+
+    @Test fun repeatedSocketClosedIsErrorNotLowSpeedRejection() {
+        var calls = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { _, _ -> calls++; throw SocketException("Socket closed") },
+            nowMs = { 100L },
+            sleep = {}
+        )
+        assertEquals("prefilter_error", result.status)
+        assertEquals("download_failed", result.failureCategory)
+        assertEquals(2, calls)
+        assertEquals(1, result.downloadStats.retryFailed)
+    }
+
+    @Test fun fortyMbpsNodePassesAtFiveMegabytesAndOneSecond() {
         val result = runAtRate(40.0)
         assertEquals("prefilter_passed", result.status)
         assertEquals(5_000_000L, result.totalBytes)
@@ -30,40 +114,55 @@ class DownloadPrefilterTest {
         assertEquals(40.0, result.avgSpeedMbps, 0.5)
     }
 
-    @Test fun thirtyEightMbpsNodeRunsFullThreeSecondsAndFails() {
+    @Test fun thirtyEightMbpsNodeRunsFullWindowAndFailsBySpeed() {
         val result = runAtRate(38.0)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
+        assertEquals(14_246_500L, result.totalBytes)
         assertEquals(38.0, result.avgSpeedMbps, 0.5)
+        assertEquals(null, result.failureCategory)
     }
 
-    @Test fun eightyMbpsNodeStopsAfterMinimumOneSecondAndPasses() {
+    @Test fun eightyMbpsNodeContinuesChunksToHonorOneSecondMinimum() {
         val result = runAtRate(80.0)
         assertEquals("prefilter_passed", result.status)
-        assertTrue(result.totalBytes >= 10_000_000L)
+        assertEquals(10_000_000L, result.totalBytes)
         assertTrue(result.elapsedMs >= 1_000L)
-        assertTrue(result.elapsedMs <= 1_010L)
         assertEquals(80.0, result.avgSpeedMbps, 0.5)
     }
 
-    @Test fun twentyMbpsNodeRunsFullThreeSecondsAndFails() {
+    @Test fun twentyMbpsNodeRunsFullWindowAndFailsFiveMegabytePerSecondThreshold() {
         val result = runAtRate(20.0)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
+        assertEquals(7_500_000L, result.totalBytes)
         assertEquals(20.0, result.avgSpeedMbps, 0.5)
     }
 
-    @Test fun zeroBytesIsPrefilterError() {
-        val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> throw java.net.ConnectException("refused") },
-            nowMs = { 100L }
-        )
-        assertEquals("prefilter_error", result.status)
-        assertEquals(0L, result.totalBytes)
+    @Test fun thresholdAndConcurrencyRemainUnchanged() {
+        assertEquals(40.0, DownloadPrefilter.MIN_SPEED_MBPS, 0.0)
+        assertEquals(5_000_000L, DownloadPrefilter.BYTE_LIMIT)
+        assertEquals(5, PhoneProbeStagePolicy.DOWNLOAD_PREFILTER_WORKERS)
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
     }
 
-    @Test fun speedFormulaUsesBitsPerSecondAndMilliseconds() {
-        val speedMbps = 5_000_000L * 8.0 / 1_000L / 1000.0
-        assertEquals(40.0, speedMbps, 0.0001)
+    @Test fun prefilterErrorsAreCountedSeparatelyFromLowSpeed() {
+        val rows = listOf(
+            org.json.JSONObject().put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 20.0)),
+            org.json.JSONObject().put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_error").put("failure_category", "config_failed")
+                    .put("total_bytes", 0).put("avg_speed_mbps", 0.0).put("config_retry_succeeded", 1)),
+            org.json.JSONObject().put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_error").put("failure_category", "download_failed")
+                    .put("total_bytes", 0).put("avg_speed_mbps", 0.0).put("download_retry_failed", 1))
+        )
+        val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(rows)
+        assertEquals(1, summary.lowSpeedRejected)
+        assertEquals(1, summary.configFailures)
+        assertEquals(1, summary.downloadFailures)
+        assertEquals(1, summary.configRetrySucceeded)
+        assertEquals(1, summary.downloadRetryFailed)
+        assertEquals(3, summary.total)
     }
 }

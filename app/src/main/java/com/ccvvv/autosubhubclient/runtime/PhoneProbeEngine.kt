@@ -958,6 +958,16 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("minimum_early_stop_elapsed_ms", DownloadPrefilter.MIN_EARLY_STOP_ELAPSED_MS)
                                 .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
                                 .put("request_round_count", measured.requestCount)
+                                .put("failure_category", measured.failureCategory ?: JSONObject.NULL)
+                                .put("config_connect_timeout_ms", DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
+                                .put("config_read_timeout_ms", DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
+                                .put("config_elapsed_ms", measured.configElapsedMs)
+                                .put("config_attempt_count", measured.configStats.attempts)
+                                .put("config_retry_succeeded", measured.configStats.retrySucceeded)
+                                .put("config_retry_failed", measured.configStats.retryFailed)
+                                .put("download_attempt_count", measured.downloadStats.attempts)
+                                .put("download_retry_succeeded", measured.downloadStats.retrySucceeded)
+                                .put("download_retry_failed", measured.downloadStats.retryFailed)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                                 .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
@@ -983,9 +993,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val resultLabel = when (measured.status) {
                                 "prefilter_passed" -> "通过"
                                 "prefilter_failed" -> "低速淘汰"
-                                else -> "连接失败"
+                                else -> if (measured.failureCategory == "config_failed") "配置失败" else "下载失败"
                             }
-                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
+                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 配置耗时=${measured.configElapsedMs}ms | 下载用时=${measured.elapsedMs}ms | 结果=$resultLabel | 配置重试成功/失败=${measured.configStats.retrySucceeded}/${measured.configStats.retryFailed} | 下载重试成功/失败=${measured.downloadStats.retrySucceeded}/${measured.downloadStats.retryFailed}")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
