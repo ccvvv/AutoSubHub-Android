@@ -44,7 +44,8 @@ internal object DownloadPrefilter {
         val error: String? = null,
         val failureCategory: String? = null,
         val configStats: RetryStats = RetryStats(),
-        val downloadStats: RetryStats = RetryStats()
+        val downloadStats: RetryStats = RetryStats(),
+        val configElapsedMs: Long = 0L
     )
 
     internal class HttpStatusException(val statusCode: Int) :
@@ -226,6 +227,7 @@ internal object DownloadPrefilter {
         proxy: Proxy,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     ): Result {
+        val configStarted = nowMs()
         val configResult = try {
             withOneRetry(operation = { resolveDownloadUrlOnce(proxy, CONFIG_CONNECT_TIMEOUT_MS, CONFIG_READ_TIMEOUT_MS) })
         } catch (failure: Exception) {
@@ -237,12 +239,13 @@ internal object DownloadPrefilter {
             val exhausted = failure as? RetryExhaustedException
             val stats = exhausted?.stats ?: RetryStats(attempts = 1)
             return Result(
-                status = "prefilter_error", totalBytes = 0L, elapsedMs = 0L,
+                status = "prefilter_error", totalBytes = 0L, elapsedMs = (nowMs() - configStarted).coerceAtLeast(0L),
                 avgSpeedMbps = 0.0, requestCount = 0,
                 error = (exhausted?.lastFailure ?: failure).let {
                     it.javaClass.simpleName + ": " + it.message.orEmpty().take(400)
                 },
-                failureCategory = "config_failed", configStats = stats
+                failureCategory = "config_failed", configStats = stats,
+                configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L)
             )
         }
         val target = configResult.first
@@ -250,7 +253,8 @@ internal object DownloadPrefilter {
             val deadline = nowMs() + remainingMs
             downloadOnce(target, proxy, deadline, remainingBytes, nowMs)
         }, nowMs = nowMs)
-        return measured.copy(configStats = configResult.second)
+        return measured.copy(configStats = configResult.second,
+            configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L))
     }
 
     private fun downloadOnce(
