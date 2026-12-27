@@ -281,11 +281,10 @@ class SingBoxCoreManager(
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             val samples = ArrayList<Double>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
-            val downloadRpmObservations = ArrayList<Pair<Long, Int>>()
+            val downloadRpmObservations = ArrayList<NetworkQualitySamplingPolicy.RpmObservation>()
             fun finalDownloadRpm(): Int {
                 val windowEnd = sampleTimes.lastOrNull() ?: System.nanoTime()
-                val windowStart = windowEnd - 2_000_000_000L
-                return downloadRpmObservations.lastOrNull { it.first in windowStart..windowEnd }?.second ?: 0
+                return NetworkQualitySamplingPolicy.lastRpmInWindow(downloadRpmObservations, windowEnd)
             }
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
@@ -454,7 +453,9 @@ class SingBoxCoreManager(
                         val bps = parseProgressBitrate(match.groupValues[1], match.groupValues[2])
                         val rpm = match.groupValues[3].toIntOrNull() ?: 0
                         val at = System.nanoTime()
-                        if (downloadPhaseAt > 0L) downloadRpmObservations.add(at to rpm)
+                        if (downloadPhaseAt > 0L) downloadRpmObservations.add(
+                            NetworkQualitySamplingPolicy.RpmObservation(at, rpm)
+                        )
                         onProgress("下载观测：${String.format(java.util.Locale.US, "%.3f", bps / 8.0 / 1024.0 / 1024.0)} MB/s；RPM=$rpm")
                         val confirmation = downloadConfirmation?.onSample(
                             speedBps = bps,
