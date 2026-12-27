@@ -295,7 +295,8 @@ object PhoneProbeStagePolicy {
         val combined = "$state $type $detail".lowercase()
         return when {
             state == "passed" || state == "yes" -> "passed"
-            state in setOf("service_restricted", "http_rejected", "no") -> "unlock_failed"
+            state in setOf("service_restricted", "http_rejected", "no") ||
+                Regex("""http\\s+[45]\\d{2}""").containsMatchIn(combined) -> "unlock_failed"
             listOf("too many open files", "too many connections", "connection limit",
                 "max connections", "emfile", "enfile", "连接数过多", "连接数量过多")
                 .any { combined.contains(it) } -> "connection_limit"
@@ -303,8 +304,10 @@ object PhoneProbeStagePolicy {
                 combined.contains("timed out") || combined.contains("timeout") -> "timeout"
             state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error", "tls_failed") ||
                 type.contains("ConnectException", true) || type.contains("SocketException", true) ||
-                combined.contains("connection reset") || combined.contains("connection refused") ||
-                combined.contains("broken pipe") -> "connection_error"
+                combined.contains("socketexception") || combined.contains("unknownhostexception") ||
+                combined.contains("sslException".lowercase()) || combined.contains("handshake") ||
+                combined.contains("no such host") || combined.contains("connection reset") ||
+                combined.contains("connection refused") || combined.contains("broken pipe") -> "connection_error"
             state in setOf("test_error", "failed", "error", "unknown") -> "test_error"
             else -> "unlock_failed"
         }
