@@ -4,11 +4,65 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CancellationException
 
 class DownloadPrefilterTest {
+    @get:Rule val testLog = object : TestWatcher() {
+        override fun starting(description: Description) {
+            println("PREFILTER TEST START: ${description.methodName}")
+        }
+        override fun succeeded(description: Description) {
+            println("PREFILTER TEST PASSED: ${description.methodName}")
+        }
+        override fun failed(e: Throwable, description: Description) {
+            println("PREFILTER TEST FAILED: ${description.methodName}: $e")
+            e.printStackTrace()
+        }
+        override fun skipped(e: org.junit.AssumptionViolatedException, description: Description) {
+            println("PREFILTER TEST SKIPPED: ${description.methodName}: $e")
+        }
+        override fun finished(description: Description) {
+            println("PREFILTER TEST END: ${description.methodName}")
+        }
+    }
+
+    private fun logResult(scenario: String, result: DownloadPrefilter.Result) {
+        println("PREFILTER $scenario: status=${result.status}, bytes=${result.totalBytes}, " +
+            "elapsedMs=${result.elapsedMs}, speedMbps=${result.avgSpeedMbps}, " +
+            "configAttempts=${result.configStats.attempts}, " +
+            "downloadAttempts=${result.downloadStats.attempts}, " +
+            "downloadRetrySucceeded=${result.downloadStats.retrySucceeded}, " +
+            "downloadRetryFailed=${result.downloadStats.retryFailed}, " +
+            "category=${result.failureCategory}, error=${result.error}")
+    }
+
+    @Test fun socketClosedAfterFirstChunkIsReportedAsDownloadError() {
+        var now = 0L
+        var calls = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { _, bytes ->
+                calls++
+                if (calls % 2 == 0) throw SocketException("Socket closed")
+                now += 1_500L
+                bytes
+            },
+            nowMs = { now },
+            sleep = { now += it }
+        )
+        logResult("second chunk closed; calls=$calls", result)
+        assertEquals(4, calls)
+        assertEquals("prefilter_error", result.status)
+        assertEquals("download_failed", result.failureCategory)
+        assertEquals(2, result.downloadStats.attempts)
+        assertEquals(1, result.downloadStats.retryFailed)
+        assertEquals(0L, result.totalBytes)
+    }
+
     private fun runAtRate(mbps: Double): DownloadPrefilter.Result {
         var now = 0L
         return DownloadPrefilter.measure(
@@ -178,6 +232,7 @@ class DownloadPrefilterTest {
 
     @Test fun fortyMbpsNodePassesAtFiveMegabytesAndOneSecond() {
         val result = runAtRate(40.0)
+        logResult("40 Mbps boundary", result)
         logResult("forty_mbps_threshold_pass", result)
         assertEquals("prefilter_passed", result.status)
         assertEquals(5_000_000L, result.totalBytes)
@@ -188,6 +243,7 @@ class DownloadPrefilterTest {
 
     @Test fun thirtyEightMbpsNodeRunsFullWindowAndFailsBySpeed() {
         val result = runAtRate(38.0)
+        logResult("38 Mbps low speed", result)
         logResult("thirty_eight_mbps_threshold_fail", result)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
