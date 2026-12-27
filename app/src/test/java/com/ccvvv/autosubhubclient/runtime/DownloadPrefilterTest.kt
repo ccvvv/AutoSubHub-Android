@@ -9,51 +9,87 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class DownloadPrefilterTest {
-    @Test fun onePointFiveMbpsOverThreeSecondsPasses() {
+    @Test fun tenMbpsNodeStopsAtOneMillionBytesInAboutEightHundredMs() {
         var now = 0L
         val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> now += 3_000L; 560_000L },
+            fetch = { _, remaining -> now += 800L; remaining },
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(1.493, result.avgSpeedMbps, 0.01)
+        assertEquals(1_000_000L, result.totalBytes)
+        assertEquals(800L, result.elapsedMs)
+        assertEquals(10.0, result.avgSpeedMbps, 0.01)
     }
 
-    @Test fun halfMbpsOverThreeSecondsFails() {
+    @Test fun threePointFiveMbpsNodeStopsAtOneMillionBytesInAboutTwoPointThreeSeconds() {
         var now = 0L
         val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> now += 3_000L; 190_000L },
+            fetch = { _, remaining -> now += 2_286L; remaining },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(1_000_000L, result.totalBytes)
+        assertEquals(2_286L, result.elapsedMs)
+        assertEquals(3.5, result.avgSpeedMbps, 0.01)
+    }
+
+    @Test fun threeMbpsBoundaryPassesAtOneMillionBytes() {
+        var now = 0L
+        val result = DownloadPrefilter.measure(
+            fetch = { _, remaining -> now += 2_666L; remaining },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(1_000_000L, result.totalBytes)
+        assertTrue(result.avgSpeedMbps >= 3.0)
+        assertTrue(result.avgSpeedMbps < 3.01)
+    }
+
+    @Test fun twoPointFiveMbpsNodeRunsFullThreeSecondWindowAndFails() {
+        var now = 0L
+        val result = DownloadPrefilter.measure(
+            fetch = { _, _ -> now += 3_000L; 937_500L },
             nowMs = { now }
         )
         assertEquals("prefilter_failed", result.status)
-        assertEquals(0.507, result.avgSpeedMbps, 0.01)
+        assertEquals(3_000L, result.elapsedMs)
+        assertEquals(937_500L, result.totalBytes)
+        assertEquals(2.5, result.avgSpeedMbps, 0.01)
     }
 
-    @Test fun oneMiBAtTwoSecondsUsesActualAverageSpeed() {
+    @Test fun halfMbpsNodeRunsFullThreeSecondWindowAndFails() {
         var now = 0L
         val result = DownloadPrefilter.measure(
-            fetch = { _, remaining ->
-                now += 2_000L
-                remaining
+            fetch = { _, _ -> now += 3_000L; 187_500L },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(3_000L, result.elapsedMs)
+        assertEquals(187_500L, result.totalBytes)
+        assertEquals(0.5, result.avgSpeedMbps, 0.01)
+    }
+
+    @Test fun belowThreeMbpsContinuesAfterOneMillionBytesUntilWindowEnds() {
+        var now = 0L
+        var calls = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { remainingMs, _ ->
+                calls++
+                if (calls == 1) {
+                    now += 2_760L
+                    DownloadPrefilter.BYTE_LIMIT
+                } else {
+                    now += remainingMs
+                    87_000L
+                }
             },
             nowMs = { now }
         )
-        assertEquals("prefilter_passed", result.status)
-        assertEquals(DownloadPrefilter.BYTE_LIMIT, result.totalBytes)
-        assertEquals(2_000L, result.elapsedMs)
-        assertEquals(4.194304, result.avgSpeedMbps, 0.001)
-    }
-
-    @Test fun twentyMbpsNodeReachesOneMiBInAboutFourHundredTwentyMilliseconds() {
-        var now = 0L
-        val result = DownloadPrefilter.measure(
-            fetch = { _, remaining -> now += 420L; remaining },
-            nowMs = { now }
-        )
-        assertEquals(DownloadPrefilter.BYTE_LIMIT, result.totalBytes)
-        assertEquals(420L, result.elapsedMs)
-        assertEquals("prefilter_passed", result.status)
-        assertEquals(19.97, result.avgSpeedMbps, 0.1)
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(3_000L, result.elapsedMs)
+        assertEquals(1_087_000L, result.totalBytes)
+        assertEquals(2.899, result.avgSpeedMbps, 0.01)
+        assertEquals(2, calls)
     }
 
     @Test fun connectionFailureWithZeroBytesIsError() {
@@ -65,36 +101,13 @@ class DownloadPrefilterTest {
         assertEquals(0L, result.totalBytes)
     }
 
-    @Test fun repeatedThirtyKilobyteResponsesAccumulateWithinOneWindow() {
-        var now = 0L
-        var calls = 0
-        val result = DownloadPrefilter.measure(
-            fetch = { remainingMs, _ ->
-                if (remainingMs < 157L) {
-                    now += remainingMs
-                    0L
-                } else {
-                    calls++
-                    now += 157L
-                    if (calls == 19) 20_000L else 30_000L
-                }
-            },
-            nowMs = { now }
-        )
-        assertEquals(19, calls)
-        assertEquals(560_000L, result.totalBytes)
-        assertEquals("prefilter_passed", result.status)
-        assertTrue(result.avgSpeedMbps >= 1.0)
-        assertTrue(result.elapsedMs <= 3_000L)
-    }
-
-    @Test fun tenConcurrentTenMbpsNodesMatchSerialBaselineWithinTenPercent() {
+    @Test fun tenKnownTenMbpsNodesAtTenConcurrencyMatchSerialWithinTenPercent() {
         fun runOne(): Double {
             val clock = AtomicLong(0L)
             return DownloadPrefilter.measure(
                 fetch = { _, remaining ->
                     val bytes = minOf(65_536L, remaining)
-                    clock.addAndGet(53L)
+                    clock.addAndGet(52L)
                     bytes
                 },
                 nowMs = { clock.get() }
