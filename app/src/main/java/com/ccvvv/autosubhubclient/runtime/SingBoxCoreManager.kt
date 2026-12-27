@@ -347,8 +347,8 @@ class SingBoxCoreManager(
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
-                    .put("download_rpm", lastDownloadRpm.coerceAtLeast(0))
-                    .put("download_rpm_final", lastDownloadRpm.coerceAtLeast(0))
+                    .put("download_rpm", lastDownloadRpm)
+                    .put("download_rpm_final", lastDownloadRpm)
                     .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low"))
             }
 
