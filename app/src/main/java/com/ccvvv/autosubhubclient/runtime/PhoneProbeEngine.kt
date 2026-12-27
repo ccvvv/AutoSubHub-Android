@@ -1,5 +1,7 @@
 package com.ccvvv.autosubhubclient.runtime
 
+import com.ccvvv.autosubhubclient.UploadDiagnostics
+
 import com.ccvvv.autosubhubclient.backend.CandidateSubscriptionBundle
 import com.ccvvv.autosubhubclient.backend.NodeIdentity
 import org.json.JSONArray
@@ -461,9 +463,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val taskDir = File(filesDir, "receipts/$task")
                 check(taskDir.mkdirs() || taskDir.isDirectory) { "无法创建最终回执目录" }
                 val receiptFile = File(taskDir, "receipt.json")
-                atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
-                atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
-                atomicCopy(bundle.manifestFile, File(taskDir, "receipt.manifest.json"))
+                val receiptBuildStartedAt = System.nanoTime()
+                UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=$tested total=${bundle.candidateCount}")
+                try {
+                    atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
+                    atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
+                    atomicCopy(bundle.manifestFile, File(taskDir, "receipt.manifest.json"))
+                } finally {
+                    UploadDiagnostics.log(
+                        filesDir, "RECEIPT_BUILD_END",
+                        "task_id=$task receipt_bytes=${receiptFile.length()} elapsed_ms=${(System.nanoTime() - receiptBuildStartedAt) / 1_000_000L}"
+                    )
+                }
                 onProgress("全部批次完成：$tested/${bundle.candidateCount}；回执已生成")
                 checkpointRoot.deleteRecursively()
                 return Outcome(task, receiptFile, tested, bundle.candidateCount, passed, "completed")
@@ -1097,9 +1108,18 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             val taskDir = File(filesDir, "receipts/$task")
             check(taskDir.mkdirs()) { "无法创建回执目录" }
             val receiptFile = File(taskDir, "receipt.json")
-            atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
-            atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
-            atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
+            val receiptBuildStartedAt = System.nanoTime()
+            UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=${ordered.size} total=${names.size}")
+            try {
+                atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
+                atomicWrite(File(taskDir, "receipt.candidate.yaml"), candidateBytes)
+                atomicWrite(File(taskDir, "receipt.manifest.json"), bundle.manifestFile.readBytes())
+            } finally {
+                UploadDiagnostics.log(
+                    filesDir, "RECEIPT_BUILD_END",
+                    "task_id=$task receipt_bytes=${receiptFile.length()} elapsed_ms=${(System.nanoTime() - receiptBuildStartedAt) / 1_000_000L}"
+                )
+            }
             onProgress("本地回执已生成：" + receiptFile.absolutePath)
             return Outcome(task, receiptFile, ordered.size, names.size, passedCount,
                 if (ordered.size == names.size) "completed" else "partial")
