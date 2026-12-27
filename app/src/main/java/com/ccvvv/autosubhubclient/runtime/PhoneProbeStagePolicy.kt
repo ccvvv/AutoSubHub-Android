@@ -131,11 +131,16 @@ object PhoneProbeStagePolicy {
             "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
         } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
-        val comparison = if (downloadBps < referenceThresholdBps) {
-            "下载 $downloadMbps Mbps < 参考阈值 $thresholdMbps Mbps"
+        val comparisonBps = if (steadyBps > 0L) steadyBps else downloadBps
+        val comparisonMbps = String.format(java.util.Locale.US, "%.2f", comparisonBps / 1_000_000.0)
+        val comparison = if (comparisonBps < referenceThresholdBps) {
+            "稳态下载 $comparisonMbps Mbps < 参考阈值 $thresholdMbps Mbps"
         } else {
-            "下载 $downloadMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
+            "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
+        val lowSpeedPassNote = if (downloadBps in 1 until 3_000_000L && comparisonBps < referenceThresholdBps) {
+            "；整窗均值低于 3 Mbps，标记为低速通过，便于后续过滤"
+        } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
         val variationStatus = result.optString("download_variation_status")
         val variationSummary = when {
@@ -157,14 +162,22 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
+        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
-        if (result.optLong("download_capacity_bps", 0L) <= 0L) return Gate.FAILED
+        val meanBps = result.optLong("download_capacity_mean_bps",
+            result.optLong("download_capacity_bps", 0L))
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+        if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
         if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
+        // Prefer the last-two-second steady throughput. Preserve very-low mean
+        // measurements as a labeled pass so users can filter them downstream.
+        val speedPassed = steadyBps >= 5_000_000L ||
+            (meanBps in 1 until 3_000_000L)
+        if (!speedPassed) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
