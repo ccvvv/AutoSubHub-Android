@@ -26,6 +26,21 @@ class DownloadPrefilterTest {
         )
     }
 
+    private fun logResult(caseName: String, result: DownloadPrefilter.Result) {
+        println(
+            "PREFILTER_CASE=$caseName status=${result.status} " +
+                "bytes=${result.totalBytes} elapsedMs=${result.elapsedMs} " +
+                "speedMbps=${result.avgSpeedMbps} failureCategory=${result.failureCategory ?: "none"} " +
+                "configAttempts=${result.configStats.attempts} " +
+                "configRetrySucceeded=${result.configStats.retrySucceeded} " +
+                "configRetryFailed=${result.configStats.retryFailed} " +
+                "downloadAttempts=${result.downloadStats.attempts} " +
+                "downloadRetrySucceeded=${result.downloadStats.retrySucceeded} " +
+                "downloadRetryFailed=${result.downloadStats.retryFailed} " +
+                "requestCount=${result.requestCount} error=${result.error ?: "none"}"
+        )
+    }
+
     @Test fun configTimeoutsAreIndependentAndNotCappedByThreeSecondWindow() {
         assertTrue(DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
         assertTrue(DownloadPrefilter.CONFIG_READ_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
@@ -43,6 +58,7 @@ class DownloadPrefilterTest {
             },
             sleep = {}
         )
+        println("PREFILTER_CONFIG_RETRY attempts=${stats.attempts} retrySucceeded=${stats.retrySucceeded} retryFailed=${stats.retryFailed}")
         assertEquals("config-url", value)
         assertEquals(2, calls)
         assertEquals(2, stats.attempts)
@@ -60,6 +76,7 @@ class DownloadPrefilterTest {
             throw AssertionError("expected retry failure")
         } catch (failure: DownloadPrefilter.RetryExhaustedException) {
             assertEquals(2, calls)
+            println("PREFILTER_CONFIG_RETRY_FAILURE attempts=${failure.stats.attempts} retryFailed=${failure.stats.retryFailed} cause=${failure.lastFailure}")
             assertEquals(1, failure.stats.retryFailed)
         }
     }
@@ -86,6 +103,7 @@ class DownloadPrefilterTest {
             nowMs = { now },
             sleep = { now += it }
         )
+        logResult("socket_closed_then_pass", result)
         assertEquals("prefilter_passed", result.status)
         assertEquals(2, calls)
         assertEquals(1, result.downloadStats.retrySucceeded)
@@ -110,6 +128,8 @@ class DownloadPrefilterTest {
             nowMs = { now },
             sleep = { now += it }
         )
+        logResult("retry_fresh_three_second_window", result)
+        println("PREFILTER_RETRY_WINDOWS suppliedMs=${suppliedWindows}")
         assertEquals("prefilter_passed", result.status)
         assertEquals(listOf(3_000L, 3_000L), suppliedWindows)
         assertEquals(5_000_000L, result.totalBytes)
@@ -134,6 +154,7 @@ class DownloadPrefilterTest {
             nowMs = { now },
             sleep = { now += it }
         )
+        logResult("completed_low_speed_not_retried", result)
         assertEquals("prefilter_failed", result.status)
         assertEquals(1, result.downloadStats.attempts)
         assertEquals(0, result.downloadStats.retrySucceeded)
@@ -148,6 +169,7 @@ class DownloadPrefilterTest {
             nowMs = { 100L },
             sleep = {}
         )
+        logResult("repeated_socket_closed_is_error", result)
         assertEquals("prefilter_error", result.status)
         assertEquals("download_failed", result.failureCategory)
         assertEquals(2, calls)
@@ -156,6 +178,7 @@ class DownloadPrefilterTest {
 
     @Test fun fortyMbpsNodePassesAtFiveMegabytesAndOneSecond() {
         val result = runAtRate(40.0)
+        logResult("forty_mbps_threshold_pass", result)
         assertEquals("prefilter_passed", result.status)
         assertEquals(5_000_000L, result.totalBytes)
         assertTrue(result.elapsedMs >= 1_000L)
@@ -165,6 +188,7 @@ class DownloadPrefilterTest {
 
     @Test fun thirtyEightMbpsNodeRunsFullWindowAndFailsBySpeed() {
         val result = runAtRate(38.0)
+        logResult("thirty_eight_mbps_threshold_fail", result)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
         assertEquals(14_246_500L, result.totalBytes)
@@ -174,6 +198,7 @@ class DownloadPrefilterTest {
 
     @Test fun eightyMbpsNodeContinuesChunksToHonorOneSecondMinimum() {
         val result = runAtRate(80.0)
+        logResult("eighty_mbps_multi_chunk", result)
         assertEquals("prefilter_passed", result.status)
         assertEquals(10_000_000L, result.totalBytes)
         assertTrue(result.elapsedMs >= 1_000L)
@@ -182,6 +207,7 @@ class DownloadPrefilterTest {
 
     @Test fun twentyMbpsNodeRunsFullWindowAndFailsFiveMegabytePerSecondThreshold() {
         val result = runAtRate(20.0)
+        logResult("twenty_mbps_threshold_fail", result)
         assertEquals("prefilter_failed", result.status)
         assertEquals(3_000L, result.elapsedMs)
         assertEquals(7_500_000L, result.totalBytes)
