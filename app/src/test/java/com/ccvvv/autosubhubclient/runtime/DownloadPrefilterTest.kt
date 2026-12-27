@@ -112,26 +112,28 @@ class DownloadPrefilterTest {
         assertEquals(40.0, result.avgSpeedMbps, 0.5)
     }
 
-    @Test fun thirtyEightMbpsNodeFailsWithoutBeingMisclassifiedAsTransportError() {
+    @Test fun thirtyEightMbpsNodeRunsFullWindowAndFailsBySpeed() {
         val result = runAtRate(38.0)
         assertEquals("prefilter_failed", result.status)
-        assertEquals(5_000_000L, result.totalBytes)
+        assertEquals(3_000L, result.elapsedMs)
+        assertEquals(14_250_000L, result.totalBytes)
         assertEquals(38.0, result.avgSpeedMbps, 0.5)
         assertEquals(null, result.failureCategory)
     }
 
-    @Test fun eightyMbpsNodeHonorsOneSecondMinimumWithoutExceedingByteBudget() {
+    @Test fun eightyMbpsNodeContinuesChunksToHonorOneSecondMinimum() {
         val result = runAtRate(80.0)
         assertEquals("prefilter_passed", result.status)
-        assertEquals(5_000_000L, result.totalBytes)
+        assertEquals(10_000_000L, result.totalBytes)
         assertTrue(result.elapsedMs >= 1_000L)
-        assertEquals(40.0, result.avgSpeedMbps, 0.5)
+        assertEquals(80.0, result.avgSpeedMbps, 0.5)
     }
 
-    @Test fun twentyMbpsNodeFailsFiveMegabyteThreshold() {
+    @Test fun twentyMbpsNodeRunsFullWindowAndFailsFiveMegabytePerSecondThreshold() {
         val result = runAtRate(20.0)
         assertEquals("prefilter_failed", result.status)
-        assertEquals(5_000_000L, result.totalBytes)
+        assertEquals(3_000L, result.elapsedMs)
+        assertEquals(7_500_000L, result.totalBytes)
         assertEquals(20.0, result.avgSpeedMbps, 0.5)
     }
 
