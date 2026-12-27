@@ -21,6 +21,7 @@ import java.io.File
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import com.ccvvv.autosubhubclient.UploadDiagnostics
 import com.ccvvv.autosubhubclient.storage.LocalArtifactCleaner
 import com.ccvvv.autosubhubclient.storage.TaskStore
 import com.ccvvv.autosubhubclient.backend.BackendConfig
@@ -194,6 +195,22 @@ class MainActivity : Activity() {
             }
         }
         root.addView(runtimeLogScroll)
+        val uploadDiagnosticSummary = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
+            text = "上传闪退诊断（持久化）\\n" + UploadDiagnostics.readRecentSummary(filesDir)
+        }
+        root.addView(uploadDiagnosticSummary)
+        root.addView(Button(this).apply {
+            text = "刷新上传诊断摘要"
+            setOnClickListener {
+                uploadDiagnosticSummary.text =
+                    "上传闪退诊断（持久化）\\n" + UploadDiagnostics.readRecentSummary(filesDir)
+            }
+        })
+        UploadDiagnostics.log(filesDir, "MAIN_ACTIVITY_ON_CREATE")
         var expandedLogView: TextView? = null
         var expandedLogScroll: ScrollView? = null
         var expandedLogLineCount = 0
@@ -1172,6 +1189,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 4108 && resultCode == RESULT_OK) {
+            UploadDiagnostics.logCallsite(filesDir, "CALLBACK_TO_MAIN")
             data?.getStringExtra("receipt_upload_log")?.takeIf { it.isNotBlank() }?.let {
                 runtimeLogAppender?.invoke(it.trimEnd())
             }
