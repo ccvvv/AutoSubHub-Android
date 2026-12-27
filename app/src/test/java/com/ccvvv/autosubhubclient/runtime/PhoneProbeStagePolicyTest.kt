@@ -377,6 +377,13 @@ class PhoneProbeStagePolicyTest {
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
+    @Test fun stageConcurrencyRemainsIsolated() {
+        assertEquals(40, PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
+        assertEquals(5, PhoneProbeStagePolicy.DOWNLOAD_PREFILTER_WORKERS)
+        assertEquals(1, PhoneProbeStagePolicy.NETWORK_QUALITY_WORKERS)
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(100))
+    }
+
     @Test fun lightweightStagesUseFortyWorkersAndCanBeRolledBackCentrally() {
         assertEquals(40, PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
         assertEquals(40, PhoneProbeStagePolicy.streamingWorkers(200, 80))
