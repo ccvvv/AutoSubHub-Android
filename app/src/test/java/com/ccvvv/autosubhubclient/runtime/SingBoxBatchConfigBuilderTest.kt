@@ -56,6 +56,18 @@ class SingBoxBatchConfigBuilderTest {
         output.writeText(smokeConfig.toString(2))
     }
 
+    @Test fun supportsFortyParallelSelectorsWithoutChangingNodeOutboundCount() {
+        val built = SingBoxBatchConfigBuilder.build(
+            listOf(node("one", 443), node("two", 8443)),
+            PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS, 19090, 21000, "api-secret"
+        )
+        assertEquals(40, built.selectorTags.size)
+        assertEquals(40, built.inboundPorts.size)
+        assertEquals(40, built.config!!.getJSONArray("inbounds").length())
+        assertEquals(42, built.config.getJSONArray("outbounds").length())
+        assertEquals(40, built.config.getJSONObject("route").getJSONArray("rules").length())
+    }
+
     @Test fun unsupportedNodeIsReportedWithoutDiscardingSupportedNodes() {
         val bad = node("bad", 443).toMutableMap()
         bad["type"] = "snell"
