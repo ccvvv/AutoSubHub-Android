@@ -220,7 +220,7 @@ class GitHubReadOnlyTransport(
         val root = "https://raw.githubusercontent.com/$owner/$repository/${config.dataBranch}/receipts"
         val processed = requestOptional("$root/processed/$digest.json", GITHUB_RAW)
         val pending = requestOptional("https://raw.githubusercontent.com/$owner/$repository/$RECEIPT_BRANCH/receipts/latest.json", GITHUB_RAW)
-        return ReceiptStatusVerifier.verify(receiptFile, pending, processed)
+        return ReceiptStatusVerifier.verify(receiptFile, pending, processed, digest)
     }
 
     private fun requestOptional(url: String, accept: String): ByteArray? = try {
