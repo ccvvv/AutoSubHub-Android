@@ -148,10 +148,11 @@ object PhoneProbeStagePolicy {
             "；低于 5 MB/s（40 Mbps）门槛，低速失败"
         } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
+        val variationKnown = variationPct.isFinite() && result.optString("download_variation_status") != "insufficient"
         val variationSummary = when {
-            variationPct.isFinite() && variationPct > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT ->
+            variationKnown && variationPct > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT ->
                 "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；超过20%）"
-            variationPct.isFinite() ->
+            variationKnown ->
                 "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（不超过20%）"
             else -> "稳态波动率样本不足，暂不评级"
         }
@@ -186,13 +187,14 @@ object PhoneProbeStagePolicy {
         val rpm = result.optInt("download_rpm_final", result.optInt("download_rpm", -1))
         val latency = result.optLong("idle_latency_ms", 0L)
         val variation = result.optDouble("download_variation_pct", Double.NaN)
-        val highVariation = variation.isFinite() &&
-            variation > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT
+        val variationKnown = variation.isFinite() && result.optString("download_variation_status") != "insufficient"
+        val highVariation = variationKnown && variation > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT
         val lowResponse = rpm == 0 || latency > NETWORK_QUALITY_MAX_IDLE_LATENCY_MS
         return when {
             highVariation && lowResponse -> "通过（高波动、低响应/高延迟）"
             highVariation -> "通过（高波动）"
             lowResponse -> "通过（低响应/高延迟）"
+            !variationKnown -> "通过（体验数据不足）"
             else -> "优质通过"
         }
     }
