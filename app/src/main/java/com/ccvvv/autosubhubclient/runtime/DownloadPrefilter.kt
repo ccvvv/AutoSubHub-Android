@@ -11,8 +11,8 @@ import java.util.concurrent.ThreadFactory
 /** Three-second, serial-request download gate. Network Quality itself is not changed. */
 internal object DownloadPrefilter {
     const val WINDOW_MS = 3_000L
-    const val BYTE_LIMIT = 1024L * 1024L
-    const val MIN_SPEED_MBPS = 5.0
+    const val BYTE_LIMIT = 1_000_000L
+    const val MIN_SPEED_MBPS = 3.0
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class Result(
@@ -24,7 +24,7 @@ internal object DownloadPrefilter {
         val error: String? = null
     )
 
-    /** Stop at 1 MiB only when average speed reaches 5 Mbps; otherwise use the full 3-second window. */
+    /** Stop at 1 MB once the measured average reaches 3 Mbps; slower nodes use the full window. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
@@ -38,8 +38,8 @@ internal object DownloadPrefilter {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
             if (remainingMs <= 0L) break
             val received = try {
-                // Each GET is capped at 1 MiB. If that first MiB is below the
-                // 5 Mbps gate, continue with another serial GET until 3 seconds.
+                // Each GET is capped at 1 MB. If the cumulative average is below 3 Mbps,
+                // continue serial GETs until the full three-second window expires.
                 fetch(remainingMs, BYTE_LIMIT)
             } catch (failure: Exception) {
                 error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
@@ -106,14 +106,12 @@ internal object DownloadPrefilter {
         proxy: Proxy,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     ): Result {
-        val started = nowMs()
-        var target: String? = null
+        // Resolve the CDN URL before starting the measurement clock so config latency
+        // cannot dilute the measured throughput. The three-second window is download-only.
+        val target = resolveDownloadUrl(proxy, WINDOW_MS)
         return measure(fetch = { remainingMs, remainingBytes ->
-            if (target == null) target = resolveDownloadUrl(proxy, remainingMs)
-            val deadline = started + WINDOW_MS
-            val currentRemaining = (deadline - nowMs()).coerceAtLeast(0L)
-            if (currentRemaining <= 0L) 0L
-            else downloadOnce(target!!, proxy, deadline, remainingBytes, nowMs)
+            val deadline = nowMs() + remainingMs
+            downloadOnce(target, proxy, deadline, remainingBytes, nowMs)
         }, nowMs = nowMs)
     }
 
