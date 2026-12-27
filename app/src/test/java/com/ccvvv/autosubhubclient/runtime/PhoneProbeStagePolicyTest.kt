@@ -170,6 +170,15 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
+    @Test fun connectionAndTimeoutErrorsHaveDistinctFailureReasons() {
+        assertEquals("dns_error", PhoneProbeStagePolicy.networkQualityFailureReason(
+            org.json.JSONObject().put("status", "dns_error")))
+        assertEquals("test_error", PhoneProbeStagePolicy.networkQualityFailureReason(
+            org.json.JSONObject().put("status", "test_error")))
+        assertEquals("timeout", PhoneProbeStagePolicy.networkQualityFailureReason(
+            org.json.JSONObject().put("status", "incomplete").put("early_stop_reason", "max_runtime_exceeded")))
+    }
+
     @Test fun networkQualityStageIsTheFinalPipelineGate() {
         val valid = org.json.JSONObject()
             .put("status", "measured").put("idle_latency_ms", 25)
