@@ -148,13 +148,12 @@ object PhoneProbeStagePolicy {
             "；低于 5 MB/s（40 Mbps）门槛，低速失败"
         } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
-        val variationStatus = result.optString("download_variation_status")
         val variationSummary = when {
-            variationStatus == "high" || (variationPct.isFinite() && variationPct > result.optDouble("download_variation_threshold_pct", 5.0)) ->
-                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；当前策略不因波动单独判失败）"
-            variationStatus == "normal" && variationPct.isFinite() ->
-                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（正常）"
-            else -> "下载波动率样本不足，暂不评级"
+            variationPct.isFinite() && variationPct > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT ->
+                "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；超过20%）"
+            variationPct.isFinite() ->
+                "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（不超过20%）"
+            else -> "稳态波动率样本不足，暂不评级"
         }
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
@@ -168,7 +167,34 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary（速度通过规则不因波动率单独改变）"
+        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary"
+    }
+
+    const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
+    const val NETWORK_QUALITY_MAX_IDLE_LATENCY_MS = 1200L
+
+    /** Experience labels are separate from the hard throughput/connection gate. */
+    fun networkQualityVerdict(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String {
+        if (result.optString("status") != "measured") return "不通过"
+        val meanBps = result.optLong("download_capacity_mean_bps",
+            result.optLong("download_capacity_bps", 0L))
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+            .takeIf { it > 0L } ?: meanBps
+        if (steadyBps < referenceThresholdBps || result.optLong("idle_latency_ms", 0L) <= 0L ||
+            result.optInt("download_rpm", -1) < 0) return "不通过"
+
+        val rpm = result.optInt("download_rpm", -1)
+        val latency = result.optLong("idle_latency_ms", 0L)
+        val variation = result.optDouble("download_variation_pct", Double.NaN)
+        val highVariation = variation.isFinite() &&
+            variation > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT
+        val lowResponse = rpm == 0 || latency > NETWORK_QUALITY_MAX_IDLE_LATENCY_MS
+        return when {
+            highVariation && lowResponse -> "通过（高波动、低响应/高延迟）"
+            highVariation -> "通过（高波动）"
+            lowResponse -> "通过（低响应/高延迟）"
+            else -> "优质通过"
+        }
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
