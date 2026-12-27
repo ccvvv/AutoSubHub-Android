@@ -84,7 +84,7 @@ class PhoneProbeStagePolicyTest {
     @Test fun networkQualityStageIsTheFinalPipelineGate() {
         val valid = org.json.JSONObject()
             .put("status", "measured").put("idle_latency_ms", 25)
-            .put("download_capacity_bps", 1_000_000).put("upload_capacity_bps", 500_000)
+            .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000).put("upload_capacity_bps", 500_000)
             .put("download_rpm", 100).put("upload_rpm", 80)
             .put("download_capacity_accuracy", "Medium").put("upload_capacity_accuracy", "Low")
             .put("download_rpm_accuracy", "High").put("upload_rpm_accuracy", "Medium")
@@ -99,7 +99,7 @@ class PhoneProbeStagePolicyTest {
         val result = org.json.JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", 25)
-            .put("download_capacity_bps", 22_000_000)
+            .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("upload_capacity_bps", 500_000)
             .put("download_rpm", 100)
             .put("upload_rpm", 80)
@@ -137,7 +137,7 @@ class PhoneProbeStagePolicyTest {
             .put("early_stop", true)
             .put("early_stop_reason", "download_throughput_stable")
             .put("idle_latency_ms", 28)
-            .put("download_capacity_bps", 12_000_000)
+            .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("download_rpm", 120)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
@@ -149,46 +149,46 @@ class PhoneProbeStagePolicyTest {
             .put("early_stop_reason", "upload_phase_detected_download_only")
             .put("skip_upload", true)
             .put("idle_latency_ms", 35)
-            .put("download_capacity_bps", 372_600)
+            .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("download_rpm", 0)
             .put("upload_capacity", "未执行（仅下载模式）")
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
-    @Test fun steadyThroughputAtFiveMbpsPassesEvenWhenWholeWindowMeanIsBelowFive() {
+    @Test fun steadyThroughputAtFortyMbpsPassesWhenWholeWindowMeanIsBelowForty() {
         val result = org.json.JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", 1258)
-            .put("download_capacity_bps", 4_650_000)
-            .put("download_capacity_mean_bps", 4_650_000)
-            .put("download_capacity_last_2s_bps", 6_850_000)
+            .put("download_capacity_bps", 38_000_000)
+            .put("download_capacity_mean_bps", 38_000_000)
+            .put("download_capacity_last_2s_bps", 40_000_000)
             .put("download_rpm", 0)
             .put("skip_upload", true)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
-        org.junit.Assert.assertTrue(reason.contains("稳态下载 6.85 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("稳态下载 40.00 Mbps"))
     }
 
-    @Test fun wholeWindowMeanBelowThreeMbpsRemainsAFilterableLowSpeedPass() {
+    @Test fun wholeWindowMeanBelowFortyMbpsFailsEvenWithSteadyMetricBelowThreshold() {
         val result = org.json.JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", 800)
-            .put("download_capacity_bps", 2_400_000)
-            .put("download_capacity_mean_bps", 2_400_000)
-            .put("download_capacity_last_2s_bps", 2_700_000)
+            .put("download_capacity_bps", 24_000_000)
+            .put("download_capacity_mean_bps", 24_000_000)
+            .put("download_capacity_last_2s_bps", 30_000_000)
             .put("download_rpm", 25)
             .put("skip_upload", true)
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
-        org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("低速通过"))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("低速失败"))
     }
 
     @Test fun steadyThroughputBetweenThreeAndFiveMbpsFailsWhenBelowThreshold() {
         val result = org.json.JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", 800)
-            .put("download_capacity_bps", 4_200_000)
-            .put("download_capacity_mean_bps", 4_200_000)
-            .put("download_capacity_last_2s_bps", 4_600_000)
+            .put("download_capacity_bps", 35_000_000)
+            .put("download_capacity_mean_bps", 35_000_000)
+            .put("download_capacity_last_2s_bps", 39_000_000)
             .put("download_rpm", 25)
             .put("skip_upload", true)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
@@ -210,7 +210,7 @@ class PhoneProbeStagePolicyTest {
             .put("early_stop_reason", "max_runtime_exceeded")
             .put("download_capacity_bps", 2_370_000)
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(incomplete)
-        org.junit.Assert.assertTrue(reason.contains("稳态下载 2.37 Mbps < 参考阈值 5.00 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("稳态下载 2.37 Mbps < 参考阈值 40.00 Mbps"))
         org.junit.Assert.assertTrue(reason.contains("20 秒硬超时"))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(incomplete))
     }
@@ -238,24 +238,24 @@ class PhoneProbeStagePolicyTest {
     @Test fun prefilterDistributionIncludesRejectedNodesAndExcludesOnlyZeroByteErrors() {
         val rows = listOf(
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 0.7)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 16.0)),
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("avg_speed_mbps", 1.0)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("avg_speed_mbps", 32.0)),
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("avg_speed_mbps", 3.0)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("avg_speed_mbps", 40.0)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("avg_speed_mbps", 5.0)),
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("avg_speed_mbps", 80.0)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 50).put("avg_speed_mbps", 10.0)),
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 50).put("avg_speed_mbps", 160.0)),
             org.json.JSONObject().put("status", "prefilter_error").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_error").put("total_bytes", 0).put("avg_speed_mbps", 0.0))
         )
         val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(rows)
-        assertEquals(1, summary.belowOne)
-        assertEquals(1, summary.oneToThree)
+        assertEquals(1, summary.belowThree)
         assertEquals(1, summary.threeToFive)
         assertEquals(1, summary.fiveToTen)
-        assertEquals(1, summary.tenOrMore)
+        assertEquals(1, summary.tenToTwenty)
+        assertEquals(1, summary.twentyOrMore)
         assertEquals(1, summary.noDataErrors)
         assertEquals(5, summary.classified)
         assertEquals(rows.size, summary.total)
@@ -263,11 +263,11 @@ class PhoneProbeStagePolicyTest {
         assertEquals(3, summary.lowSpeedRejected)
         assertEquals(1, summary.otherFailures)
         org.junit.Assert.assertTrue(summary.logLines("12:34:56").contains(
-            "[12:34:56] 预筛速度区间分布：<1 Mbps: 1 | 1-3 Mbps: 1 | 3-5 Mbps: 1 | 5-10 Mbps: 1 | >=10 Mbps: 1"))
+            "[12:34:56] 预筛速度区间分布（MB/s）：<3: 1 | 3-5: 1 | 5-10: 1 | 10-20: 1 | >=20: 1"))
     }
 
-    @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
-        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+    @Test fun downloadPrefilterConcurrencyIsFixedAtFive() {
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
         assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
