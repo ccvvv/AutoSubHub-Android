@@ -465,8 +465,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val receiptFile = File(taskDir, "receipt.json")
                 val receiptBuildStartedAt = System.nanoTime()
                 UploadDiagnostics.setUploadContext("RECEIPT_BUILD_START")
-                UploadDiagnostics.setUploadContext("RECEIPT_BUILD_START")
-            UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=$tested total=${bundle.candidateCount}")
+                UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=$tested total=${bundle.candidateCount}")
                 try {
                     atomicWriteReceiptFromBatches(receiptFile, receipt, batchFiles)
                     atomicCopy(bundle.candidateFile, File(taskDir, "receipt.candidate.yaml"))
@@ -1112,6 +1111,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             check(taskDir.mkdirs()) { "无法创建回执目录" }
             val receiptFile = File(taskDir, "receipt.json")
             val receiptBuildStartedAt = System.nanoTime()
+            UploadDiagnostics.setUploadContext("RECEIPT_BUILD_START")
             UploadDiagnostics.log(filesDir, "RECEIPT_BUILD_START", "task_id=$task tested=${ordered.size} total=${names.size}")
             try {
                 atomicWrite(receiptFile, (receipt.toString(2) + "\n").toByteArray(Charsets.UTF_8))
