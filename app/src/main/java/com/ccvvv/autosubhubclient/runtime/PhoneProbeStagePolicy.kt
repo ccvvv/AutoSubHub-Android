@@ -174,26 +174,30 @@ object PhoneProbeStagePolicy {
     const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
     const val NETWORK_QUALITY_MAX_IDLE_LATENCY_MS = 1200L
 
-    /** Experience labels are separate from the hard throughput/connection gate. */
+    /** RPM >= 50 is a hard acceptance condition, alongside steady download throughput. */
     fun networkQualityVerdict(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String {
-        if (result.optString("status") != "measured") return "不通过"
-        val meanBps = result.optLong("download_capacity_mean_bps",
-            result.optLong("download_capacity_bps", 0L))
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-            .takeIf { it > 0L } ?: meanBps
-        if (steadyBps < referenceThresholdBps || result.optLong("idle_latency_ms", 0L) <= 0L ||
-            result.optInt("download_rpm_final", result.optInt("download_rpm", -1)) < 0) return "不通过"
+        val status = result.optString("status", "unknown")
+        if (status != "measured") {
+            return when {
+                status == "dns_error" -> "不通过（连接错误：DNS）"
+                status == "test_error" || status == "error" -> "不通过（连接错误）"
+                result.optString("early_stop_reason").contains("timeout", true) ||
+                    result.optString("early_stop_reason").contains("exceeded", true) -> "不通过（超时错误）"
+                else -> "不通过（连接/测速错误：$status）"
+            }
+        }
+        val steadyBps = result.optLong("download_capacity_last_2s_bps",
+            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        if (steadyBps < referenceThresholdBps) return "不通过（速度不足）"
+        val rpm = result.optInt("download_rpm_final", 0)
+        if (rpm <= 0) return "不通过（rpm_zero）"
+        if (rpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM) return "不通过（low_rpm）"
 
-        val rpm = result.optInt("download_rpm_final", result.optInt("download_rpm", -1))
-        val latency = result.optLong("idle_latency_ms", 0L)
         val variation = result.optDouble("download_variation_pct", Double.NaN)
         val variationKnown = variation.isFinite() && result.optString("download_variation_status") != "insufficient"
         val highVariation = variationKnown && variation > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT
-        val lowResponse = rpm == 0 || latency > NETWORK_QUALITY_MAX_IDLE_LATENCY_MS
         return when {
-            highVariation && lowResponse -> "通过（高波动、低响应/高延迟）"
             highVariation -> "通过（高波动）"
-            lowResponse -> "通过（低响应/高延迟）"
             !variationKnown -> "通过（体验数据不足）"
             else -> "优质通过"
         }
@@ -201,19 +205,15 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
-        if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
-        val meanBps = result.optLong("download_capacity_mean_bps",
-            result.optLong("download_capacity_bps", 0L))
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
-        if (result.optInt("download_rpm_final", result.optInt("download_rpm", -1)) < 0) return Gate.FAILED
-        // Prefer the last-two-second steady throughput. Preserve very-low mean
-        // measurements as a labeled pass so users can filter them downstream.
-        // Older/parser-only results may not contain the two-second steady
-        // metric. Fall back to the whole-window mean only when steady data is absent.
-        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
-        val speedPassed = comparisonBps >= 40_000_000L
-        if (!speedPassed) return Gate.FAILED
+        val steadyBps = result.optLong("download_capacity_last_2s_bps",
+            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        if (steadyBps < 40_000_000L) return Gate.FAILED
+
+        // Only the final RPM captured in the download steady window is authoritative.
+        // Missing data is normalized to zero by the runtime and must never pass.
+        val finalRpm = result.optInt("download_rpm_final", 0)
+        if (finalRpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM) return Gate.FAILED
+
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
@@ -229,6 +229,32 @@ object PhoneProbeStagePolicy {
         if (accuracyKeys.any { result.optString(it) !in validAccuracy }) return Gate.FAILED
         return Gate.PASSED
     }
+
+    fun networkQualityFailureReason(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String? {
+        val status = result.optString("status", "unknown")
+        if (status != "measured") {
+            return when {
+                status == "dns_error" -> "dns_error"
+                status == "test_error" || status == "error" -> "test_error"
+                result.optString("early_stop_reason").contains("timeout", true) ||
+                    result.optString("early_stop_reason").contains("exceeded", true) -> "timeout"
+                else -> "connection_error"
+            }
+        }
+        val steadyBps = result.optLong("download_capacity_last_2s_bps",
+            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        if (steadyBps < referenceThresholdBps) return "low_speed"
+        val rpm = result.optInt("download_rpm_final", 0)
+        return when {
+            rpm <= 0 -> "rpm_zero"
+            rpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM -> "low_rpm"
+            else -> null
+        }
+    }
+
+    const val NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM = 50
+    const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
+    const val NETWORK_QUALITY_MAX_IDLE_LATENCY_MS = 1200L
 
     /** Classifies only explicit endpoint-connect failures as definitive node failures. */
     fun classifyTcpFailure(errorType: String?, message: String?): String {
