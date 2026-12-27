@@ -124,7 +124,9 @@ object PhoneProbeStagePolicy {
         val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
         val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+        val steadyBps = if (result.has("download_capacity_last_2s_bps")) {
+            result.optLong("download_capacity_last_2s_bps", 0L)
+        } else meanBps
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
         val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
         val measuredSummary = if (peakBps > 0L || steadyBps > 0L) {
