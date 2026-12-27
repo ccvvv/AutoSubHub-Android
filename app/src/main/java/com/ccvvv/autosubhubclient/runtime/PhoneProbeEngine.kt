@@ -904,7 +904,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 passedCount.incrementAndGet()
                             } else {
                                 row.put("status", measured.status).put("failure_stage", "download_prefilter")
-                                failedCount.incrementAndGet()
+                                if (measured.status == "prefilter_failed") failedCount.incrementAndGet()
                                 onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
                             }
                         }
