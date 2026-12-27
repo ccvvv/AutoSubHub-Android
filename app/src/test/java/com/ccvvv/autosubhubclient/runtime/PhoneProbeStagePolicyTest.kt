@@ -194,9 +194,10 @@ class PhoneProbeStagePolicyTest {
             PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
-    @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
-        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
-        assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+    @Test fun downloadPrefilterConcurrencyIsFixedAtFive() {
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+        assertEquals(3, PhoneProbeStagePolicy.downloadPrefilterWorkers(3))
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
