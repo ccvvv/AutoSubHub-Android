@@ -586,7 +586,6 @@ class SingBoxCoreManager(
             val variationStatus = if (variationSamples.size < 2) "insufficient"
                 else if (variationPct > PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT) "high" else "normal"
             return attachDownloadMetrics(parsedResult)
-                .put("download_rpm_final", parsedResult.optInt("download_rpm", -1))
                 .put("download_variation_pct", variationPct)
                 .put("download_variation_status", variationStatus)
                 .put("download_variation_threshold_pct", PhoneProbeStagePolicy.NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT)
