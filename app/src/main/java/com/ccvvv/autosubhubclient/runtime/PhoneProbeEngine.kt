@@ -1014,11 +1014,28 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         row.put("status", if (dnsError) "dns_error" else if (passed) "passed" else "failed")
                         if (!passed) row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
 
-                        val downloadMBps = probeResult.optLong("download_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
+                            probeResult.optLong("download_capacity_bps", 0L))
+                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
+                            .takeIf { it > 0L } ?: meanDownloadBps
+                        val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
+                        val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val verdict = if (passed && probeResult.optString("download_variation_status") == "high") "通过（高波动）" else if (passed) "通过" else "未通过"
+                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
+                            meanDownloadBps in 1 until 3_000_000L
+                        val highVariation = probeResult.optString("download_variation_status") == "high"
+                        val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
+                            probeResult.optInt("download_rpm", -1) == 0
+                        val verdictTags = buildList {
+                            if (meanLowSpeedPass) add("低速通过")
+                            if (highVariation) add("高波动")
+                            if (highLatencyOrLowResponse) add("高延迟/低响应")
+                        }
+                        val verdict = if (passed) {
+                            if (verdictTags.isEmpty()) "通过" else "通过（${verdictTags.joinToString("、")}）"
+                        } else "未通过"
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
@@ -1038,7 +1055,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
-                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（${probeResult.optString("download_capacity")}；精度 ${probeResult.optString("download_capacity_accuracy")}）\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
