@@ -283,7 +283,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_rpm_final", 25)
             .put("skip_upload", true)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
-        org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("低速失败"))
+        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("失败原因：low_speed"))
     }
 
     @Test fun steadyThroughputBetweenThreeAndFiveMbpsFailsWhenBelowThreshold() {
