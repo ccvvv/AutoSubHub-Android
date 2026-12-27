@@ -2,14 +2,16 @@ package com.ccvvv.autosubhubclient
 
 import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.os.Build
 import android.os.Debug
 import android.os.Process
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.io.BufferedWriter
+import java.io.OutputStreamWriter
 import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -115,7 +117,7 @@ object UploadDiagnostics {
                 log(
                     app.filesDir, "PROCESS_EXIT_HISTORY",
                     "index=$index reason=$reason reason_code=${info.reason} " +
-                        "timestamp_ms=${info.timestamp} description=${safe(info.description)} " +
+                        "timestamp_ms=${info.timestamp} description=${safe(info.description.orEmpty())} " +
                         if (trace.isBlank()) "" else "trace=${safe(trace)}"
                 )
             }
@@ -132,24 +134,33 @@ object UploadDiagnostics {
             val runtime = Runtime.getRuntime()
             val memory = Debug.MemoryInfo()
             Debug.getMemoryInfo(memory)
-            val stack = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
-            val body = buildString {
-                append("time=").append(timestamp()).append('\n')
-                append("thread=").append(thread.name).append('\n')
-                append("exception_type=").append(error.javaClass.name).append('\n')
-                append("upload_stage=").append(currentStage).append('\n')
-                append("zip_bytes=").append(currentZipBytes).append('\n')
-                append("java_heap_max_bytes=").append(runtime.maxMemory()).append('\n')
-                append("java_heap_total_bytes=").append(runtime.totalMemory()).append('\n')
-                append("java_heap_free_bytes=").append(runtime.freeMemory()).append('\n')
-                append("native_heap_allocated_bytes=").append(Debug.getNativeHeapAllocatedSize()).append('\n')
-                append("native_heap_size_bytes=").append(Debug.getNativeHeapSize()).append('\n')
-                append("native_heap_free_bytes=").append(Debug.getNativeHeapFreeSize()).append('\n')
-                append("pss_kb=").append(memory.totalPss).append("\n\n")
-                append(stack)
+            runCatching {
+                FileOutputStream(file, true).use { stream ->
+                    val writer = PrintWriter(BufferedWriter(OutputStreamWriter(stream, Charsets.UTF_8)))
+                    writer.println("time=${timestamp()}")
+                    writer.println("thread=${thread.name}")
+                    writer.println("exception_type=${error.javaClass.name}")
+                    writer.println("upload_stage=${currentStage}")
+                    writer.println("zip_bytes=${currentZipBytes}")
+                    writer.println("java_heap_max_bytes=${runtime.maxMemory()}")
+                    writer.println("java_heap_total_bytes=${runtime.totalMemory()}")
+                    writer.println("java_heap_free_bytes=${runtime.freeMemory()}")
+                    writer.println("native_heap_allocated_bytes=${Debug.getNativeHeapAllocatedSize()}")
+                    writer.println("native_heap_size_bytes=${Debug.getNativeHeapSize()}")
+                    writer.println("native_heap_free_bytes=${Debug.getNativeHeapFreeSize()}")
+                    writer.println("pss_kb=${memory.totalPss}")
+                    writer.println()
+                    error.printStackTrace(writer)
+                    writer.flush()
+                    stream.fd.sync()
+                }
             }
-            runCatching { appendSynced(file, body) }
-            runCatching { appendSynced(File(dir, "upload_diag.log"), "${timestamp()} event=UNCAUGHT_EXCEPTION crash_file=$name stage=$currentStage zip_bytes=$currentZipBytes\n") }
+            runCatching {
+                appendSynced(
+                    File(dir, "upload_diag.log"),
+                    "${timestamp()} event=UNCAUGHT_EXCEPTION crash_file=$name stage=$currentStage zip_bytes=$currentZipBytes\\n"
+                )
+            }
             prune(dir)
         }
     }
