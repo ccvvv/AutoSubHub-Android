@@ -53,10 +53,13 @@ internal object DownloadPrefilter {
     internal fun isRetryable(failure: Throwable): Boolean {
         if (failure is CancellationException || failure is InterruptedException) return false
         if (failure is HttpStatusException) return failure.statusCode in 500..599
-        return failure is SocketTimeoutException ||
-            failure is SocketException ||
-            failure is ConnectException ||
-            failure is javax.net.ssl.SSLException
+        if (failure is SocketTimeoutException || failure is SocketException || failure is ConnectException) return true
+        if (failure is javax.net.ssl.SSLHandshakeException) {
+            val message = failure.message.orEmpty().lowercase()
+            return listOf("closed", "reset", "timeout", "timed out", "eof", "peer shut down", "unexpected end")
+                .any { message.contains(it) }
+        }
+        return false
     }
 
     /** Small generic seam keeps retry policy deterministic and directly unit-testable. */
