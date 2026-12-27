@@ -97,6 +97,7 @@ internal object DownloadPrefilter {
         var retryFailed = 0
         var error: String? = null
         var transportFailed = false
+        var excludedRetryBackoffMs = 0L
 
         while (true) {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
@@ -129,6 +130,7 @@ internal object DownloadPrefilter {
                     }
                     try {
                         sleep(RETRY_BACKOFF_MS)
+                        excludedRetryBackoffMs += RETRY_BACKOFF_MS
                     } catch (interrupted: InterruptedException) {
                         Thread.currentThread().interrupt()
                         transportFailed = true
@@ -140,14 +142,15 @@ internal object DownloadPrefilter {
             requestCount++
             if (transportFailed || received <= 0L) break
             total += minOf(received, remainingBytes)
-            val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
+            val elapsedSoFar = (nowMs() - started - excludedRetryBackoffMs).coerceAtLeast(1L)
             val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
             if (total >= BYTE_LIMIT && elapsedSoFar >= MIN_EARLY_STOP_ELAPSED_MS &&
                 speedSoFar >= MIN_SPEED_MBPS) break
         }
 
         val elapsed = (nowMs() - started).coerceAtLeast(1L)
-        val speed = total * 8.0 / elapsed / 1000.0
+        val measuredElapsed = (elapsed - excludedRetryBackoffMs).coerceAtLeast(1L)
+        val speed = total * 8.0 / measuredElapsed / 1000.0
         val status = when {
             transportFailed -> "prefilter_error"
             total == 0L -> "prefilter_error"
