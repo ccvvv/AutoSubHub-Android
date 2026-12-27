@@ -42,7 +42,8 @@ class NetworkQualityResultParserTest {
         val low = output.replace("Accuracy: High", "Accuracy: Low").replace("18.4 Mbps", "50.4 Mbps")
         val result = parse(low)
         assertEquals("Low", result.getString("download_capacity_accuracy"))
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
-            PhoneProbeStagePolicy.networkQualityGate(result))
+        // Parser output is a raw measurement only; the final steady-window RPM
+        // and throughput are attached by the runtime after sampling completes.
+        assertEquals("measured", result.getString("status"))
     }
 }
