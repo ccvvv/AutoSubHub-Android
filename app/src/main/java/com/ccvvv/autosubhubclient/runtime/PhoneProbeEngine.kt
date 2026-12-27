@@ -945,6 +945,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
                             selectSingBox(api, secret, selector, builtConfig!!.nodeTagsByName.getValue(name), name, proxyRecords.getValue(name).type)
                             val started = System.nanoTime()
+                            val eventStartedAt = System.currentTimeMillis()
                             val measured = DownloadPrefilter.probe(proxy)
                             val detail = JSONObject()
                                 .put("status", measured.status)
@@ -969,16 +970,44 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("download_retry_succeeded", measured.downloadStats.retrySucceeded)
                                 .put("download_retry_failed", measured.downloadStats.retryFailed)
                             measured.error?.let { detail.put("error", it) }
+                            detail.put("observability_event", PrefilterObservability.event(
+                                nodeId = ids.getValue(name),
+                                traceId = task,
+                                status = measured.status,
+                                speedMbps = measured.avgSpeedMbps,
+                                totalBytes = measured.totalBytes,
+                                elapsedMs = measured.elapsedMs,
+                                configElapsedMs = measured.configElapsedMs,
+                                configAttempts = measured.configStats.attempts,
+                                configRetrySucceeded = measured.configStats.retrySucceeded,
+                                configRetryFailed = measured.configStats.retryFailed,
+                                downloadAttempts = measured.downloadStats.attempts,
+                                downloadRetrySucceeded = measured.downloadStats.retrySucceeded,
+                                downloadRetryFailed = measured.downloadStats.retryFailed,
+                                requestCount = measured.requestCount,
+                                error = measured.error,
+                                failureCategory = measured.failureCategory,
+                                exceptionType = measured.exceptionType,
+                                stackTrace = measured.stackTrace,
+                                retryable = measured.retryable,
+                                startedAtEpochMs = eventStartedAt,
+                                thresholdMbps = DownloadPrefilter.MIN_SPEED_MBPS,
+                                windowMs = DownloadPrefilter.WINDOW_MS,
+                                concurrency = prefilterWorkers
+                            ))
                             row.put("download_prefilter", detail)
                                 .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
-                            when {
-                                measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 24.0 -> belowThreeMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 40.0 -> threeToFiveMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 80.0 -> fiveToTenMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 160.0 -> tenToTwentyMBps.incrementAndGet()
-                                else -> twentyMBpsOrMore.incrementAndGet()
+                            if (measured.status == "prefilter_error") {
+                                errorCount.incrementAndGet()
+                            } else {
+                                when {
+                                    measured.avgSpeedMbps < 24.0 -> belowThreeMBps.incrementAndGet()
+                                    measured.avgSpeedMbps < 40.0 -> threeToFiveMBps.incrementAndGet()
+                                    measured.avgSpeedMbps < 80.0 -> fiveToTenMBps.incrementAndGet()
+                                    measured.avgSpeedMbps < 160.0 -> tenToTwentyMBps.incrementAndGet()
+                                    else -> twentyMBpsOrMore.incrementAndGet()
+                                }
                             }
                             val passed = measured.status == "prefilter_passed"
                             if (passed) {
@@ -986,7 +1015,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 passedCount.incrementAndGet()
                             } else {
                                 row.put("status", measured.status).put("failure_stage", "download_prefilter")
-                                failedCount.incrementAndGet()
+                                if (measured.status == "prefilter_failed") failedCount.incrementAndGet()
                             }
                             val speedMbps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps)
                             val speedMBps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps / 8.0)
