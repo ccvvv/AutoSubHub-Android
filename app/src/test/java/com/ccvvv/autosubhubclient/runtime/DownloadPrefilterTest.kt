@@ -92,6 +92,55 @@ class DownloadPrefilterTest {
         assertEquals(0, result.downloadStats.retryFailed)
     }
 
+    @Test fun retryStartsFreshThreeSecondWindowAndDiscardsFailedWindowBytes() {
+        var now = 0L
+        var calls = 0
+        val suppliedWindows = mutableListOf<Long>()
+        val result = DownloadPrefilter.measure(
+            fetch = { remainingMs, remainingBytes ->
+                calls++
+                suppliedWindows += remainingMs
+                if (calls == 1) {
+                    now += 1_200L
+                    throw SocketException("Socket closed after partial response")
+                }
+                now += 1_000L
+                remainingBytes
+            },
+            nowMs = { now },
+            sleep = { now += it }
+        )
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(listOf(3_000L, 3_000L), suppliedWindows)
+        assertEquals(5_000_000L, result.totalBytes)
+        assertEquals(1_000L, result.elapsedMs)
+        assertEquals(40.0, result.avgSpeedMbps, 0.01)
+        assertEquals(2, result.downloadStats.attempts)
+        assertEquals(1, result.downloadStats.retrySucceeded)
+        assertEquals(0, result.downloadStats.retryFailed)
+    }
+
+    @Test fun completedLowSpeedWindowIsNotRetried() {
+        var now = 0L
+        var calls = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { remainingMs, remainingBytes ->
+                calls++
+                val bytes = minOf(remainingBytes, (20_000_000.0 / 8.0 * remainingMs / 1_000.0).toLong())
+                val elapsed = kotlin.math.ceil(bytes * 8.0 / 20_000_000.0 * 1_000.0).toLong()
+                now += elapsed.coerceAtLeast(1L)
+                bytes
+            },
+            nowMs = { now },
+            sleep = { now += it }
+        )
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(1, result.downloadStats.attempts)
+        assertEquals(0, result.downloadStats.retrySucceeded)
+        assertEquals(0, result.downloadStats.retryFailed)
+        assertTrue(calls >= 2)
+    }
+
     @Test fun repeatedSocketClosedIsErrorNotLowSpeedRejection() {
         var calls = 0
         val result = DownloadPrefilter.measure(
