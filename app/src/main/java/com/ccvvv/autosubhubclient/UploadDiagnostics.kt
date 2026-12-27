@@ -58,6 +58,15 @@ object UploadDiagnostics {
         }
     }
 
+    fun readRecentSummary(app: Application, maxChars: Int = 6000): String {
+        val file = File(directory(app), "upload_diag.log")
+        if (!file.isFile) return "尚无持久化上传诊断记录"
+        return runCatching {
+            val text = file.readText(Charsets.UTF_8)
+            text.takeLast(maxChars).ifBlank { "尚无持久化上传诊断记录" }
+        }.getOrElse { "读取上传诊断日志失败：${it.javaClass.simpleName}" }
+    }
+
     fun logCallsite(app: Application, event: String) {
         val trace = Throwable("Callsite: $event")
         log(app, event, "callsite=${trace.stackTraceToString().replace('\n', '|')}")
@@ -159,8 +168,9 @@ object UploadDiagnostics {
                 it.name.startsWith("upload_diag_") && it.name.endsWith(".log") ||
                 it.name.startsWith("crash_") && it.name.endsWith(".log"))
         }?.sortedByDescending { it.lastModified() }.orEmpty()
-        val keep = files.take(MAX_FILES).toMutableSet()
-        files.firstOrNull { it.name == "upload_diag.log" }?.let { keep.add(it) }
+        val active = files.firstOrNull { it.name == "upload_diag.log" }
+        val keep = files.filterNot { it.name == "upload_diag.log" }.take(MAX_FILES - 1).toMutableSet()
+        active?.let { keep.add(it) }
         files.filterNot { it in keep }.forEach { it.delete() }
     }
 
