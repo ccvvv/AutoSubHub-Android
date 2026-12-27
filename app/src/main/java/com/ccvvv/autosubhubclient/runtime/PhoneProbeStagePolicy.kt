@@ -123,8 +123,8 @@ object PhoneProbeStagePolicy {
         val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
         val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
         val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
-        val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
-        val downloadMBps = String.format(java.util.Locale.US, "%.2f", downloadBps / 8_000_000.0)
+        val downloadMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
+        val downloadMBps = String.format(java.util.Locale.US, "%.2f", meanBps / 8_000_000.0)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
         val steadyBps = if (result.has("download_capacity_last_2s_bps")) {
             result.optLong("download_capacity_last_2s_bps", 0L)
@@ -222,7 +222,7 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(10, eligibleNodes)
+        return minOf(5, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
