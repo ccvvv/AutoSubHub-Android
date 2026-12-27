@@ -210,6 +210,7 @@ class SshReceiptUploader(
                 UploadDiagnostics.setUploadContext("JGIT_ADD_START", bundleFile!!.length())
                 UploadDiagnostics.logMemory(filesDir, "JGIT_ADD_START", bundleFile!!.length())
                 git.add().addFilepattern("receipts/bundle.zip").call()
+                UploadDiagnostics.setUploadContext("JGIT_ADD_END", bundleFile!!.length())
                 UploadDiagnostics.logMemory(
                     filesDir, "JGIT_ADD_END", bundleFile!!.length(),
                     "elapsed_ms=${(System.nanoTime() - phaseStartedAt) / 1_000_000L}"
@@ -221,6 +222,7 @@ class SshReceiptUploader(
                 git.commit().setMessage("Upload Android phone probe receipt $receiptId")
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
+                UploadDiagnostics.setUploadContext("JGIT_COMMIT_END", bundleFile!!.length())
                 UploadDiagnostics.logMemory(
                     filesDir, "JGIT_COMMIT_END", bundleFile!!.length(),
                     "elapsed_ms=${(System.nanoTime() - phaseStartedAt) / 1_000_000L}"
@@ -237,6 +239,7 @@ class SshReceiptUploader(
                     .setTransportConfigCallback { transport ->
                         if (transport is SshTransport) transport.sshSessionFactory = factory
                     }.call()
+                UploadDiagnostics.setUploadContext("JGIT_PUSH_END", bundleFile?.length() ?: 0L)
                 UploadDiagnostics.logMemory(
                     filesDir, "JGIT_PUSH_END", bundleFile?.length() ?: 0L,
                     "elapsed_ms=${(System.nanoTime() - pushStartedAt) / 1_000_000L}"
@@ -268,7 +271,7 @@ class SshReceiptUploader(
             UploadDiagnostics.setUploadContext("UPLOAD_FAILED:$stage", bundleFile?.length() ?: currentZipSizeFallback(receiptFile))
             UploadDiagnostics.log(
                 filesDir, "UPLOAD_FAILED",
-                "stage=$stage exception=${error.javaClass.name} stack=${error.stackTraceToString().replace('\n', '|')}"
+                "stage=$stage exception=${error.javaClass.name} stack=${error.stackTraceToString().take(16000).replace('\n', '|')}"
             )
             throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
         } finally {
