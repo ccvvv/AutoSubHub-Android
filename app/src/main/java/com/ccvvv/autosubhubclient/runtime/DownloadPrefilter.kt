@@ -108,7 +108,20 @@ internal object DownloadPrefilter {
     ): Result {
         // Resolve Apple's config before starting the throughput clock. Config lookup
         // latency is not download throughput; the measured download window remains 3 seconds.
-        val target = resolveDownloadUrl(proxy, WINDOW_MS)
+        val configStarted = nowMs()
+        val target = try {
+            resolveDownloadUrl(proxy, WINDOW_MS)
+        } catch (failure: Exception) {
+            val elapsed = (nowMs() - configStarted).coerceAtLeast(1L)
+            return Result(
+                status = "prefilter_error",
+                totalBytes = 0L,
+                elapsedMs = elapsed,
+                avgSpeedMbps = 0.0,
+                requestCount = 0,
+                error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
+            )
+        }
         return measure(fetch = { remainingMs, remainingBytes ->
             val deadline = nowMs() + remainingMs
             downloadOnce(target, proxy, deadline, remainingBytes, nowMs)
