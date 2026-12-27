@@ -377,10 +377,29 @@ class PhoneProbeStagePolicyTest {
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
-    @Test fun streamingWorkersNeverExceedTwenty() {
-        assertEquals(20, PhoneProbeStagePolicy.streamingWorkers(200, 80))
+    @Test fun stageConcurrencyRemainsIsolated() {
+        assertEquals(40, PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
+        assertEquals(5, PhoneProbeStagePolicy.DOWNLOAD_PREFILTER_WORKERS)
+        assertEquals(1, PhoneProbeStagePolicy.NETWORK_QUALITY_WORKERS)
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(100))
+    }
+
+    @Test fun lightweightStagesUseFortyWorkersAndCanBeRolledBackCentrally() {
+        assertEquals(40, PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
+        assertEquals(40, PhoneProbeStagePolicy.streamingWorkers(200, 80))
         assertEquals(7, PhoneProbeStagePolicy.streamingWorkers(7, 80))
-        assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(30, 3))
-        assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(30, 0))
+        assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(40, 3))
+        assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(40, 0))
+    }
+
+    @Test fun probeFailureClassificationSeparatesUnlockFailuresFromTransportPressure() {
+        assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("service_restricted"))
+        assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("http_rejected"))
+        assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("failed", "IllegalStateException", "Sing-box 实际代理请求 HTTP 403"))
+        assertEquals("connection_error", PhoneProbeStagePolicy.classifyProbeFailure("unknown", null, "UnknownHostException: no such host"))
+        assertEquals("timeout", PhoneProbeStagePolicy.classifyProbeFailure("unknown", "SocketTimeoutException", "Read timed out"))
+        assertEquals("connection_error", PhoneProbeStagePolicy.classifyProbeFailure("connection_failed", "SocketException", "Connection reset"))
+        assertEquals("connection_limit", PhoneProbeStagePolicy.classifyProbeFailure("test_error", "IOException", "Too many open files"))
+        assertEquals("test_error", PhoneProbeStagePolicy.classifyProbeFailure("test_error", "IllegalStateException", "unexpected"))
     }
 }

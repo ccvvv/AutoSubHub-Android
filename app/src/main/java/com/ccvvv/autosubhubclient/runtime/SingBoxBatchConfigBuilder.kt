@@ -27,7 +27,7 @@ object SingBoxBatchConfigBuilder {
         secret: String
     ): Built {
         require(proxyMaps.isNotEmpty()) { "sing-box 批次节点列表为空" }
-        require(workers in 1..20) { "sing-box worker 数量无效" }
+        require(workers in 1..PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS) { "sing-box worker 数量无效" }
         require(apiPort in 1024..65535) { "sing-box API 端口无效" }
         require(basePort in 1024..(65535 - workers + 1)) { "sing-box mixed 端口范围无效" }
 

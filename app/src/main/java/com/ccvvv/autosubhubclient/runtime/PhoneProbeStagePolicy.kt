@@ -8,6 +8,11 @@ import org.json.JSONObject
  * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
+    /** One rollback point: set to 20 if the device/network shows connection pressure. */
+    const val LIGHTWEIGHT_STAGE_WORKERS = 40
+    const val DOWNLOAD_PREFILTER_WORKERS = 5
+    const val NETWORK_QUALITY_WORKERS = 1
+
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
@@ -279,6 +284,32 @@ object PhoneProbeStagePolicy {
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(20, requestedWorkers, eligibleNodes)
+        return minOf(LIGHTWEIGHT_STAGE_WORKERS, requestedWorkers, eligibleNodes)
+    }
+
+    /** Separates ordinary service/unlock rejection from transport pressure and test faults. */
+    fun classifyProbeFailure(status: String?, errorType: String? = null, message: String? = null): String {
+        val state = status.orEmpty().lowercase()
+        val type = errorType.orEmpty()
+        val detail = message.orEmpty()
+        val combined = "$state $type $detail".lowercase()
+        return when {
+            state == "passed" || state == "yes" -> "passed"
+            state in setOf("service_restricted", "http_rejected", "no") ||
+                Regex("""http\s+[45]\d{2}""").containsMatchIn(combined) -> "unlock_failed"
+            listOf("too many open files", "too many connections", "connection limit",
+                "max connections", "emfile", "enfile", "连接数过多", "连接数量过多")
+                .any { combined.contains(it) } -> "connection_limit"
+            state == "timeout" || type.contains("SocketTimeoutException", true) ||
+                combined.contains("timed out") || combined.contains("timeout") -> "timeout"
+            state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error", "tls_failed") ||
+                type.contains("ConnectException", true) || type.contains("SocketException", true) ||
+                combined.contains("socketexception") || combined.contains("unknownhostexception") ||
+                combined.contains("sslException".lowercase()) || combined.contains("handshake") ||
+                combined.contains("no such host") || combined.contains("connection reset") ||
+                combined.contains("connection refused") || combined.contains("broken pipe") -> "connection_error"
+            state in setOf("test_error", "failed", "error", "unknown") -> "test_error"
+            else -> "unlock_failed"
+        }
     }
 }
