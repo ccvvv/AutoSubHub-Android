@@ -1146,6 +1146,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) UploadDiagnostics.logCallsite(filesDir, "FINISH_ACTIVITY")
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
