@@ -199,9 +199,9 @@ class SshReceiptUploader(
                 stage = "创建本地回执提交"
                 logUploadMemory("jgit_commit_start", bundleFile!!.length())
                 git.commit().setMessage("Upload Android phone probe receipt $receiptId")
-                logUploadMemory("jgit_commit_complete", bundleFile!!.length())
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
+                logUploadMemory("jgit_commit_complete", bundleFile!!.length())
                 recordStage("本地写入与提交")
             }
             var acceptedCommitSha: String? = null
