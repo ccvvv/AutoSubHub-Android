@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Apple CDN prefilter. Config discovery is independent from the 3-second throughput window. */
 internal object DownloadPrefilter {
@@ -50,6 +51,12 @@ internal object DownloadPrefilter {
 
     internal class HttpStatusException(val statusCode: Int) :
         IOException("HTTP $statusCode")
+
+    internal fun isWindowDeadlineDisconnect(
+        deadlineDisconnectTriggered: Boolean,
+        nowMs: Long,
+        deadlineMs: Long
+    ): Boolean = deadlineDisconnectTriggered || nowMs >= deadlineMs
 
     internal fun isRetryable(failure: Throwable): Boolean {
         if (failure is CancellationException || failure is InterruptedException) return false
@@ -285,8 +292,12 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
+            val deadlineDisconnectTriggered = AtomicBoolean(false)
             val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+                {
+                    deadlineDisconnectTriggered.set(true)
+                    connection.disconnect()
+                }, timeout.toLong(), TimeUnit.MILLISECONDS
             )
             try {
                 val code = connection.responseCode
@@ -305,7 +316,7 @@ internal object DownloadPrefilter {
                 // The timer deliberately disconnects at the end of the measurement window.
                 // Preserve bytes already received; do not misclassify our own deadline as a
                 // remote Socket closed failure and trigger a misleading retry.
-                if (nowMs() >= deadlineMs) return received
+                if (isWindowDeadlineDisconnect(deadlineDisconnectTriggered.get(), nowMs(), deadlineMs)) return received
                 throw failure
             } finally {
                 deadlineTask.cancel(false)
