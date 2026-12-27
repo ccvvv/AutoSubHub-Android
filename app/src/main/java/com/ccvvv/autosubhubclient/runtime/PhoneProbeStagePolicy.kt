@@ -181,9 +181,9 @@ object PhoneProbeStagePolicy {
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
             .takeIf { it > 0L } ?: meanBps
         if (steadyBps < referenceThresholdBps || result.optLong("idle_latency_ms", 0L) <= 0L ||
-            result.optInt("download_rpm", -1) < 0) return "不通过"
+            result.optInt("download_rpm_final", result.optInt("download_rpm", -1)) < 0) return "不通过"
 
-        val rpm = result.optInt("download_rpm", -1)
+        val rpm = result.optInt("download_rpm_final", result.optInt("download_rpm", -1))
         val latency = result.optLong("idle_latency_ms", 0L)
         val variation = result.optDouble("download_variation_pct", Double.NaN)
         val highVariation = variation.isFinite() &&
@@ -204,7 +204,7 @@ object PhoneProbeStagePolicy {
             result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
-        if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
+        if (result.optInt("download_rpm_final", result.optInt("download_rpm", -1)) < 0) return Gate.FAILED
         // Prefer the last-two-second steady throughput. Preserve very-low mean
         // measurements as a labeled pass so users can filter them downstream.
         // Older/parser-only results may not contain the two-second steady
