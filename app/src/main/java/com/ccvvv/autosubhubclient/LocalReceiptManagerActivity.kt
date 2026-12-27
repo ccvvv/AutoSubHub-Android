@@ -92,6 +92,7 @@ class LocalReceiptManagerActivity : Activity() {
                                 .getString("backend_url", "https://github.com/ccvvv/AutoSubHub")!!)
                             val uploadResult = SshReceiptUploader(config, filesDir).upload(receipt)
                             runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
                                 val timingSummary = uploadResult.stageTimingsMs.entries.joinToString("\n") {
                                     "${it.key}：${it.value}ms"
                                 }
@@ -114,7 +115,8 @@ class LocalReceiptManagerActivity : Activity() {
                             }
                         } catch (e: Exception) {
                             runOnUiThread {
-                                recordUploadLog("回执上传失败：${e.message ?: e.javaClass.simpleName}")
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                recordUploadLog("回执上传失败：${e.message ?: e.javaClass.simpleName}\n${android.util.Log.getStackTraceString(e)}")
                                 Toast.makeText(this@LocalReceiptManagerActivity, "上传失败：${e.message}", Toast.LENGTH_LONG).show()
                                 isEnabled = true
                             }
@@ -189,7 +191,8 @@ class LocalReceiptManagerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        executor.shutdownNow()
+        // Do not interrupt an in-flight SSH upload when this Activity is recreated or closed.
+        executor.shutdown()
         super.onDestroy()
     }
 
