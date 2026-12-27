@@ -126,9 +126,7 @@ object PhoneProbeStagePolicy {
         val downloadMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
         val downloadMBps = String.format(java.util.Locale.US, "%.2f", meanBps / 8_000_000.0)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
-        val steadyBps = if (result.has("download_capacity_last_2s_bps")) {
-            result.optLong("download_capacity_last_2s_bps", 0L)
-        } else meanBps
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
         val peakMBps = String.format(java.util.Locale.US, "%.2f", peakBps / 8_000_000.0)
         val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
@@ -137,7 +135,7 @@ object PhoneProbeStagePolicy {
             "；均值 $downloadMBps MB/s（$downloadMbps Mbps）、峰值 $peakMBps MB/s（$peakMbps Mbps）、最近2秒稳态均值 $steadyMBps MB/s（$steadyMbps Mbps）"
         } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
-        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
+        val comparisonBps = steadyBps
         val comparisonMbps = String.format(java.util.Locale.US, "%.2f", comparisonBps / 1_000_000.0)
         val comparison = if (comparisonBps < referenceThresholdBps) {
             "稳态下载 $comparisonMbps Mbps < 参考阈值 $thresholdMbps Mbps"
@@ -190,8 +188,7 @@ object PhoneProbeStagePolicy {
                 else -> "不通过（连接/测速错误：$status）"
             }
         }
-        val steadyBps = result.optLong("download_capacity_last_2s_bps",
-            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         if (steadyBps < referenceThresholdBps) return "不通过（速度不足）"
         val rpm = result.optInt("download_rpm_final", 0)
         if (rpm <= 0) return "不通过（rpm_zero）"
@@ -209,8 +206,7 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
-        val steadyBps = result.optLong("download_capacity_last_2s_bps",
-            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         if (steadyBps < 40_000_000L) return Gate.FAILED
 
         // Only the final RPM captured in the download steady window is authoritative.
@@ -245,8 +241,7 @@ object PhoneProbeStagePolicy {
                 else -> "connection_error"
             }
         }
-        val steadyBps = result.optLong("download_capacity_last_2s_bps",
-            result.optLong("download_capacity_mean_bps", result.optLong("download_capacity_bps", 0L)))
+        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         if (steadyBps < referenceThresholdBps) return "low_speed"
         val rpm = result.optInt("download_rpm_final", 0)
         return when {
