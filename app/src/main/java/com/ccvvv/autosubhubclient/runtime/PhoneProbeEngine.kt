@@ -894,17 +894,24 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         }
                         streamJobs.forEach { (name, future) ->
                             try { future.get() } catch (e: Exception) {
+                                val failureKind = PhoneProbeStagePolicy.classifyProbeFailure(
+                                    "test_error", e.javaClass.simpleName, e.message
+                                )
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
-                                    row.put("streaming_checks", JSONObject().put("error", JSONObject().put("status", "error").put("confidence", "low").put("detail", e.javaClass.simpleName)))
+                                    row.put("streaming_checks", JSONObject().put("error", JSONObject()
+                                        .put("status", failureKind).put("confidence", "low")
+                                        .put("error_type", e.javaClass.simpleName)
+                                        .put("detail", e.message.orEmpty().take(300))))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
                                         .put("status", "failed").put("failure_stage", "streaming")
+                                        .put("failure_reason", failureKind)
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
-                                onProgress("正在测速:流媒体 / $name（异常结束）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
+                                onProgress("正在测速:流媒体 / $name（异常结束；原因=$failureKind；${e.javaClass.simpleName}: ${e.message.orEmpty().take(180)}）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
                             }
                         }
                     }
