@@ -970,7 +970,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("download_retry_succeeded", measured.downloadStats.retrySucceeded)
                                 .put("download_retry_failed", measured.downloadStats.retryFailed)
                             measured.error?.let { detail.put("error", it) }
-                            detail.put("observability_event", PrefilterObservability.event(
+                            val observabilityEvent = PrefilterObservability.event(
                                 nodeId = ids.getValue(name),
                                 traceId = task,
                                 status = measured.status,
@@ -994,7 +994,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 thresholdMbps = DownloadPrefilter.MIN_SPEED_MBPS,
                                 windowMs = DownloadPrefilter.WINDOW_MS,
                                 concurrency = prefilterWorkers
-                            ))
+                            )
+                            detail.put("observability_event", observabilityEvent)
+                            onProgress("PREFILTER_EVENT_JSONL=" + observabilityEvent.toString())
                             row.put("download_prefilter", detail)
                                 .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
