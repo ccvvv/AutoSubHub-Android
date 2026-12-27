@@ -94,6 +94,18 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(excellent))
     }
 
+    @Test fun missingSteadyVariationCannotReceivePremiumLabel() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 100)
+            .put("download_capacity_mean_bps", 50_000_000)
+            .put("download_capacity_last_2s_bps", 50_000_000)
+            .put("download_rpm_final", 50)
+            .put("download_variation_pct", 0.0)
+            .put("download_variation_status", "insufficient")
+        assertEquals("通过（体验数据不足）", PhoneProbeStagePolicy.networkQualityVerdict(result))
+    }
+
     @Test fun highVariationIsLabeledSeparatelyWhenSteadySpeedPasses() {
         val result = org.json.JSONObject()
             .put("status", "measured")
