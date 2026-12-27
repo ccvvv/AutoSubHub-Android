@@ -1030,7 +1030,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
                         val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                            .takeIf { it > 0L } ?: meanDownloadBps
                         val peakDownloadBps = probeResult.optLong("download_capacity_peak_bps", 0L)
                         val downloadMBps = steadyDownloadBps / 8_000_000.0
                         val meanDownloadMBps = meanDownloadBps / 8_000_000.0
@@ -1080,11 +1079,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 results.sortedWith(
                     compareByDescending<JSONObject> { row -> row.optString("status") == "passed" }
                         .thenByDescending { row ->
-                        val quality = row.optJSONObject("network_quality_check")
-                        quality?.let {
-                            it.optLong("download_capacity_last_2s_bps", 0L).takeIf { value -> value > 0L }
-                                ?: it.optLong("download_capacity_mean_bps", it.optLong("download_capacity_bps", 0L))
-                        } ?: 0L
+                        row.optJSONObject("network_quality_check")?.optLong("download_capacity_last_2s_bps", 0L) ?: 0L
                     }.thenByDescending { row ->
                         row.optJSONObject("network_quality_check")?.let {
                             it.optInt("download_rpm_final", it.optInt("download_rpm", -1))
