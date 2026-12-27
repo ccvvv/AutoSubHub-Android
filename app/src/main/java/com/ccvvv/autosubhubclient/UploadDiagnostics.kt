@@ -61,11 +61,18 @@ object UploadDiagnostics {
     }
 
     fun readRecentSummary(filesDir: File, maxChars: Int = 6000): String {
-        val file = File(directory(filesDir), "upload_diag.log")
-        if (!file.isFile) return "尚无持久化上传诊断记录"
+        val dir = directory(filesDir)
+        val files = dir.listFiles()?.filter {
+            it.isFile && (it.name == "upload_diag.log" ||
+                it.name.startsWith("upload_diag_") && it.name.endsWith(".log") ||
+                it.name.startsWith("crash_") && it.name.endsWith(".log"))
+        }?.sortedByDescending { it.lastModified() }?.take(MAX_FILES).orEmpty()
+        if (files.isEmpty()) return "尚无持久化上传诊断记录"
         return runCatching {
-            val text = file.readText(Charsets.UTF_8)
-            text.takeLast(maxChars).ifBlank { "尚无持久化上传诊断记录" }
+            files.asReversed().joinToString("\\n") { file ->
+                val content = file.readText(Charsets.UTF_8).takeLast(maxChars / files.size)
+                "===== ${file.name} =====\\n$content"
+            }.takeLast(maxChars)
         }.getOrElse { "读取上传诊断日志失败：${it.javaClass.simpleName}" }
     }
 
@@ -111,7 +118,11 @@ object UploadDiagnostics {
                 var trace = ""
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     runCatching {
-                        info.traceInputStream?.bufferedReader()?.use { it.readText().take(12000) }
+                        info.traceInputStream?.bufferedReader()?.use { reader ->
+                            val buffer = CharArray(12000)
+                            val count = reader.read(buffer)
+                            if (count > 0) String(buffer, 0, count) else ""
+                        }
                     }.onSuccess { trace = it.orEmpty() }
                 }
                 log(
@@ -158,7 +169,7 @@ object UploadDiagnostics {
             runCatching {
                 appendSynced(
                     File(dir, "upload_diag.log"),
-                    "${timestamp()} event=UNCAUGHT_EXCEPTION crash_file=$name stage=$currentStage zip_bytes=$currentZipBytes\\n"
+                    "${timestamp()} event=UNCAUGHT_EXCEPTION crash_file=$name stage=$currentStage zip_bytes=$currentZipBytes\n"
                 )
             }
             prune(dir)
