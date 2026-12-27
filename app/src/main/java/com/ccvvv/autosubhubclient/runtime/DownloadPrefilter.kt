@@ -10,6 +10,9 @@ import java.net.SocketTimeoutException
 import java.net.ConnectException
 import java.net.URL
 import java.util.concurrent.CancellationException
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 
 /** Apple CDN prefilter. Config discovery is independent from the 3-second throughput window. */
@@ -139,6 +142,10 @@ internal object DownloadPrefilter {
                     }
                 }
             }
+            if (attempt == 1 && error != null && nowMs() >= deadline && !transportFailed) {
+                transportFailed = true
+                retryFailed++
+            }
             requestCount++
             if (transportFailed || received <= 0L) break
             total += minOf(received, remainingBytes)
@@ -250,21 +257,32 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val code = connection.responseCode
-            if (code !in 200..299) throw HttpStatusException(code)
-            val buffer = ByteArray(16 * 1024)
-            var received = 0L
-            connection.inputStream.use { input ->
-                while (received < remainingBytes && nowMs() < deadlineMs) {
-                    val count = input.read(buffer,
-                        0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                    if (count < 0) break
-                    if (count > 0) received += count
+            val deadlineTask = DEADLINE_EXECUTOR.schedule(
+                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+            )
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) throw HttpStatusException(code)
+                val buffer = ByteArray(16 * 1024)
+                var received = 0L
+                connection.inputStream.use { input ->
+                    while (received < remainingBytes && nowMs() < deadlineMs) {
+                        val count = input.read(buffer,
+                            0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
+                        if (count < 0) break
+                        if (count > 0) received += count
+                    }
                 }
+                return received
+            } finally {
+                deadlineTask.cancel(false)
             }
-            return received
         } finally {
             connection.disconnect()
         }
     }
+
+    private val DEADLINE_EXECUTOR: ScheduledExecutorService = Executors.newScheduledThreadPool(10,
+        ThreadFactory { runnable -> Thread(runnable, "prefilter-deadline").apply { isDaemon = true } }
+    )
 }
