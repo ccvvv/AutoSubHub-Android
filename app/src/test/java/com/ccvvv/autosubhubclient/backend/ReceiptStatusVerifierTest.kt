@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class ReceiptStatusVerifierTest {
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -60,4 +59,38 @@ class ReceiptStatusVerifierTest {
         assertEquals("unverified", status.status)
         assertFalse(status.verified)
     }
+    @Test
+    fun largeNestedReceiptFileIsVerifiedWithStreamingParser() {
+        val file = java.io.File.createTempFile("large-receipt-", ".json")
+        try {
+            file.bufferedWriter(Charsets.UTF_8).use { out ->
+                out.write("""{"schema_version":2,"status":"completed","candidate_commit":"$candidate","nodes":[""")
+                val node = """{"id":"node","samples":[{"download":123,"meta":{"region":"us","tags":["a","b","c"]}}]}"""
+                var first = true
+                var written = 0L
+                while (written < 20L * 1024L * 1024L) {
+                    if (!first) out.write(",")
+                    out.write(node)
+                    written += node.length + 1
+                    first = false
+                }
+                out.write("]}")
+            }
+            val started = System.nanoTime()
+            val digest = ReceiptStatusVerifier.sha256(file)
+            val processed = """{"schema_version":1,"status":"processed","receipt_sha256":"$digest","candidate_commit":"$candidate"}"""
+                .toByteArray(Charsets.UTF_8)
+            val status = ReceiptStatusVerifier.verify(file, null, processed)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+
+            assertTrue("fixture should be about 20 MB", file.length() >= 19L * 1024L * 1024L)
+            assertEquals("processed", status.status)
+            assertTrue(status.verified)
+            assertTrue("streaming parse should finish within 15 seconds; was ${elapsedMs}ms", elapsedMs < 15_000L)
+            assertEquals(candidate, status.candidateCommit)
+        } finally {
+            file.delete()
+        }
+    }
+
 }
