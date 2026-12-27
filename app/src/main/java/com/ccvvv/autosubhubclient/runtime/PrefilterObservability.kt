@@ -164,7 +164,7 @@ internal object PrefilterObservability {
             .put("input_digest", digest)
             .put("params", params)
             .put("env", JSONObject().put("os_sdk", Build.VERSION.SDK_INT).put("os_release", Build.VERSION.RELEASE ?: "UNKNOWN"))
-            .put("exception_type", if (isError) exceptionType ?: JSONObject.NULL else JSONObject.NULL)
+            .put("exception_type", if (isError) exceptionType ?: "UNKNOWN" else JSONObject.NULL)
             .put("stack_trace_hash", if (isError && safeStack != null) sha256(safeStack) else JSONObject.NULL)
             .put("stack_trace", if (isError) safeStack ?: JSONObject.NULL else JSONObject.NULL)
             .put("raw_result_ref", JSONObject.NULL)
