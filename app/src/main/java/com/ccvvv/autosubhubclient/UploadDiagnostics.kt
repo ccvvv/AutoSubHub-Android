@@ -203,7 +203,6 @@ object UploadDiagnostics {
 class AutoSubHubApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        UploadDiagnostics.recordProcessExitReasons(this)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { UploadDiagnostics.writeCrash(this, thread, error) }
@@ -214,6 +213,7 @@ class AutoSubHubApplication : Application() {
                 kotlin.system.exitProcess(10)
             }
         }
+        UploadDiagnostics.recordProcessExitReasons(this)
         UploadDiagnostics.log(filesDir, "APPLICATION_START")
     }
 }
