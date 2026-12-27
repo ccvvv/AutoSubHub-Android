@@ -47,7 +47,10 @@ internal object DownloadPrefilter {
         val failureCategory: String? = null,
         val configStats: RetryStats = RetryStats(),
         val downloadStats: RetryStats = RetryStats(),
-        val configElapsedMs: Long = 0L
+        val configElapsedMs: Long = 0L,
+        val exceptionType: String? = null,
+        val stackTrace: String? = null,
+        val retryable: Boolean? = null
     )
 
     internal class HttpStatusException(val statusCode: Int) :
@@ -120,6 +123,7 @@ internal object DownloadPrefilter {
         var finalBytes = 0L
         var finalElapsedMs = 0L
         var finalFailure = false
+        var lastFailure: Throwable? = null
 
         // A retry is a fresh, complete measurement window. Bytes from a failed
         // window are deliberately discarded so partial transfers cannot inflate
@@ -164,6 +168,7 @@ internal object DownloadPrefilter {
                     Thread.currentThread().interrupt()
                     throw failure
                 }
+                lastFailure = failure
                 lastError = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
                 // Do not retain bytes from a failed measurement window.
                 finalBytes = 0L
@@ -198,7 +203,10 @@ internal object DownloadPrefilter {
             requestCount = requestCount,
             error = lastError,
             failureCategory = if (status == "prefilter_error") "download_failed" else null,
-            downloadStats = RetryStats(downloadAttempts, retrySucceeded, retryFailed)
+            downloadStats = RetryStats(downloadAttempts, retrySucceeded, retryFailed),
+            exceptionType = lastFailure?.javaClass?.name,
+            stackTrace = lastFailure?.let(::stackSummary),
+            retryable = lastFailure?.let(::isRetryable)
         )
     }
 
@@ -267,7 +275,10 @@ internal object DownloadPrefilter {
                     it.javaClass.simpleName + ": " + it.message.orEmpty().take(400)
                 },
                 failureCategory = "config_failed", configStats = stats,
-                configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L)
+                configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L),
+                exceptionType = (exhausted?.lastFailure ?: failure).javaClass.name,
+                stackTrace = stackSummary(exhausted?.lastFailure ?: failure),
+                retryable = isRetryable(exhausted?.lastFailure ?: failure)
             )
         }
         val target = configResult.first
@@ -330,6 +341,12 @@ internal object DownloadPrefilter {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun stackSummary(failure: Throwable): String {
+        val writer = java.io.StringWriter()
+        failure.printStackTrace(java.io.PrintWriter(writer))
+        return writer.toString().lineSequence().take(12).joinToString("\\n").take(6000)
     }
 
     private val DEADLINE_EXECUTOR: ScheduledExecutorService = Executors.newScheduledThreadPool(10,
