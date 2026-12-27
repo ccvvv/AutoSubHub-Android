@@ -178,7 +178,10 @@ object PhoneProbeStagePolicy {
         if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
         // Prefer the last-two-second steady throughput. Preserve very-low mean
         // measurements as a labeled pass so users can filter them downstream.
-        val speedPassed = steadyBps >= 5_000_000L ||
+        // Older/parser-only results may not contain the two-second steady
+        // metric. Fall back to the whole-window mean only when steady data is absent.
+        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
+        val speedPassed = comparisonBps >= 5_000_000L ||
             (meanBps in 1 until 3_000_000L)
         if (!speedPassed) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
