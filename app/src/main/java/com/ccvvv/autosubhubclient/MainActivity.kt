@@ -947,7 +947,15 @@ class MainActivity : Activity() {
                         val outcome = PhoneProbeEngine(applicationContext, filesDir).run(candidate, workers, tcpWorkers) { progress ->
                             // Persist the two start-of-run markers in the same runtime log window.
                             // Per-node progress remains throttled to avoid flooding the UI.
-                            if (progress.startsWith("新测速任务已创建：") ||
+                            val isPrefilterEvent = progress.startsWith("{") &&
+                                progress.contains("\"event_id\"") &&
+                                progress.contains("\"stage\"") &&
+                                progress.contains("\"outcome\"")
+                            if (isPrefilterEvent) {
+                                // Keep every per-node prefilter result visible in the runtime log.
+                                // The log view retains the newest 1,200 lines to bound UI memory.
+                                appendRuntimeLog("快速筛选结构化事件：$progress")
+                            } else if (progress.startsWith("新测速任务已创建：") ||
                                 progress.startsWith("首个实际领取节点已确认：") ||
                                 progress.startsWith("阶段开始：") ||
                                 progress.startsWith("阶段完成：") ||
