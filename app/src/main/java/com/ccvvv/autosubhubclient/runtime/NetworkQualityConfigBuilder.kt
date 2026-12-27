@@ -81,14 +81,14 @@ internal object NetworkQualityConfigBuilder {
             .put("detour", outboundTag)
         val directDoh = JSONObject()
             .put("type", "https").put("tag", DIRECT_DNS_TAG)
-            .put("server", "1.1.1.1").put("server_port", 443).put("path", "/dns-query")
-            .put("tls", JSONObject().put("enabled", true).put("server_name", "cloudflare-dns.com"))
+            .put("server", "223.5.5.5").put("server_port", 443).put("path", "/dns-query")
+            .put("tls", JSONObject().put("enabled", true).put("server_name", "dns.alidns.com"))
         val rules = JSONArray()
             .put(JSONObject().put("domain", JSONArray().put("mensura.cdn-apple.com"))
                 .put("action", "route").put("server", PROXY_DNS_TAG))
             // CDN CNAME edge hosts must use direct DoH as well; routing this in
             // dns.rules is required (route.rules has no DNS server selector).
-            .put(JSONObject().put("domain_suffix", JSONArray().put("aaplimg.com"))
+            .put(JSONObject().put("domain_suffix", JSONArray().put("aaplimg.com").put("cdn-apple.com"))
                 .put("action", "route").put("server", DIRECT_DNS_TAG))
         return JSONObject().put("servers", JSONArray().put(proxyDoh).put(directDoh))
             .put("rules", rules).put("final", DIRECT_DNS_TAG).put("timeout", "3s")
