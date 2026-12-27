@@ -125,10 +125,10 @@ class PhoneProbeStagePolicyTest {
             .put("download_variation_pct", 2.0)
             .put("download_variation_status", "normal")
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
-        org.junit.Assert.assertTrue(reason.contains("均值 18.00 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("均值 2.25 MB/s（18.00 Mbps）"))
         assertTrue(reason.contains("稳态下载 19.50 Mbps"))
-        org.junit.Assert.assertTrue(reason.contains("峰值 19.70 Mbps"))
-        org.junit.Assert.assertTrue(reason.contains("最近2秒稳态均值 19.50 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("峰值 2.46 MB/s（19.70 Mbps）"))
+        org.junit.Assert.assertTrue(reason.contains("最近2秒稳态均值 2.44 MB/s（19.50 Mbps）"))
     }
 
     @Test fun stableDownloadEarlyStopPassesWithoutUploadMetrics() {
