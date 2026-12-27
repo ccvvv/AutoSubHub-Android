@@ -69,9 +69,9 @@ object UploadDiagnostics {
         }?.sortedByDescending { it.lastModified() }?.take(MAX_FILES).orEmpty()
         if (files.isEmpty()) return "尚无持久化上传诊断记录"
         return runCatching {
-            files.asReversed().joinToString("\\n") { file ->
+            files.asReversed().joinToString("\n") { file ->
                 val content = file.readText(Charsets.UTF_8).takeLast(maxChars / files.size)
-                "===== ${file.name} =====\\n$content"
+                "===== ${file.name} =====\n$content"
             }.takeLast(maxChars)
         }.getOrElse { "读取上传诊断日志失败：${it.javaClass.simpleName}" }
     }
