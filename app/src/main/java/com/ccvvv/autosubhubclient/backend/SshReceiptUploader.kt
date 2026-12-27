@@ -1,6 +1,6 @@
 package com.ccvvv.autosubhubclient.backend
 
-import android.util.Debug
+import android.os.Debug
 import android.util.Log
 import android.util.JsonReader
 import android.util.JsonToken
