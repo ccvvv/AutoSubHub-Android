@@ -40,10 +40,11 @@ object ReceiptStatusVerifier {
     fun verify(
         localReceiptFile: File,
         remotePendingBytes: ByteArray?,
-        remoteProcessedBytes: ByteArray?
+        remoteProcessedBytes: ByteArray?,
+        knownReceiptSha256: String? = null
     ): RemoteReceiptStatus {
         require(localReceiptFile.isFile && localReceiptFile.length() > 0L) { "Local receipt is empty" }
-        val digest = sha256(localReceiptFile)
+        val digest = knownReceiptSha256 ?: sha256(localReceiptFile)
         return FileInputStream(localReceiptFile).use { input ->
             verify(input, remotePendingBytes, remoteProcessedBytes, digest)
         }
