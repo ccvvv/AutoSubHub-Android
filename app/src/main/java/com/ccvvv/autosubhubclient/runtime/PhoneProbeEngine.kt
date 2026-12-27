@@ -1666,8 +1666,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 5
-        private const val NETWORK_QUALITY_WORKERS = 1
+        private const val DOWNLOAD_PREFILTER_WORKERS = PhoneProbeStagePolicy.DOWNLOAD_PREFILTER_WORKERS
+        private const val NETWORK_QUALITY_WORKERS = PhoneProbeStagePolicy.NETWORK_QUALITY_WORKERS
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
         private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 10
         private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
