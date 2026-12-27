@@ -20,14 +20,17 @@ object PhoneProbeStagePolicy {
     data class DownloadPrefilterSummary(
         val belowThree: Int, val threeToFive: Int, val fiveToTen: Int,
         val tenToTwenty: Int, val twentyOrMore: Int, val noDataErrors: Int,
-        val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int
+        val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int,
+        val configFailures: Int, val downloadFailures: Int,
+        val configRetrySucceeded: Int, val configRetryFailed: Int,
+        val downloadRetrySucceeded: Int, val downloadRetryFailed: Int
     ) {
         val classified: Int get() = belowThree + threeToFive + fiveToTen + tenToTwenty + twentyOrMore
-        val total: Int get() = classified + noDataErrors
+        val total: Int get() = classified + noDataErrors + configFailures + downloadFailures
         fun logLines(timestamp: String): String =
             "[$timestamp] 预筛速度区间分布（MB/s）：<3: $belowThree | 3-5: $threeToFive | 5-10: $fiveToTen | 10-20: $tenToTwenty | >=20: $twentyOrMore" +
-                "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
-                (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
+                "\n[$timestamp] 预筛结果：通过 $passed，低速淘汰 $lowSpeedRejected，配置失败 $configFailures，下载失败 $downloadFailures" +
+                "\n[$timestamp] 重试统计：配置成功 $configRetrySucceeded / 失败 $configRetryFailed；下载成功 $downloadRetrySucceeded / 失败 $downloadRetryFailed"
     }
 
     /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
@@ -35,16 +38,28 @@ object PhoneProbeStagePolicy {
         var belowThree = 0; var threeToFive = 0; var fiveToTen = 0
         var tenToTwenty = 0; var twentyOrMore = 0; var noDataErrors = 0
         var passed = 0; var lowSpeedRejected = 0; var otherFailures = 0
+        var configFailures = 0; var downloadFailures = 0
+        var configRetrySucceeded = 0; var configRetryFailed = 0
+        var downloadRetrySucceeded = 0; var downloadRetryFailed = 0
         rows.forEach { row ->
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
             val status = detail.optString("status")
             val bytes = detail.optLong("total_bytes", 0L)
-            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
-            if (status == "prefilter_error" && bytes == 0L) {
-                noDataErrors++
-                otherFailures++
+            val category = detail.optString("failure_category")
+            configRetrySucceeded += detail.optInt("config_retry_succeeded", 0)
+            configRetryFailed += detail.optInt("config_retry_failed", 0)
+            downloadRetrySucceeded += detail.optInt("download_retry_succeeded", 0)
+            downloadRetryFailed += detail.optInt("download_retry_failed", 0)
+            if (status == "prefilter_error") {
+                if (bytes == 0L) noDataErrors++
+                when (category) {
+                    "config_failed" -> configFailures++
+                    "download_failed" -> downloadFailures++
+                    else -> otherFailures++
+                }
                 return@forEach
             }
+            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
             if (speed.isFinite()) {
                 when {
                     speed < 24.0 -> belowThree++
@@ -62,7 +77,9 @@ object PhoneProbeStagePolicy {
         }
         return DownloadPrefilterSummary(
             belowThree, threeToFive, fiveToTen, tenToTwenty, twentyOrMore,
-            noDataErrors, passed, lowSpeedRejected, otherFailures
+            noDataErrors, passed, lowSpeedRejected, otherFailures,
+            configFailures, downloadFailures, configRetrySucceeded, configRetryFailed,
+            downloadRetrySucceeded, downloadRetryFailed
         )
     }
 
