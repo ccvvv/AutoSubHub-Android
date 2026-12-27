@@ -1,5 +1,6 @@
 package com.ccvvv.autosubhubclient.backend
 
+import com.ccvvv.autosubhubclient.UploadDiagnostics
 import android.util.JsonReader
 import android.util.JsonToken
 import org.eclipse.jgit.api.Git
@@ -54,6 +55,8 @@ class SshReceiptUploader(
         }
         config.validate()
         require(receiptFile.isFile) { "本地回执文件不存在" }
+        UploadDiagnostics.setUploadContext("UPLOAD_START", receiptFile.length())
+        UploadDiagnostics.logMemory(filesDir, "UPLOAD_START", receiptFile.length(), "receipt_bytes=${receiptFile.length()}")
         val taskDir = receiptFile.parentFile ?: error("回执目录无效")
         val candidateFile = File(taskDir, "receipt.candidate.yaml")
         val manifestFile = File(taskDir, "receipt.manifest.json")
@@ -108,7 +111,19 @@ class SshReceiptUploader(
         var stage = "准备 Git 工作目录"
         try {
             bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
+            val zipStartedAt = System.nanoTime()
+            UploadDiagnostics.setUploadContext("ZIP_START", receiptFile.length())
+            UploadDiagnostics.logMemory(
+                filesDir, "ZIP_START", receiptFile.length(),
+                "receipt_bytes=${receiptFile.length()} candidate_bytes=${candidateFile.length()} manifest_bytes=${manifestFile.length()}"
+            )
             createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
+            val zipElapsedMs = (System.nanoTime() - zipStartedAt) / 1_000_000L
+            UploadDiagnostics.setUploadContext("ZIP_END", bundleFile!!.length())
+            UploadDiagnostics.logMemory(
+                filesDir, "ZIP_END", bundleFile!!.length(),
+                "receipt_bytes=${receiptFile.length()} zip_elapsed_ms=$zipElapsedMs"
+            )
             require(bundleFile!!.length() in 1..MAX_BUNDLE_BYTES) { "ZIP 回执包超过云端 50 MB 接收限制" }
             recordStage("流式压缩三份回执文件")
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
@@ -164,6 +179,8 @@ class SshReceiptUploader(
                 "本地存在尚未推送的回执，请先重试该回执"
             }
             if (same && localHead == remoteHead) {
+                UploadDiagnostics.setUploadContext("UPLOAD_SUCCESS_ALREADY_EXISTS", bundleFile?.length() ?: 0L)
+                UploadDiagnostics.log(filesDir, "UPLOAD_SUCCESS", "disposition=ALREADY_EXISTS receipt_id=$receiptId")
                 val existingCommit = remoteHead?.name ?: error("无法读取远端回执提交")
                 val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
                 return UploadResult(
@@ -189,20 +206,41 @@ class SshReceiptUploader(
             if (!same) {
                 copyFileStreaming(bundleFile!!, bundlePath)
                 stage = "写入并暂存 ZIP 回执包"
+                var phaseStartedAt = System.nanoTime()
+                UploadDiagnostics.setUploadContext("JGIT_ADD_START", bundleFile!!.length())
+                UploadDiagnostics.logMemory(filesDir, "JGIT_ADD_START", bundleFile!!.length())
                 git.add().addFilepattern("receipts/bundle.zip").call()
+                UploadDiagnostics.logMemory(
+                    filesDir, "JGIT_ADD_END", bundleFile!!.length(),
+                    "elapsed_ms=${(System.nanoTime() - phaseStartedAt) / 1_000_000L}"
+                )
                 stage = "创建本地回执提交"
+                phaseStartedAt = System.nanoTime()
+                UploadDiagnostics.setUploadContext("JGIT_COMMIT_START", bundleFile!!.length())
+                UploadDiagnostics.logMemory(filesDir, "JGIT_COMMIT_START", bundleFile!!.length())
                 git.commit().setMessage("Upload Android phone probe receipt $receiptId")
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
+                UploadDiagnostics.logMemory(
+                    filesDir, "JGIT_COMMIT_END", bundleFile!!.length(),
+                    "elapsed_ms=${(System.nanoTime() - phaseStartedAt) / 1_000_000L}"
+                )
                 recordStage("本地写入与提交")
             }
             var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
+                val pushStartedAt = System.nanoTime()
+                UploadDiagnostics.setUploadContext("JGIT_PUSH_START", bundleFile?.length() ?: 0L)
+                UploadDiagnostics.logMemory(filesDir, "JGIT_PUSH_START", bundleFile?.length() ?: 0L)
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
                     .setTransportConfigCallback { transport ->
                         if (transport is SshTransport) transport.sshSessionFactory = factory
                     }.call()
+                UploadDiagnostics.logMemory(
+                    filesDir, "JGIT_PUSH_END", bundleFile?.length() ?: 0L,
+                    "elapsed_ms=${(System.nanoTime() - pushStartedAt) / 1_000_000L}"
+                )
                 stage = "解析 GitHub 推送确认结果"
                 val updates = pushResults.flatMap { it.remoteUpdates }
                 val expectedCommit = git.repository.resolve(Constants.HEAD)?.name
@@ -217,6 +255,8 @@ class SshReceiptUploader(
             // Push acceptance is the upload confirmation. Cloud validation and
             // processing are tracked separately by the existing processed ledger.
             val commitSha = acceptedCommitSha ?: error("无法确认上传提交")
+            UploadDiagnostics.setUploadContext("UPLOAD_SUCCESS", bundleFile?.length() ?: 0L)
+            UploadDiagnostics.logMemory(filesDir, "UPLOAD_SUCCESS", bundleFile?.length() ?: 0L, "receipt_id=$receiptId")
             // Upload confirmation is not cloud processing confirmation. Keep all local
             // receipt bytes until a later refresh verifies the immutable processed record.
             val totalMs = (System.nanoTime() - totalStartedAt) / 1_000_000L
@@ -225,6 +265,11 @@ class SshReceiptUploader(
                 UploadDisposition.UPLOADED
             )
         } catch (error: Exception) {
+            UploadDiagnostics.setUploadContext("UPLOAD_FAILED:$stage", bundleFile?.length() ?: currentZipSizeFallback(receiptFile))
+            UploadDiagnostics.log(
+                filesDir, "UPLOAD_FAILED",
+                "stage=$stage exception=${error.javaClass.name} stack=${error.stackTraceToString().replace('\n', '|')}"
+            )
             throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
         } finally {
             git?.close()
@@ -405,6 +450,8 @@ private fun extractBundleReceiptForStatus(bundle: File, directory: File): File {
         return temporary
     } catch (error: Exception) { temporary.delete(); throw error }
 }
+
+private fun currentZipSizeFallback(receiptFile: File): Long = receiptFile.length()
 
 private const val MAX_RECEIPT_ENTRY_BYTES = 100L * 1024L * 1024L
 private const val MAX_BUNDLE_BYTES = 50L * 1024L * 1024L
