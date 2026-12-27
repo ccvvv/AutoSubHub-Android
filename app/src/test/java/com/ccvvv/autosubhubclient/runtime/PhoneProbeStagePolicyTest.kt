@@ -136,6 +136,28 @@ class PhoneProbeStagePolicyTest {
         assertEquals("rpm_zero", PhoneProbeStagePolicy.networkQualityFailureReason(result))
     }
 
+    @Test fun rpmBelowFiftyFailsEvenWhenSteadySpeedPasses() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("download_capacity_last_2s_bps", 60_000_000)
+            .put("download_rpm", 49)
+            .put("download_rpm_final", 49)
+            .put("skip_upload", true)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals("low_rpm", PhoneProbeStagePolicy.networkQualityFailureReason(result))
+        assertEquals("不通过（low_rpm）", PhoneProbeStagePolicy.networkQualityVerdict(result))
+    }
+
+    @Test fun missingFinalSteadyRpmIsTreatedAsZeroNotLegacyStartupRpm() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("download_capacity_last_2s_bps", 60_000_000)
+            .put("download_rpm", 300)
+            .put("skip_upload", true)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals("rpm_zero", PhoneProbeStagePolicy.networkQualityFailureReason(result))
+    }
+
     @Test fun belowFortyMbpsIsNotPassedRegardlessOfExperienceMetrics() {
         val result = org.json.JSONObject()
             .put("status", "measured")
@@ -144,7 +166,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_last_2s_bps", 39_999_999)
             .put("download_rpm", 500)
             .put("download_variation_pct", 1.0)
-        assertEquals("不通过", PhoneProbeStagePolicy.networkQualityVerdict(result))
+        assertEquals("不通过（速度不足）", PhoneProbeStagePolicy.networkQualityVerdict(result))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
@@ -234,6 +256,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_mean_bps", 38_000_000)
             .put("download_capacity_last_2s_bps", 40_000_000)
             .put("download_rpm", 0)
+            .put("download_rpm_final", 50)
             .put("skip_upload", true)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
