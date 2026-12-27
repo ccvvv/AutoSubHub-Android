@@ -1,5 +1,7 @@
 package com.ccvvv.autosubhubclient.backend
 
+import android.util.Debug
+import android.util.Log
 import android.util.JsonReader
 import android.util.JsonToken
 import org.eclipse.jgit.api.Git
@@ -54,6 +56,7 @@ class SshReceiptUploader(
         }
         config.validate()
         require(receiptFile.isFile) { "本地回执文件不存在" }
+        logUploadMemory("upload_start_before_zip", receiptFile.length())
         val taskDir = receiptFile.parentFile ?: error("回执目录无效")
         val candidateFile = File(taskDir, "receipt.candidate.yaml")
         val manifestFile = File(taskDir, "receipt.manifest.json")
@@ -111,6 +114,7 @@ class SshReceiptUploader(
             createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
             require(bundleFile!!.length() in 1..MAX_BUNDLE_BYTES) { "ZIP 回执包超过云端 50 MB 接收限制" }
             recordStage("流式压缩三份回执文件")
+            logUploadMemory("upload_start_after_zip", bundleFile!!.length())
             val callback = org.eclipse.jgit.api.TransportConfigCallback { transport ->
                 if (transport is SshTransport) transport.sshSessionFactory = factory
             }
@@ -189,15 +193,20 @@ class SshReceiptUploader(
             if (!same) {
                 copyFileStreaming(bundleFile!!, bundlePath)
                 stage = "写入并暂存 ZIP 回执包"
+                logUploadMemory("jgit_add_start", bundleFile!!.length())
                 git.add().addFilepattern("receipts/bundle.zip").call()
+                logUploadMemory("jgit_add_complete", bundleFile!!.length())
                 stage = "创建本地回执提交"
+                logUploadMemory("jgit_commit_start", bundleFile!!.length())
                 git.commit().setMessage("Upload Android phone probe receipt $receiptId")
+                logUploadMemory("jgit_commit_complete", bundleFile!!.length())
                     .setAuthor("AutoSubHub Android", "ccvvv@users.noreply.github.com")
                     .setCommitter("AutoSubHub Android", "ccvvv@users.noreply.github.com").call()
                 recordStage("本地写入与提交")
             }
             var acceptedCommitSha: String? = null
                 stage = "SSH 推送 probe-receipts 分支"
+                logUploadMemory("jgit_push_start", bundleFile!!.length())
                 val pushResults = git.push().setRemote("origin")
                     .setRefSpecs(org.eclipse.jgit.transport.RefSpec("refs/heads/$RECEIPT_BRANCH:refs/heads/$RECEIPT_BRANCH"))
                     .setTransportConfigCallback { transport ->
@@ -225,7 +234,12 @@ class SshReceiptUploader(
                 UploadDisposition.UPLOADED
             )
         } catch (error: Exception) {
+            Log.e(TAG, "receipt_upload_failed stage=$stage thread=${Thread.currentThread().name}", error)
             throw IllegalStateException("SSH 上传失败阶段：$stage；错误类型：${error.javaClass.simpleName}", error)
+        } catch (error: Throwable) {
+            // Includes fatal VM errors such as OOM: log the stack, then rethrow unchanged.
+            Log.e(TAG, "receipt_upload_fatal stage=$stage thread=${Thread.currentThread().name}", error)
+            throw error
         } finally {
             git?.close()
             factory.close()
@@ -404,6 +418,21 @@ private fun extractBundleReceiptForStatus(bundle: File, directory: File): File {
         }
         return temporary
     } catch (error: Exception) { temporary.delete(); throw error }
+}
+
+private const val TAG = "SshReceiptUploader"
+
+private fun logUploadMemory(stage: String, zipBytes: Long) {
+    val runtime = Runtime.getRuntime()
+    val memoryInfo = Debug.MemoryInfo()
+    Debug.getMemoryInfo(memoryInfo)
+    val javaUsed = runtime.totalMemory() - runtime.freeMemory()
+    Log.i(
+        TAG,
+        "receipt_upload_diag stage=$stage zip_bytes=$zipBytes " +
+            "java_heap_used_bytes=$javaUsed java_heap_max_bytes=${runtime.maxMemory()} " +
+            "pss_kb=${memoryInfo.totalPss} thread=${Thread.currentThread().name}"
+    )
 }
 
 private const val MAX_RECEIPT_ENTRY_BYTES = 100L * 1024L * 1024L
