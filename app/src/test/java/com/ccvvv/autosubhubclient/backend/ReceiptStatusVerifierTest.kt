@@ -85,8 +85,7 @@ class ReceiptStatusVerifierTest {
                 out.write("]}")
             }
             val started = System.nanoTime()
-            val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
-                .joinToString("") { "%02x".format(it) }
+            val digest = ReceiptStatusVerifier.sha256(file)
             val processed = """{"schema_version":1,"status":"processed","receipt_sha256":"$digest","candidate_commit":"$candidate"}"""
                 .toByteArray(Charsets.UTF_8)
             val status = ReceiptStatusVerifier.verify(file, null, processed)
