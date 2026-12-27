@@ -116,16 +116,13 @@ internal object DownloadPrefilter {
             val started = nowMs()
             val deadline = started + WINDOW_MS
             var attemptBytes = 0L
-            var attemptRequests = 0
-            var attemptFailed = false
             try {
                 while (nowMs() < deadline) {
                     val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
                     if (remainingMs <= 0L) break
                     // BYTE_LIMIT is a per-request chunk size, not a total-window cap.
-                    val received = fetch(remainingMs, BYTE_LIMIT)
-                    attemptRequests++
                     requestCount++
+                    val received = fetch(remainingMs, BYTE_LIMIT)
                     if (received <= 0L) {
                         if (attemptBytes == 0L) {
                             throw IOException("download returned no data")
@@ -155,7 +152,6 @@ internal object DownloadPrefilter {
                     throw failure
                 }
                 lastError = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
-                attemptFailed = true
                 // Do not retain bytes from a failed measurement window.
                 finalBytes = 0L
                 finalElapsedMs = 0L
