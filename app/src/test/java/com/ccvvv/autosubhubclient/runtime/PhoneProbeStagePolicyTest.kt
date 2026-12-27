@@ -81,6 +81,54 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.streamingGate(0))
     }
 
+    @Test fun networkQualityVerdictRequiresAllExperienceMetricsForPremiumLabel() {
+        val excellent = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 1200)
+            .put("download_capacity_mean_bps", 42_000_000)
+            .put("download_capacity_last_2s_bps", 40_000_000)
+            .put("download_rpm", 1)
+            .put("download_variation_pct", 20.0)
+        assertEquals("优质通过", PhoneProbeStagePolicy.networkQualityVerdict(excellent))
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(excellent))
+    }
+
+    @Test fun highVariationIsLabeledSeparatelyWhenSteadySpeedPasses() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 100)
+            .put("download_capacity_mean_bps", 80_000_000)
+            .put("download_capacity_last_2s_bps", 60_000_000)
+            .put("download_rpm", 120)
+            .put("download_variation_pct", 20.01)
+        assertEquals("通过（高波动）", PhoneProbeStagePolicy.networkQualityVerdict(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
+    @Test fun zeroFinalRpmOrLatencyAbove1200IsLabeledLowResponse() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 1258)
+            .put("download_capacity_mean_bps", 50_000_000)
+            .put("download_capacity_last_2s_bps", 54_800_000)
+            .put("download_rpm", 0)
+            .put("download_variation_pct", 81.0)
+        assertEquals("通过（高波动、低响应/高延迟）", PhoneProbeStagePolicy.networkQualityVerdict(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
+    @Test fun belowFortyMbpsIsNotPassedRegardlessOfExperienceMetrics() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 20)
+            .put("download_capacity_mean_bps", 39_999_999)
+            .put("download_capacity_last_2s_bps", 39_999_999)
+            .put("download_rpm", 500)
+            .put("download_variation_pct", 1.0)
+        assertEquals("不通过", PhoneProbeStagePolicy.networkQualityVerdict(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
     @Test fun networkQualityStageIsTheFinalPipelineGate() {
         val valid = org.json.JSONObject()
             .put("status", "measured").put("idle_latency_ms", 25)
