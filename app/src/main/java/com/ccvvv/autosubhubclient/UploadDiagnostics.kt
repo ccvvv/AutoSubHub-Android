@@ -26,8 +26,8 @@ object UploadDiagnostics {
     @Volatile private var currentStage: String = "IDLE"
     @Volatile private var currentZipBytes: Long = -1L
 
-    private fun directory(app: Application): File =
-        File(app.filesDir, "upload_diag").apply { if (!exists()) mkdirs() }
+    private fun directory(filesDir: File): File =
+        File(filesDir, "upload_diag").apply { if (!exists()) mkdirs() }
 
     private fun timestamp(): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
@@ -37,10 +37,10 @@ object UploadDiagnostics {
         if (zipBytes != null) currentZipBytes = zipBytes
     }
 
-    fun log(app: Application, event: String, details: String = "") {
+    fun log(filesDir: File, event: String, details: String = "") {
         synchronized(lock) {
             try {
-                val dir = directory(app)
+                val dir = directory(filesDir)
                 val file = File(dir, "upload_diag.log")
                 if (file.isFile && file.length() >= MAX_LOG_BYTES) {
                     val rotated = File(dir, "upload_diag_${System.currentTimeMillis()}.log")
@@ -58,8 +58,8 @@ object UploadDiagnostics {
         }
     }
 
-    fun readRecentSummary(app: Application, maxChars: Int = 6000): String {
-        val file = File(directory(app), "upload_diag.log")
+    fun readRecentSummary(filesDir: File, maxChars: Int = 6000): String {
+        val file = File(directory(filesDir), "upload_diag.log")
         if (!file.isFile) return "尚无持久化上传诊断记录"
         return runCatching {
             val text = file.readText(Charsets.UTF_8)
@@ -67,18 +67,18 @@ object UploadDiagnostics {
         }.getOrElse { "读取上传诊断日志失败：${it.javaClass.simpleName}" }
     }
 
-    fun logCallsite(app: Application, event: String) {
+    fun logCallsite(filesDir: File, event: String) {
         val trace = Throwable("Callsite: $event")
-        log(app, event, "callsite=${trace.stackTraceToString().replace('\n', '|')}")
+        log(filesDir, event, "callsite=${trace.stackTraceToString().replace('\n', '|')}")
     }
 
-    fun logMemory(app: Application, event: String, zipBytes: Long = currentZipBytes, details: String = "") {
+    fun logMemory(filesDir: File, event: String, zipBytes: Long = currentZipBytes, details: String = "") {
         val runtime = Runtime.getRuntime()
         val memory = Debug.MemoryInfo()
         Debug.getMemoryInfo(memory)
         val javaUsed = runtime.totalMemory() - runtime.freeMemory()
         log(
-            app, event,
+            filesDir, event,
             "stage=$currentStage zip_bytes=$zipBytes java_heap_used_bytes=$javaUsed " +
                 "java_heap_max_bytes=${runtime.maxMemory()} java_heap_total_bytes=${runtime.totalMemory()} " +
                 "java_heap_free_bytes=${runtime.freeMemory()} native_heap_allocated_bytes=${Debug.getNativeHeapAllocatedSize()} " +
@@ -113,20 +113,20 @@ object UploadDiagnostics {
                     }.onSuccess { trace = it.orEmpty() }
                 }
                 log(
-                    app, "PROCESS_EXIT_HISTORY",
+                    app.filesDir, "PROCESS_EXIT_HISTORY",
                     "index=$index reason=$reason reason_code=${info.reason} " +
                         "timestamp_ms=${info.timestamp} description=${safe(info.description)} " +
                         if (trace.isBlank()) "" else "trace=${safe(trace)}"
                 )
             }
         } catch (error: Throwable) {
-            log(app, "PROCESS_EXIT_HISTORY_ERROR", "error=${safe(error.stackTraceToString())}")
+            log(app.filesDir, "PROCESS_EXIT_HISTORY_ERROR", "error=${safe(error.stackTraceToString())}")
         }
     }
 
     fun writeCrash(app: Application, thread: Thread, error: Throwable) {
         synchronized(lock) {
-            val dir = directory(app)
+            val dir = directory(app.filesDir)
             val name = "crash_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.log"
             val file = File(dir, name)
             val runtime = Runtime.getRuntime()
@@ -192,6 +192,6 @@ class AutoSubHubApplication : Application() {
                 kotlin.system.exitProcess(10)
             }
         }
-        UploadDiagnostics.log(this, "APPLICATION_START")
+        UploadDiagnostics.log(filesDir, "APPLICATION_START")
     }
 }
