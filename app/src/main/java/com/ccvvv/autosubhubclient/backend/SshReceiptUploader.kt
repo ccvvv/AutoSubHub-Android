@@ -422,6 +422,7 @@ private fun createReceiptBundle(destination: File, receipt: File, candidate: Fil
                 while (true) { val count = input.read(buffer); if (count < 0) break; zip.write(buffer, 0, count) }
             }
             zip.closeEntry()
+            UploadDiagnostics.setUploadContext("ZIP_IN_PROGRESS", destination.length())
         }
         zip.finish()
     }
