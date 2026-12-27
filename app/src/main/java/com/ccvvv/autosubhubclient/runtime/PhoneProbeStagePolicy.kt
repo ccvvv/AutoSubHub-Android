@@ -168,7 +168,11 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary"
+        val finalRpm = result.optInt("download_rpm_final", 0)
+        val failureReason = networkQualityFailureReason(result, referenceThresholdBps)
+        val rpmSummary = "最终稳态下载 RPM：$finalRpm（最低要求 ${NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM}）"
+        val failureSummary = failureReason?.let { "；失败原因：$it" }.orEmpty()
+        return "$cause；$comparison$measuredSummary；$rpmSummary$failureSummary；$variationSummary"
     }
 
     const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
