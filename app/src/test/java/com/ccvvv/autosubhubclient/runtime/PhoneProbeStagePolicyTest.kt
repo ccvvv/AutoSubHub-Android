@@ -268,7 +268,7 @@ class PhoneProbeStagePolicyTest {
 
     @Test fun downloadPrefilterConcurrencyIsFixedAtFive() {
         assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
-        assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+        assertEquals(5, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
