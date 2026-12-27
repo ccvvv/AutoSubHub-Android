@@ -911,14 +911,22 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
                                 else -> tenMbpsOrMore.incrementAndGet()
                             }
-                            if (measured.status == "prefilter_passed") {
+                            val passed = measured.status == "prefilter_passed"
+                            if (passed) {
                                 row.put("status", "prefilter_passed")
                                 passedCount.incrementAndGet()
                             } else {
                                 row.put("status", measured.status).put("failure_stage", "download_prefilter")
                                 failedCount.incrementAndGet()
-                                onProgress("【快速下载预筛淘汰】节点：$name；速度：${String.format(java.util.Locale.US, "%.3f", measured.avgSpeedMbps)} Mbps；字节：${measured.totalBytes}；原因：${measured.status}")
                             }
+                            val speedMbps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps)
+                            val speedMBps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps / 8.0)
+                            val resultLabel = when (measured.status) {
+                                "prefilter_passed" -> "通过"
+                                "prefilter_failed" -> "低速淘汰"
+                                else -> "连接失败"
+                            }
+                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
