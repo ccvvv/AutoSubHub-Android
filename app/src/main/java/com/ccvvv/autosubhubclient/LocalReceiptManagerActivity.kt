@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.ccvvv.autosubhubclient.UploadDiagnostics
 import com.ccvvv.autosubhubclient.backend.BackendConfig
 import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
@@ -25,6 +26,7 @@ class LocalReceiptManagerActivity : Activity() {
 
     private fun recordUploadLog(message: String) {
         uploadLogs.append(message).append('\n')
+        UploadDiagnostics.log(filesDir, "UPLOAD_UI_RESULT", message.replace('\n', '|'))
         setResult(RESULT_OK, Intent().putExtra("receipt_upload_log", uploadLogs.toString()))
     }
 
@@ -86,6 +88,7 @@ class LocalReceiptManagerActivity : Activity() {
                 text = "上传此回执（SSH）"
                 setOnClickListener {
                     isEnabled = false
+                    UploadDiagnostics.logMemory(filesDir, "UPLOAD_BUTTON_TAPPED", receipt.length(), "receipt_path=${receipt.name}")
                     executor.execute {
                         try {
                             val config = BackendConfig(repositoryUrl = getSharedPreferences("client_settings", MODE_PRIVATE)
@@ -189,6 +192,11 @@ class LocalReceiptManagerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) {
+            UploadDiagnostics.logCallsite(filesDir, "FINISH_ACTIVITY")
+        } else {
+            UploadDiagnostics.log(filesDir, "ACTIVITY_DESTROYED_NOT_FINISHING")
+        }
         executor.shutdownNow()
         super.onDestroy()
     }
