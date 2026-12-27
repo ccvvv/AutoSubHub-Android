@@ -1,7 +1,7 @@
 package com.ccvvv.autosubhubclient.backend
 
-import android.util.JsonReader
-import android.util.JsonToken
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import java.io.ByteArrayInputStream
 import java.io.BufferedInputStream
 import java.io.File
