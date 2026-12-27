@@ -88,7 +88,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_mean_bps", 42_000_000)
             .put("download_capacity_last_2s_bps", 40_000_000)
             .put("download_rpm", 0)
-            .put("download_rpm_final", 1)
+            .put("download_rpm_final", 50)
             .put("skip_upload", true)
             .put("download_variation_pct", 20.0)
         assertEquals("优质通过", PhoneProbeStagePolicy.networkQualityVerdict(excellent))
@@ -114,6 +114,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_mean_bps", 80_000_000)
             .put("download_capacity_last_2s_bps", 60_000_000)
             .put("download_rpm", 120)
+            .put("download_rpm_final", 120)
             .put("skip_upload", true)
             .put("download_variation_pct", 20.01)
         assertEquals("通过（高波动）", PhoneProbeStagePolicy.networkQualityVerdict(result))
@@ -130,8 +131,9 @@ class PhoneProbeStagePolicyTest {
             .put("download_rpm_final", 0)
             .put("skip_upload", true)
             .put("download_variation_pct", 81.0)
-        assertEquals("通过（高波动、低响应/高延迟）", PhoneProbeStagePolicy.networkQualityVerdict(result))
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals("不通过（rpm_zero）", PhoneProbeStagePolicy.networkQualityVerdict(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals("rpm_zero", PhoneProbeStagePolicy.networkQualityFailureReason(result))
     }
 
     @Test fun belowFortyMbpsIsNotPassedRegardlessOfExperienceMetrics() {
@@ -150,7 +152,7 @@ class PhoneProbeStagePolicyTest {
         val valid = org.json.JSONObject()
             .put("status", "measured").put("idle_latency_ms", 25)
             .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000).put("upload_capacity_bps", 500_000)
-            .put("download_rpm", 100).put("upload_rpm", 80)
+            .put("download_rpm", 100).put("download_rpm_final", 100).put("upload_rpm", 80)
             .put("download_capacity_accuracy", "Medium").put("upload_capacity_accuracy", "Low")
             .put("download_rpm_accuracy", "High").put("upload_rpm_accuracy", "Medium")
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(valid))
@@ -167,6 +169,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("upload_capacity_bps", 500_000)
             .put("download_rpm", 100)
+            .put("download_rpm_final", 100)
             .put("upload_rpm", 80)
             .put("download_capacity_accuracy", "Medium")
             .put("upload_capacity_accuracy", "Low")
@@ -204,6 +207,7 @@ class PhoneProbeStagePolicyTest {
             .put("idle_latency_ms", 28)
             .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("download_rpm", 120)
+            .put("download_rpm_final", 120)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
@@ -216,8 +220,10 @@ class PhoneProbeStagePolicyTest {
             .put("idle_latency_ms", 35)
             .put("download_capacity_bps", 50_000_000).put("download_capacity_mean_bps", 50_000_000).put("download_capacity_last_2s_bps", 50_000_000)
             .put("download_rpm", 0)
+            .put("download_rpm_final", 0)
             .put("upload_capacity", "未执行（仅下载模式）")
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals("rpm_zero", PhoneProbeStagePolicy.networkQualityFailureReason(result))
     }
 
     @Test fun steadyThroughputAtFortyMbpsPassesWhenWholeWindowMeanIsBelowForty() {
@@ -242,6 +248,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_mean_bps", 24_000_000)
             .put("download_capacity_last_2s_bps", 30_000_000)
             .put("download_rpm", 25)
+            .put("download_rpm_final", 25)
             .put("skip_upload", true)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
         org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("低速失败"))
