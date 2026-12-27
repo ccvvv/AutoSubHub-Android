@@ -152,7 +152,7 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(10, eligibleNodes)
+        return minOf(5, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
