@@ -106,6 +106,7 @@ internal object PrefilterObservability {
         downloadRetryFailed: Int,
         requestCount: Int,
         error: String?,
+        failureCategory: String?,
         exceptionType: String?,
         stackTrace: String?,
         retryable: Boolean?,
@@ -121,7 +122,7 @@ internal object PrefilterObservability {
             isFailed -> "FAILED"
             else -> "PASSED"
         }
-        val classification = if (isError) classify(exceptionType, error, null, retryable) else null
+        val classification = if (isError) classify(exceptionType, error, failureCategory, retryable) else null
         val endedAt = System.currentTimeMillis()
         val safeStack = stackTrace?.lineSequence()?.take(12)?.joinToString("\n")?.take(6000)
         val digest = sha256(nodeId)
@@ -142,9 +143,9 @@ internal object PrefilterObservability {
         return JSONObject()
             .put("event_id", "evt-" + UUID.randomUUID().toString())
             .put("trace_id", traceId)
-            .put("node_id", digest)
+            .put("node_id", nodeId)
             .put("stage", "download_prefilter")
-            .put("test_case", if (error?.contains("config", true) == true) "apple_cdn_config" else "apple_cdn_download")
+            .put("test_case", if (failureCategory == "config_failed") "apple_cdn_config" else "apple_cdn_download")
             .put("outcome", outcome)
             .put("error_code", classification?.code ?: JSONObject.NULL)
             .put("error_category", classification?.category ?: JSONObject.NULL)
