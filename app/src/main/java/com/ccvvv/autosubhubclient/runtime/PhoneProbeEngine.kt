@@ -961,6 +961,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("failure_category", measured.failureCategory ?: JSONObject.NULL)
                                 .put("config_connect_timeout_ms", DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
                                 .put("config_read_timeout_ms", DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
+                                .put("config_elapsed_ms", measured.configElapsedMs)
                                 .put("config_attempt_count", measured.configStats.attempts)
                                 .put("config_retry_succeeded", measured.configStats.retrySucceeded)
                                 .put("config_retry_failed", measured.configStats.retryFailed)
