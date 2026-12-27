@@ -241,8 +241,8 @@ class PhoneProbeStagePolicyTest {
                 org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 16.0)),
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("avg_speed_mbps", 32.0)),
-            org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("avg_speed_mbps", 40.0)),
+            org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 30).put("avg_speed_mbps", 40.0)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("avg_speed_mbps", 80.0)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
@@ -259,8 +259,8 @@ class PhoneProbeStagePolicyTest {
         assertEquals(1, summary.noDataErrors)
         assertEquals(5, summary.classified)
         assertEquals(rows.size, summary.total)
-        assertEquals(2, summary.passed)
-        assertEquals(3, summary.lowSpeedRejected)
+        assertEquals(3, summary.passed)
+        assertEquals(2, summary.lowSpeedRejected)
         assertEquals(1, summary.otherFailures)
         org.junit.Assert.assertTrue(summary.logLines("12:34:56").contains(
             "[12:34:56] 预筛速度区间分布（MB/s）：<3: 1 | 3-5: 1 | 5-10: 1 | 10-20: 1 | >=20: 1"))
