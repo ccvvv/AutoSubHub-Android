@@ -12,7 +12,7 @@ import java.util.concurrent.ThreadFactory
 internal object DownloadPrefilter {
     const val WINDOW_MS = 3_000L
     const val BYTE_LIMIT = 1024L * 1024L
-    const val MIN_SPEED_MBPS = 1.0
+    const val MIN_SPEED_MBPS = 5.0
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class Result(
@@ -24,7 +24,7 @@ internal object DownloadPrefilter {
         val error: String? = null
     )
 
-    /** Testable serial request loop. The clock includes config lookup and every GET. */
+    /** Stop at 1 MiB only when average speed reaches 5 Mbps; otherwise use the full 3-second window. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
@@ -34,19 +34,23 @@ internal object DownloadPrefilter {
         var total = 0L
         var requestCount = 0
         var error: String? = null
-        while (total < BYTE_LIMIT) {
+        while (true) {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
             if (remainingMs <= 0L) break
-            val remainingBytes = BYTE_LIMIT - total
             val received = try {
-                fetch(remainingMs, remainingBytes)
+                // Each GET is capped at 1 MiB. If that first MiB is below the
+                // 5 Mbps gate, continue with another serial GET until 3 seconds.
+                fetch(remainingMs, BYTE_LIMIT)
             } catch (failure: Exception) {
                 error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
                 0L
             }
             requestCount++
-            if (received <= 0L) break
-            total += received.coerceAtMost(remainingBytes)
+            if (received > 0L) total += received
+            if (total == 0L && received <= 0L) break
+            val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
+            val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
+            if (total >= BYTE_LIMIT && speedSoFar >= MIN_SPEED_MBPS) break
         }
         val elapsed = (nowMs() - started).coerceAtLeast(1L)
         val speed = total * 8.0 / elapsed / 1000.0
