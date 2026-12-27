@@ -27,7 +27,7 @@ class DownloadPrefilterTest {
     @Test fun configTimeoutsAreIndependentAndNotCappedByThreeSecondWindow() {
         assertTrue(DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
         assertTrue(DownloadPrefilter.CONFIG_READ_TIMEOUT_MS > DownloadPrefilter.WINDOW_MS)
-        assertEquals(8_000L, DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
+        assertEquals(5_000L, DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
         assertEquals(8_000L, DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
     }
 
