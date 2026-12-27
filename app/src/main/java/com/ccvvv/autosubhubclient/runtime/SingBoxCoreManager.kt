@@ -283,7 +283,9 @@ class SingBoxCoreManager(
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             val downloadRpmObservations = ArrayList<NetworkQualitySamplingPolicy.RpmObservation>()
             fun finalDownloadRpm(): Int {
-                val windowEnd = sampleTimes.lastOrNull() ?: System.nanoTime()
+                val latestSampleAt = sampleTimes.lastOrNull() ?: 0L
+                val latestRpmAt = downloadRpmObservations.lastOrNull()?.timestampNanos ?: 0L
+                val windowEnd = maxOf(latestSampleAt, latestRpmAt).takeIf { it > 0L } ?: System.nanoTime()
                 return NetworkQualitySamplingPolicy.lastRpmInWindow(downloadRpmObservations, windowEnd)
             }
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
