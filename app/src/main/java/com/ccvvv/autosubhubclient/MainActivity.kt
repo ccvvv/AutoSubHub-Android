@@ -200,14 +200,14 @@ class MainActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(padding / 2, padding / 2, padding / 2, padding / 2)
-            text = "上传闪退诊断（持久化）\\n" + UploadDiagnostics.readRecentSummary(filesDir)
+            text = "上传闪退诊断（持久化）\n" + UploadDiagnostics.readRecentSummary(filesDir)
         }
         root.addView(uploadDiagnosticSummary)
         root.addView(Button(this).apply {
             text = "刷新上传诊断摘要"
             setOnClickListener {
                 uploadDiagnosticSummary.text =
-                    "上传闪退诊断（持久化）\\n" + UploadDiagnostics.readRecentSummary(filesDir)
+                    "上传闪退诊断（持久化）\n" + UploadDiagnostics.readRecentSummary(filesDir)
             }
         })
         UploadDiagnostics.log(filesDir, "MAIN_ACTIVITY_ON_CREATE")
