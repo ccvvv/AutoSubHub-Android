@@ -112,10 +112,10 @@ class SshReceiptUploader(
         try {
             bundleFile = File.createTempFile("receipt-bundle-", ".zip", taskDir)
             val zipStartedAt = System.nanoTime()
-            UploadDiagnostics.setUploadContext("ZIP_START", receiptFile.length())
+            UploadDiagnostics.setUploadContext("ZIP_START", 0L)
             UploadDiagnostics.logMemory(
-                filesDir, "ZIP_START", receiptFile.length(),
-                "receipt_bytes=${receiptFile.length()} candidate_bytes=${candidateFile.length()} manifest_bytes=${manifestFile.length()}"
+                filesDir, "ZIP_START", 0L,
+                "source_receipt_bytes=${receiptFile.length()} candidate_bytes=${candidateFile.length()} manifest_bytes=${manifestFile.length()}"
             )
             createReceiptBundle(bundleFile!!, receiptFile, candidateFile, manifestFile)
             val zipElapsedMs = (System.nanoTime() - zipStartedAt) / 1_000_000L
