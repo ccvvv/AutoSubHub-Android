@@ -395,6 +395,8 @@ class PhoneProbeStagePolicyTest {
     @Test fun probeFailureClassificationSeparatesUnlockFailuresFromTransportPressure() {
         assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("service_restricted"))
         assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("http_rejected"))
+        assertEquals("unlock_failed", PhoneProbeStagePolicy.classifyProbeFailure("failed", "IllegalStateException", "Sing-box 实际代理请求 HTTP 403"))
+        assertEquals("connection_error", PhoneProbeStagePolicy.classifyProbeFailure("unknown", null, "UnknownHostException: no such host"))
         assertEquals("timeout", PhoneProbeStagePolicy.classifyProbeFailure("unknown", "SocketTimeoutException", "Read timed out"))
         assertEquals("connection_error", PhoneProbeStagePolicy.classifyProbeFailure("connection_failed", "SocketException", "Connection reset"))
         assertEquals("connection_limit", PhoneProbeStagePolicy.classifyProbeFailure("test_error", "IOException", "Too many open files"))
