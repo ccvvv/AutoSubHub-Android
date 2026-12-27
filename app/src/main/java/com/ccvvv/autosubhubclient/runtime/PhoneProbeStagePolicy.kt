@@ -12,6 +12,55 @@ object PhoneProbeStagePolicy {
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
+    data class DownloadPrefilterSummary(
+        val belowOne: Int, val oneToThree: Int, val threeToFive: Int,
+        val fiveToTen: Int, val tenOrMore: Int, val noDataErrors: Int,
+        val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int
+    ) {
+        val classified: Int get() = belowOne + oneToThree + threeToFive + fiveToTen + tenOrMore
+        val total: Int get() = classified + noDataErrors
+        fun logLines(timestamp: String): String =
+            "[$timestamp] 预筛速度区间分布：<1 Mbps: $belowOne | 1-3 Mbps: $oneToThree | 3-5 Mbps: $threeToFive | 5-10 Mbps: $fiveToTen | >=10 Mbps: $tenOrMore" +
+                "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
+                (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
+    }
+
+    /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
+    fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
+        var belowOne = 0; var oneToThree = 0; var threeToFive = 0
+        var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
+        var passed = 0; var lowSpeedRejected = 0; var otherFailures = 0
+        rows.forEach { row ->
+            val detail = row.optJSONObject("download_prefilter") ?: return@forEach
+            val status = detail.optString("status")
+            val bytes = detail.optLong("total_bytes", 0L)
+            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
+            if (status == "prefilter_error" && bytes == 0L) {
+                noDataErrors++
+                otherFailures++
+                return@forEach
+            }
+            if (speed.isFinite()) {
+                when {
+                    speed < 1.0 -> belowOne++
+                    speed < 3.0 -> oneToThree++
+                    speed < 5.0 -> threeToFive++
+                    speed < 10.0 -> fiveToTen++
+                    else -> tenOrMore++
+                }
+            }
+            when {
+                status == "prefilter_passed" -> passed++
+                status == "prefilter_failed" -> lowSpeedRejected++
+                else -> otherFailures++
+            }
+        }
+        return DownloadPrefilterSummary(
+            belowOne, oneToThree, threeToFive, fiveToTen, tenOrMore,
+            noDataErrors, passed, lowSpeedRejected, otherFailures
+        )
+    }
+
     /** Keep an earlier gate result when a later stage invocation skips TCP. */
     fun statusAfterSkippedTcp(currentStatus: String, hasPriorStageResult: Boolean): String =
         if (hasPriorStageResult) currentStatus else "tcp_passed"

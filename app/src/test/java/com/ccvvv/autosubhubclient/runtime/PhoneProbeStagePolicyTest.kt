@@ -194,6 +194,37 @@ class PhoneProbeStagePolicyTest {
             PhoneProbeStagePolicy.Stage.DOWNLOAD_PREFILTER, PhoneProbeStagePolicy.Gate.FAILED))
     }
 
+    @Test fun prefilterDistributionIncludesRejectedNodesAndExcludesOnlyZeroByteErrors() {
+        val rows = listOf(
+            org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 0.7)),
+            org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("avg_speed_mbps", 1.0)),
+            org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("avg_speed_mbps", 3.0)),
+            org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("avg_speed_mbps", 5.0)),
+            org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 50).put("avg_speed_mbps", 10.0)),
+            org.json.JSONObject().put("status", "prefilter_error").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_error").put("total_bytes", 0).put("avg_speed_mbps", 0.0))
+        )
+        val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(rows)
+        assertEquals(1, summary.belowOne)
+        assertEquals(1, summary.oneToThree)
+        assertEquals(1, summary.threeToFive)
+        assertEquals(1, summary.fiveToTen)
+        assertEquals(1, summary.tenOrMore)
+        assertEquals(1, summary.noDataErrors)
+        assertEquals(5, summary.classified)
+        assertEquals(rows.size, summary.total)
+        assertEquals(2, summary.passed)
+        assertEquals(3, summary.lowSpeedRejected)
+        assertEquals(1, summary.otherFailures)
+        org.junit.Assert.assertTrue(summary.logLines("12:34:56").contains(
+            "[12:34:56] 预筛速度区间分布：<1 Mbps: 1 | 1-3 Mbps: 1 | 3-5 Mbps: 1 | 5-10 Mbps: 1 | >=10 Mbps: 1"))
+    }
+
     @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
         assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
         assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
