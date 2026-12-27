@@ -1028,7 +1028,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8_000_000.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val lowSpeedFailure = !passed && steadyDownloadBps < 40_000_000L
+                        val lowSpeedFailure = !passed && probeResult.optString("status") == "measured" &&
+                            steadyDownloadBps > 0L && steadyDownloadBps < 40_000_000L
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
                             probeResult.optInt("download_rpm", -1) == 0
