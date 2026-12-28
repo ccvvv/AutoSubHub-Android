@@ -132,7 +132,7 @@ internal object DownloadPrefilter {
             errorType = chunk.errorType ?: errorType
 
             val elapsed = (after - started).coerceAtLeast(0L)
-            if (elapsed >= OBSERVE_ONLY_MS && samples.size >= 2) {
+            if (elapsed >= OBSERVE_ONLY_MS + STABLE_WINDOW_MS && samples.size >= 2) {
                 val lastTwo = samples.takeLast(2)
                 val steady = lastTwo.sumOf { it.bytes } * 1000.0 /
                     lastTwo.sumOf { it.elapsedMs }.coerceAtLeast(1L)
@@ -282,14 +282,16 @@ internal object DownloadPrefilter {
                 warmupResult
             },
             fetch = { remainingMs, _ ->
+                val fetchStarted = nowMs()
                 try {
                     if (session == null) session = openSession(minOf(remainingMs, CONFIG_TIMEOUT_MS))
                     val active = session!!
-                    active.connection.readTimeout = remainingMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
-                    val sampleStarted = nowMs()
+                    val leftMs = (remainingMs - (nowMs() - fetchStarted)).coerceAtLeast(0L)
+                    if (leftMs <= 0L) return@measure ChunkResult(0L)
+                    active.connection.readTimeout = leftMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
                     var received = 0L
                     val buffer = ByteArray(32 * 1024)
-                    while (nowMs() - sampleStarted < remainingMs) {
+                    while (nowMs() - fetchStarted < remainingMs) {
                         val count = active.input.read(buffer)
                         if (count < 0) {
                             active.close()
