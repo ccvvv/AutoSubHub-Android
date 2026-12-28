@@ -224,11 +224,15 @@ internal object NetworkQualityDnsPreflight {
                 }
             } catch (e: Socks5ConnectFailure) {
                 t.connectStatus = e.responseStatus
+                if (e.connectStartedAtNanos != null) {
+                    t.tcp += e.connectElapsedMs
+                    t.record("tcp_connect", e.connectStartedAtNanos, overallStarted)
+                }
                 throw StageFailure(e.failureStage, e)
             }
             t.connectStatus = exchange.responseStatus
             t.tcp += exchange.connectElapsedMs
-            t.record("tcp_connect", System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(exchange.connectElapsedMs), overallStarted)
+            t.record("tcp_connect", exchange.connectStartedAtNanos, overallStarted)
 
 
             val tlsStart = System.nanoTime()
@@ -291,6 +295,7 @@ internal object NetworkQualityDnsPreflight {
         } else requestedStage
 
     internal data class Socks5ConnectExchange(
+        val connectStartedAtNanos: Long,
         val connectElapsedMs: Long,
         val responseStatus: Int?
     )
@@ -298,6 +303,8 @@ internal object NetworkQualityDnsPreflight {
     internal class Socks5ConnectFailure(
         val failureStage: NetworkQualityDnsFailureStage,
         val responseStatus: Int?,
+        val connectStartedAtNanos: Long? = null,
+        val connectElapsedMs: Long = 0L,
         cause: Exception
     ) : IOException(cause.message ?: "SOCKS5 exchange failed", cause)
 
@@ -337,7 +344,8 @@ internal object NetworkQualityDnsPreflight {
                     socket.getOutputStream().flush()
                 }
             } catch (e: Exception) {
-                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e), null, e)
+                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e),
+                    null, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_write", writeStart, elapsedMs(writeStart), null)
             }
@@ -346,7 +354,8 @@ internal object NetworkQualityDnsPreflight {
             val header = try {
                 readExact(socket, 4, connectDeadline, totalDeadline)
             } catch (e: Exception) {
-                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e), null, e)
+                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e),
+                    null, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_header", headerStart, elapsedMs(headerStart), responseStatus)
             }
@@ -356,6 +365,8 @@ internal object NetworkQualityDnsPreflight {
                 throw Socks5ConnectFailure(
                     NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER,
                     responseStatus,
+                    connectStart,
+                    elapsedMs(connectStart),
                     IOException("SOCKS5 CONNECT rejected; version=$version, reply=$responseStatus")
                 )
             }
@@ -375,11 +386,11 @@ internal object NetworkQualityDnsPreflight {
                 readExact(socket, addressLength + 2, connectDeadline, totalDeadline)
             } catch (e: Exception) {
                 throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS, e),
-                    responseStatus, e)
+                    responseStatus, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_address", addressStart, elapsedMs(addressStart), responseStatus)
             }
-            return Socks5ConnectExchange(elapsedMs(connectStart), responseStatus)
+            return Socks5ConnectExchange(connectStart, elapsedMs(connectStart), responseStatus)
         } catch (e: Socks5ConnectFailure) {
             throw e
         }
