@@ -367,9 +367,9 @@ internal object NetworkQualityDnsPreflight {
 
             val dnsQuery = buildWireDnsQuery(name)
             val requestBody = dnsQuery.packet
-            val requestHeader = "POST /dns-query HTTP/1.1\r\\nHost: $DOH_HOST\r\\n" +
-                "Accept: application/dns-message\r\\nContent-Type: application/dns-message\r\\n" +
-                "Content-Length: ${requestBody.size}\r\\nConnection: close\r\\n\r\\n"
+            val requestHeader = "POST /dns-query HTTP/1.1\r\nHost: $DOH_HOST\r\n" +
+                "Accept: application/dns-message\r\nContent-Type: application/dns-message\r\n" +
+                "Content-Length: ${requestBody.size}\r\nConnection: close\r\n\r\n"
             val request = requestHeader.toByteArray(Charsets.US_ASCII) + requestBody
             val requestSocket = secure!!
             val requestStart = System.nanoTime()
