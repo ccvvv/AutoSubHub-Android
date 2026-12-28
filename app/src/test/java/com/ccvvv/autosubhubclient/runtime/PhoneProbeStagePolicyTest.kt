@@ -267,8 +267,8 @@ class PhoneProbeStagePolicyTest {
     }
 
     @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
-        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
-        assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+        assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+        assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
@@ -278,6 +278,6 @@ class PhoneProbeStagePolicyTest {
         assertEquals(7, PhoneProbeStagePolicy.streamingWorkers(7, 80))
         assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(40, 3))
         assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(40, 0))
-        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+        assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
     }
 }

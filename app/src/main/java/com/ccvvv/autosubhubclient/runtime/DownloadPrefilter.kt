@@ -8,11 +8,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 
-/** Three-second, serial-request download gate. Network Quality itself is not changed. */
+/** Five-second, serial-request download gate (5 MB/s = 40 Mbps). Network Quality itself is not changed. */
 internal object DownloadPrefilter {
-    const val WINDOW_MS = 3_000L
-    const val BYTE_LIMIT = 1_000_000L
-    const val MIN_SPEED_MBPS = 3.0
+    const val WINDOW_MS = 5_000L
+    const val BYTE_LIMIT = 25_000_000L
+    const val MIN_SPEED_MBPS = 40.0
+    const val MIN_SPEED_MB_PER_SEC = 5.0
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class Result(
@@ -24,7 +25,7 @@ internal object DownloadPrefilter {
         val error: String? = null
     )
 
-    /** Testable serial request loop. Stop at 1 MB only after the 3 Mbps gate is met. */
+    /** Testable serial request loop. Stop at 25 MB only after the 5 MB/s (40 Mbps) gate is met. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
@@ -38,9 +39,9 @@ internal object DownloadPrefilter {
             val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
             if (remainingMs <= 0L) break
             val received = try {
-                // A new serial GET is allowed after 1 MB only when the cumulative
-                // average is still below 3 Mbps; slow nodes use the full 3-second window.
-                fetch(remainingMs, BYTE_LIMIT)
+                // Keep requests serial and cap cumulative payload at 25 MB.
+                // The throughput threshold is 5 MB/s (40 Mbps); slower nodes use the full 5-second window.
+                fetch(remainingMs, (BYTE_LIMIT - total).coerceAtLeast(0L))
             } catch (failure: Exception) {
                 error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
                 0L
@@ -50,7 +51,7 @@ internal object DownloadPrefilter {
             total += received
             val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
             val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
-            if (total >= BYTE_LIMIT && speedSoFar >= MIN_SPEED_MBPS) break
+            if (total >= BYTE_LIMIT) break
         }
         val elapsed = (nowMs() - started).coerceAtLeast(1L)
         val speed = total * 8.0 / elapsed / 1000.0
@@ -164,7 +165,7 @@ internal object DownloadPrefilter {
                     }
                 }
             } catch (readError: java.io.IOException) {
-                // Keep partial bytes delivered before the overall three-second window expired.
+                // Keep partial bytes delivered before the overall five-second window expired.
                 if (received == 0L) throw readError
             }
             return received
