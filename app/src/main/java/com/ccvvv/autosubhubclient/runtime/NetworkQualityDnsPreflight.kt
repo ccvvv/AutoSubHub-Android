@@ -189,82 +189,25 @@ internal object NetworkQualityDnsPreflight {
                 throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
-            // Perform SOCKS5 negotiation explicitly so proxy setup and target CONNECT
-            // have separate budgets, timing records and failure stages.
-            val socksNegotiationStart = System.nanoTime()
-            val socksNegotiationDeadline = minOf(deadline,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SOCKS_CONNECT_BUDGET_MS.toLong()))
-            try {
-                runSocketOperationWithDeadline(raw, socksNegotiationDeadline, deadline,
-                    "SOCKS5 greeting write") {
-                    raw.getOutputStream().write(byteArrayOf(5, 1, 0))
-                    raw.getOutputStream().flush()
+            val exchange = try {
+                establishSocks5Tunnel(raw, deadline) { phase, duration, reply ->
+                    when (phase) {
+                        "negotiation" -> t.socksNegotiation += duration
+                        "connect_write" -> t.connectWrite += duration
+                        "connect_header" -> {
+                            t.connectHeader += duration
+                            if (reply != null) t.connectStatus = reply
+                        }
+                        "connect_address" -> t.connectAddress += duration
+                    }
+                    t.record("socks5_$phase", System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(duration), overallStarted)
                 }
-                val greeting = readExact(raw, 2, socksNegotiationDeadline, deadline)
-                check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
-                    "SOCKS5 proxy rejected no-auth negotiation"
-                }
-            } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e)
-            } finally {
-                t.socksNegotiation += elapsedMs(socksNegotiationStart)
-                t.record("socks_negotiation", socksNegotiationStart, overallStarted)
+            } catch (e: Socks5ConnectFailure) {
+                throw StageFailure(e.failureStage, e)
             }
+            t.tcp += exchange.connectElapsedMs
+            t.record("tcp_connect", System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(exchange.connectElapsedMs), overallStarted)
 
-            // The three SOCKS5 CONNECT sub-operations share one absolute 900ms
-            // stage deadline; partial reads cannot renew the budget.
-            val connectDeadline = minOf(deadline,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TARGET_CONNECT_BUDGET_MS.toLong()))
-            val tcpStart = System.nanoTime()
-            try {
-                val writeStart = System.nanoTime()
-                try {
-                    runSocketOperationWithDeadline(raw, connectDeadline, deadline,
-                        "SOCKS CONNECT request write") {
-                        raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187.toByte()))
-                        raw.getOutputStream().flush()
-                    }
-                } catch (e: Exception) {
-                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e)
-                } finally {
-                    t.connectWrite += elapsedMs(writeStart)
-                    t.record("socks_connect_request_write", writeStart, overallStarted)
-                }
-
-                val headerStart = System.nanoTime()
-                val head = try {
-                    readExact(raw, 4, connectDeadline, deadline)
-                } catch (e: Exception) {
-                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e)
-                } finally {
-                    t.connectHeader += elapsedMs(headerStart)
-                    t.record("socks_connect_response_header", headerStart, overallStarted)
-                }
-                val reply = head[1].toInt() and 0xff
-                t.connectStatus = reply
-                if (head[0].toInt() != 5 || reply != 0) {
-                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER,
-                        IOException("SOCKS5 CONNECT rejected, reply=$reply"))
-                }
-
-                val addressStart = System.nanoTime()
-                try {
-                    val addressLength = when (head[3].toInt() and 0xff) {
-                        1 -> 4
-                        4 -> 16
-                        3 -> readExact(raw, 1, connectDeadline, deadline)[0].toInt() and 0xff
-                        else -> throw IOException("Invalid SOCKS5 address type")
-                    }
-                    readExact(raw, addressLength + 2, connectDeadline, deadline)
-                } catch (e: Exception) {
-                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS, e)
-                } finally {
-                    t.connectAddress += elapsedMs(addressStart)
-                    t.record("socks_connect_response_address", addressStart, overallStarted)
-                }
-            } catch (e: StageFailure) {
-                throw e
-            } finally { t.tcp += elapsedMs(tcpStart); t.record("tcp_connect", tcpStart, overallStarted) }
 
             val tlsStart = System.nanoTime()
             try {
@@ -313,6 +256,101 @@ internal object NetworkQualityDnsPreflight {
         } finally {
             runCatching { secure?.close() }
             runCatching { raw.close() }
+        }
+    }
+
+    internal data class Socks5ConnectExchange(
+        val connectElapsedMs: Long,
+        val responseStatus: Int?
+    )
+
+    internal class Socks5ConnectFailure(
+        val failureStage: NetworkQualityDnsFailureStage,
+        val responseStatus: Int?,
+        cause: Exception
+    ) : IOException(cause.message ?: "SOCKS5 exchange failed", cause)
+
+    /** Shared production/test SOCKS5 path. Every sub-operation uses the same absolute deadline. */
+    internal fun establishSocks5Tunnel(
+        socket: Socket,
+        totalDeadline: Long,
+        onTiming: (phase: String, durationMs: Long, responseStatus: Int?) -> Unit = { _, _, _ -> }
+    ): Socks5ConnectExchange {
+        val negotiationStart = System.nanoTime()
+        val negotiationDeadline = minOf(totalDeadline,
+            negotiationStart + TimeUnit.MILLISECONDS.toNanos(SOCKS_CONNECT_BUDGET_MS.toLong()))
+        try {
+            runSocketOperationWithDeadline(socket, negotiationDeadline, totalDeadline, "SOCKS5 greeting write") {
+                socket.getOutputStream().write(byteArrayOf(5, 1, 0))
+                socket.getOutputStream().flush()
+            }
+            val greeting = readExact(socket, 2, negotiationDeadline, totalDeadline)
+            if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) {
+                throw IOException("SOCKS5 proxy rejected no-auth negotiation; version=${greeting[0].toInt() and 0xff}, method=${greeting[1].toInt() and 0xff}")
+            }
+        } catch (e: Exception) {
+            throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, null, e)
+        } finally {
+            onTiming("negotiation", elapsedMs(negotiationStart), null)
+        }
+
+        val connectStart = System.nanoTime()
+        val connectDeadline = minOf(totalDeadline,
+            connectStart + TimeUnit.MILLISECONDS.toNanos(TARGET_CONNECT_BUDGET_MS.toLong()))
+        var responseStatus: Int? = null
+        try {
+            val writeStart = System.nanoTime()
+            try {
+                runSocketOperationWithDeadline(socket, connectDeadline, totalDeadline, "SOCKS CONNECT request write") {
+                    socket.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187.toByte()))
+                    socket.getOutputStream().flush()
+                }
+            } catch (e: Exception) {
+                throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, null, e)
+            } finally {
+                onTiming("connect_write", elapsedMs(writeStart), null)
+            }
+
+            val headerStart = System.nanoTime()
+            val header = try {
+                readExact(socket, 4, connectDeadline, totalDeadline)
+            } catch (e: Exception) {
+                throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, null, e)
+            } finally {
+                onTiming("connect_header", elapsedMs(headerStart), responseStatus)
+            }
+            val version = header[0].toInt() and 0xff
+            responseStatus = header[1].toInt() and 0xff
+            if (version != 5 || responseStatus != 0) {
+                throw Socks5ConnectFailure(
+                    NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER,
+                    responseStatus,
+                    IOException("SOCKS5 CONNECT rejected; version=$version, reply=$responseStatus")
+                )
+            }
+
+            val addressStart = System.nanoTime()
+            try {
+                val addressLength = when (header[3].toInt() and 0xff) {
+                    1 -> 4
+                    4 -> 16
+                    3 -> {
+                        val length = readExact(socket, 1, connectDeadline, totalDeadline)[0].toInt() and 0xff
+                        if (length == 0) throw IOException("SOCKS5 CONNECT returned an empty domain address")
+                        length
+                    }
+                    else -> throw IOException("Invalid SOCKS5 address type: ${header[3].toInt() and 0xff}")
+                }
+                readExact(socket, addressLength + 2, connectDeadline, totalDeadline)
+            } catch (e: Exception) {
+                throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS,
+                    responseStatus, e)
+            } finally {
+                onTiming("connect_address", elapsedMs(addressStart), responseStatus)
+            }
+            return Socks5ConnectExchange(elapsedMs(connectStart), responseStatus)
+        } catch (e: Socks5ConnectFailure) {
+            throw e
         }
     }
 
