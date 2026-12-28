@@ -25,7 +25,7 @@ object PhoneProbeStagePolicy {
                 (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
-    /** Uses the prefilter's own final two-second stable Mbps measurements; never reads Network Quality fields. */
+    /** Uses the prefilter's own final two-second stable MB/s measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
         var belowOne = 0; var oneToThree = 0; var threeToFive = 0
         var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
