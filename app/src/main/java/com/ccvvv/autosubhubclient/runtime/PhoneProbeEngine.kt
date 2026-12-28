@@ -896,6 +896,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("elapsed_ms", measured.elapsedMs)
                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
+                                .put("threshold_bytes_per_sec", DownloadPrefilter.MIN_SPEED_BYTES_PER_SEC)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
                                 .put("max_runtime_seconds", DownloadPrefilter.WINDOW_MS / 1000L)
                                 .put("warmup_same_response_stream", measured.warmup.sameResponseStream)
@@ -915,10 +916,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 1_000_000.0 -> belowOneMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 3_000_000.0 -> oneToThreeMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 5_000_000.0 -> threeToFiveMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 10_000_000.0 -> fiveToTenMbps.incrementAndGet()
                                 else -> tenMbpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
