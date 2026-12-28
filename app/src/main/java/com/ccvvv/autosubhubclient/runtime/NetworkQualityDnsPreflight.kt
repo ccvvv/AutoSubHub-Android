@@ -317,7 +317,7 @@ internal object NetworkQualityDnsPreflight {
                     phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS))
                 raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e, deadline)
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
             val exchange = try {
