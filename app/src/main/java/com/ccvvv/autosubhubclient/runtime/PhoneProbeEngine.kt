@@ -897,6 +897,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
+                                .put("max_runtime_seconds", DownloadPrefilter.WINDOW_MS / 1000L)
+                                .put("warmup_same_response_stream", true)
                                 .put("observe_only_ms", DownloadPrefilter.OBSERVE_ONLY_MS)
                                 .put("sample_interval_ms", DownloadPrefilter.SAMPLE_INTERVAL_MS)
                                 .put("stable_window_ms", DownloadPrefilter.STABLE_WINDOW_MS)
@@ -928,12 +930,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                             val speedMbps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps)
                             val speedMBps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps / 8.0)
+                            val steadyMBps = String.format(java.util.Locale.US, "%.2f", measured.steadySpeedBytesPerSec / 1_000_000.0)
                             val resultLabel = when (measured.status) {
                                 "prefilter_passed" -> "通过"
                                 "prefilter_failed" -> "低速淘汰"
                                 else -> "连接失败"
                             }
-                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
+                            onProgress("预筛节点：$name | 全程均速=${speedMbps} Mbps (${speedMBps} MB/s) | 最近2秒稳态=${steadyMBps} MB/s | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
