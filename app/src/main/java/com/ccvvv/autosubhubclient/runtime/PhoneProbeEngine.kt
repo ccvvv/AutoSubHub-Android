@@ -896,8 +896,19 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("elapsed_ms", measured.elapsedMs)
                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
+                                .put("threshold_bytes_per_sec", DownloadPrefilter.MIN_SPEED_BYTES_PER_SEC)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
-                                .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
+                                .put("max_runtime_seconds", DownloadPrefilter.WINDOW_MS / 1000L)
+                                .put("warmup_same_response_stream", measured.warmup.sameResponseStream)
+                                .put("avg_speed_bytes_per_sec", measured.speedBytesPerSec)
+                                .put("observe_only_ms", DownloadPrefilter.OBSERVE_ONLY_MS)
+                                .put("sample_interval_ms", DownloadPrefilter.SAMPLE_INTERVAL_MS)
+                                .put("stable_window_ms", DownloadPrefilter.STABLE_WINDOW_MS)
+                                .put("initial_speed_bytes_per_sec", measured.initialSpeedBytesPerSec)
+                                .put("steady_speed_bytes_per_sec", measured.steadySpeedBytesPerSec)
+                                .put("steady_speed_mbps", measured.steadySpeedBytesPerSec * 8.0 / 1_000_000.0)
+                                .put("window_extended", measured.windowExtended)
+                                .put("incomplete", measured.incomplete)
                                 .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
@@ -905,10 +916,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
-                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 1_000_000.0 -> belowOneMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 3_000_000.0 -> oneToThreeMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 5_000_000.0 -> threeToFiveMbps.incrementAndGet()
+                                measured.steadySpeedBytesPerSec < 10_000_000.0 -> fiveToTenMbps.incrementAndGet()
                                 else -> tenMbpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
@@ -921,12 +932,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                             val speedMbps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps)
                             val speedMBps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps / 8.0)
+                            val steadyMBps = String.format(java.util.Locale.US, "%.2f", measured.steadySpeedBytesPerSec / 1_000_000.0)
                             val resultLabel = when (measured.status) {
                                 "prefilter_passed" -> "通过"
                                 "prefilter_failed" -> "低速淘汰"
                                 else -> "连接失败"
                             }
-                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
+                            onProgress("预筛节点：$name | 全程均速=${speedMbps} Mbps (${speedMBps} MB/s) | 最近2秒稳态=${steadyMBps} MB/s | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
@@ -1590,7 +1602,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 10
+        private const val DOWNLOAD_PREFILTER_WORKERS = 4
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
         private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12

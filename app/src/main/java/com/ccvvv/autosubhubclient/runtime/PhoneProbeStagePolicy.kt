@@ -20,12 +20,12 @@ object PhoneProbeStagePolicy {
         val classified: Int get() = belowOne + oneToThree + threeToFive + fiveToTen + tenOrMore
         val total: Int get() = classified + noDataErrors
         fun logLines(timestamp: String): String =
-            "[$timestamp] 预筛速度区间分布：<1 Mbps: $belowOne | 1-3 Mbps: $oneToThree | 3-5 Mbps: $threeToFive | 5-10 Mbps: $fiveToTen | >=10 Mbps: $tenOrMore" +
+            "[$timestamp] 预筛稳态速度区间分布：<1 MB/s: $belowOne | 1-3 MB/s: $oneToThree | 3-5 MB/s: $threeToFive | 5-10 MB/s: $fiveToTen | >=10 MB/s: $tenOrMore" +
                 "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
                 (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
-    /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
+    /** Uses the prefilter's own final two-second stable MB/s measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
         var belowOne = 0; var oneToThree = 0; var threeToFive = 0
         var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
@@ -34,7 +34,11 @@ object PhoneProbeStagePolicy {
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
             val status = detail.optString("status")
             val bytes = detail.optLong("total_bytes", 0L)
-            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
+            val speed = when {
+                detail.has("steady_speed_bytes_per_sec") -> detail.optDouble("steady_speed_bytes_per_sec") / 1_000_000.0
+                detail.has("steady_speed_mbps") -> detail.optDouble("steady_speed_mbps") / 8.0
+                else -> detail.optDouble("avg_speed_mbps", Double.NaN) / 8.0
+            }
             if (status == "prefilter_error" && bytes == 0L) {
                 noDataErrors++
                 otherFailures++
@@ -220,7 +224,7 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(10, eligibleNodes)
+        return minOf(4, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
