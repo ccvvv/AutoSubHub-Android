@@ -99,6 +99,53 @@ class NetworkQualityDnsPreflightHttpSocketTest {
         )
     }
 
+    @Test fun contentLengthBodyReadHonorsAbsoluteDeadline() {
+        val response = "HTTP/1.1 200 OK\\r\\nContent-Length: 10\\r\\n\\r\\nabc"
+        withServer(
+            response = { socket ->
+                socket.getOutputStream().apply { write(response.toByteArray()); flush() }
+                Thread.sleep(400)
+            },
+            client = { socket ->
+                try {
+                    NetworkQualityDnsPreflight.readHttpResponseBody(socket, deadline(100))
+                    throw AssertionError("body timeout unexpectedly succeeded")
+                } catch (expected: SocketTimeoutException) {
+                    assertTrue(expected.message.orEmpty().contains("timed out"))
+                }
+            }
+        )
+    }
+
+    @Test fun eofDelimitedBodyIsUsedOnlyWithoutFramingHeaders() {
+        val body = "{\\\"Status\\\":0,\\\"Answer\\\":[]}"
+        val response = "HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n$body"
+        withServer(
+            response = { it.getOutputStream().apply { write(response.toByteArray()); flush() } },
+            client = { socket ->
+                val bytes = NetworkQualityDnsPreflight.readHttpResponseBody(socket, deadline())
+                assertEquals(body, bytes.toString(Charsets.UTF_8))
+            }
+        )
+    }
+
+    @Test fun malformedChunkTerminatorFails() {
+        val body = "{\\\"Status\\\":0}"
+        val response = "HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n" +
+            body.toByteArray().size.toString(16) + "\\r\\n$bodyXX0\\r\\n\\r\\n"
+        withServer(
+            response = { it.getOutputStream().apply { write(response.toByteArray()); flush() } },
+            client = { socket ->
+                try {
+                    NetworkQualityDnsPreflight.readHttpResponseBody(socket, deadline())
+                    throw AssertionError("malformed chunk terminator unexpectedly succeeded")
+                } catch (expected: IOException) {
+                    assertTrue(expected.message.orEmpty().contains("Invalid HTTP chunk terminator"))
+                }
+            }
+        )
+    }
+
     @Test fun contentLengthBodyTruncationFailsInsteadOfReturningPartialData() {
         val response = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
         withServer(
