@@ -8,6 +8,9 @@ import org.json.JSONObject
  * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
+    /** Concurrency for sing-box proxy, application-site, and streaming stages only. */
+    const val LIGHTWEIGHT_STAGE_WORKERS = 40
+
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
@@ -226,6 +229,6 @@ object PhoneProbeStagePolicy {
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(20, requestedWorkers, eligibleNodes)
+        return minOf(LIGHTWEIGHT_STAGE_WORKERS, requestedWorkers, eligibleNodes)
     }
 }
