@@ -117,6 +117,14 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
         val status = result.optString("status", "unknown")
+        if (status != "measured") {
+            return when (status) {
+                "preflight_failed" -> "DNS 预检失败，原生测速未启动；速度、延迟和 RPM 均未测量"
+                "native_start_failed" -> "原生 Network Quality 启动失败；速度、延迟和 RPM 均未测量"
+                "measurement_incomplete" -> "原生 Network Quality 未完成有效测量；速度、延迟和 RPM 均未测量"
+                else -> "Network Quality 状态为 $status；未产生可用于判定的完整测量数据"
+            }
+        }
         val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
         val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
@@ -184,14 +192,11 @@ object PhoneProbeStagePolicy {
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
         if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
         if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
-        // Prefer the last-two-second steady throughput. Preserve very-low mean
-        // measurements as a labeled pass so users can filter them downstream.
-        // Older/parser-only results may not contain the two-second steady
-        // metric. Fall back to the whole-window mean only when steady data is absent.
-        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
-        val speedPassed = comparisonBps >= 5_000_000L ||
-            (meanBps in 1 until 3_000_000L)
-        if (!speedPassed) return Gate.FAILED
+        // A measured node must meet the normal 5 Mbps threshold.
+        // Prefer the final two-second steady window; only legacy measured
+        // payloads without that field may fall back to the whole-window mean.
+        val comparisonBps = if (result.has("download_capacity_last_2s_bps")) steadyBps else meanBps
+        if (comparisonBps < 5_000_000L) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
