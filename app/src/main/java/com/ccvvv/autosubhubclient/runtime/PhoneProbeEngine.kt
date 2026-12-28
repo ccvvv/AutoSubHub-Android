@@ -45,7 +45,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         progressTargetIds: Set<String> = emptySet(),
         onProgress: (String) -> Unit = {}
     ): Outcome {
-        require(workers in 1..20)
+        require(workers in 1..PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, DOWNLOAD_PREFILTER_WORKERS, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {

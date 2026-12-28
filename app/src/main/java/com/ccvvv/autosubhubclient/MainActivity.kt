@@ -1165,7 +1165,7 @@ class MainActivity : Activity() {
         private const val DEFAULT_TCP_PROBE_CONCURRENCY = 300
         private const val MIN_TCP_PROBE_CONCURRENCY = 1
         private const val MAX_TCP_PROBE_CONCURRENCY = 300
-        private const val DEFAULT_PROBE_CONCURRENCY = 20
+        private const val DEFAULT_PROBE_CONCURRENCY = 40
     }
 
     @Deprecated("Legacy activity result")
