@@ -1039,12 +1039,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("dns_preflight_error", reason)
                                 .put("dns_preflight_timings", timings)
                         }
-                        if (probeResult.optString("status") !in setOf("preflight_failed", "native_start_failed", "measurement_incomplete", "measured")) {
-                            probeResult.put("native_status", probeResult.optString("status"))
-                                .put("status", "measurement_incomplete")
-                        } else if (probeResult.optString("status") == "failed" || probeResult.optBoolean("incomplete", false)) {
-                            probeResult.put("native_status", probeResult.optString("status"))
-                                .put("status", "measurement_incomplete")
+                        val nativeStatus = probeResult.optString("status", "unknown")
+                        val normalizedStatus = PhoneProbeStagePolicy.normalizedNetworkQualityStatus(probeResult)
+                        if (normalizedStatus != nativeStatus) {
+                            probeResult.put("native_status", nativeStatus).put("status", normalizedStatus)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val measured = probeResult.optString("status") == "measured"
