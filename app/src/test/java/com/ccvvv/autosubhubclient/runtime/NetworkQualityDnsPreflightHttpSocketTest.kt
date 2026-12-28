@@ -64,7 +64,7 @@ class NetworkQualityDnsPreflightHttpSocketTest {
                     NetworkQualityDnsPreflight.readHttpResponseBody(socket, deadline())
                     throw AssertionError("truncated chunk unexpectedly succeeded")
                 } catch (expected: IOException) {
-                    assertTrue(expected.message.orEmpty().contains("EOF"))
+                    assertTrue(expected.message.orEmpty().contains("Incomplete HTTP body"))
                 }
             }
         )
