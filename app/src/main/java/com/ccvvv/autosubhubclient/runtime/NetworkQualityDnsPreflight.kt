@@ -408,33 +408,44 @@ internal object NetworkQualityDnsPreflight {
             isDaemon = true
             start()
         }
+
+        fun cancelCloseAndJoin(): Boolean {
+            runCatching { socket.close() }
+            task.cancel(true)
+            worker.join(150L)
+            return !worker.isAlive
+        }
+
         try {
             val remainingMs = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
             task.get(remainingMs.toLong(), TimeUnit.MILLISECONDS)
             worker.join(100L)
+            if (worker.isAlive) {
+                val exited = cancelCloseAndJoin()
+                if (!exited) throw IOException("$phaseName completed but its helper thread did not exit after bounded cleanup")
+            }
         } catch (e: TimeoutException) {
-            runCatching { socket.close() }
-            task.cancel(true)
-            worker.join(150L)
-            val cleanup = if (worker.isAlive) "；辅助线程在150ms有界清理后仍未退出" else "；辅助线程已退出"
-            throw SocketTimeoutException("$phaseName timed out; $cleanup")
+            val exited = cancelCloseAndJoin()
+            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
+            throw SocketTimeoutException("$phaseName timed out at its absolute deadline; $cleanup")
         } catch (e: SocketTimeoutException) {
-            runCatching { socket.close() }
-            task.cancel(true)
-            worker.join(150L)
-            val cleanup = if (worker.isAlive) "；辅助线程在150ms有界清理后仍未退出" else "；辅助线程已退出"
-            throw SocketTimeoutException("$phaseName deadline exceeded; $cleanup")
+            val exited = cancelCloseAndJoin()
+            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
+            throw SocketTimeoutException("$phaseName socket operation timed out: ${e.message}; $cleanup")
         } catch (e: ExecutionException) {
-            worker.join(100L)
             val cause = e.cause
+            if (cause is SocketTimeoutException) {
+                val exited = cancelCloseAndJoin()
+                val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
+                throw SocketTimeoutException("$phaseName socket operation timed out: ${cause.message}; $cleanup")
+            }
+            worker.join(100L)
             if (cause is Exception) throw cause
             throw IOException("$phaseName failed", cause)
         } catch (e: InterruptedException) {
-            runCatching { socket.close() }
-            task.cancel(true)
-            worker.join(150L)
+            val exited = cancelCloseAndJoin()
             Thread.currentThread().interrupt()
-            throw IOException("$phaseName interrupted", e)
+            throw IOException("$phaseName interrupted; helper thread exited=$exited", e)
         }
     }
 
