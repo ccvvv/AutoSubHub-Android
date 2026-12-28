@@ -53,6 +53,7 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("socks_connect_ms", socksConnectMs)
         .put("socks_negotiation_ms", socksNegotiationMs)
         .put("tcp_connect_ms", tcpConnectMs)
+        .put("tcp_connect_semantics", "legacy alias for SOCKS5 CONNECT exchange; not Android Socket.connect duration")
         .put("socks_connect_request_write_ms", socksConnectRequestWriteMs)
         .put("socks_connect_response_header_ms", socksConnectResponseHeaderMs)
         .put("socks_connect_response_address_ms", socksConnectResponseAddressMs)
@@ -194,8 +195,7 @@ internal object NetworkQualityDnsPreflight {
             val socksNegotiationDeadline = minOf(deadline,
                 System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SOCKS_CONNECT_BUDGET_MS.toLong()))
             try {
-                runSocketOperationWithTimeout(raw,
-                    phaseTimeout(socksNegotiationDeadline, SOCKS_CONNECT_BUDGET_MS, deadline),
+                runSocketOperationWithDeadline(raw, socksNegotiationDeadline, deadline,
                     "SOCKS5 greeting write") {
                     raw.getOutputStream().write(byteArrayOf(5, 1, 0))
                     raw.getOutputStream().flush()
@@ -219,7 +219,7 @@ internal object NetworkQualityDnsPreflight {
             try {
                 val writeStart = System.nanoTime()
                 try {
-                    runSocketOperationWithTimeout(raw, phaseTimeout(connectDeadline, Int.MAX_VALUE, deadline),
+                    runSocketOperationWithDeadline(raw, connectDeadline, deadline,
                         "SOCKS CONNECT request write") {
                         raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187))
                         raw.getOutputStream().flush()
@@ -318,20 +318,39 @@ internal object NetworkQualityDnsPreflight {
         phaseName: String,
         operation: () -> Unit
     ) {
+        val operationDeadline = System.nanoTime() +
+            TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(1).toLong())
+        runSocketOperationWithDeadline(socket, operationDeadline, operationDeadline, phaseName, operation)
+    }
+
+    private fun runSocketOperationWithDeadline(
+        socket: Socket,
+        phaseDeadline: Long,
+        totalDeadline: Long,
+        phaseName: String,
+        operation: () -> Unit
+    ) {
         val task = FutureTask<Unit> { operation(); Unit }
         val worker = Thread(task, "network-quality-preflight-$phaseName").apply {
             isDaemon = true
             start()
         }
         try {
-            task.get(timeoutMs.toLong().coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            val remainingMs = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
+            task.get(remainingMs.toLong(), TimeUnit.MILLISECONDS)
             worker.join(100L)
         } catch (e: TimeoutException) {
             runCatching { socket.close() }
             task.cancel(true)
             worker.join(150L)
             val cleanup = if (worker.isAlive) "；辅助线程在150ms有界清理后仍未退出" else "；辅助线程已退出"
-            throw SocketTimeoutException("$phaseName timed out after ${timeoutMs}ms$cleanup")
+            throw SocketTimeoutException("$phaseName timed out; $cleanup")
+        } catch (e: SocketTimeoutException) {
+            runCatching { socket.close() }
+            task.cancel(true)
+            worker.join(150L)
+            val cleanup = if (worker.isAlive) "；辅助线程在150ms有界清理后仍未退出" else "；辅助线程已退出"
+            throw SocketTimeoutException("$phaseName deadline exceeded; $cleanup")
         } catch (e: ExecutionException) {
             worker.join(100L)
             val cause = e.cause
