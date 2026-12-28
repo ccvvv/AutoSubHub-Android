@@ -269,7 +269,9 @@ class DownloadPrefilterTest {
         )
         logResult("completed_low_speed_not_retried", result)
         assertEquals("prefilter_failed", result.status)
-        assertEquals(1, result.downloadStats.attempts)
+        // Two serial HTTP chunks were requested inside one measurement window;
+        // attempts counts requests, while retry counters remain zero.
+        assertEquals(2, result.downloadStats.attempts)
         assertEquals(0, result.downloadStats.retrySucceeded)
         assertEquals(0, result.downloadStats.retryFailed)
         assertTrue(calls >= 2)
