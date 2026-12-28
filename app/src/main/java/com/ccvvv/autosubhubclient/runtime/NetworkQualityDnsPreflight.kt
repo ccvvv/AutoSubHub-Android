@@ -428,17 +428,27 @@ internal object NetworkQualityDnsPreflight {
         }
 
         try {
-            val remainingMs = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
-            task.get(remainingMs.toLong(), TimeUnit.MILLISECONDS)
+            val now = System.nanoTime()
+            val effectiveDeadline = minOf(phaseDeadline, totalDeadline)
+            val remainingNanos = effectiveDeadline - now
+            if (remainingNanos <= 0L) {
+                throw SocketTimeoutException(
+                    if (totalDeadline <= now) "total preflight deadline exceeded" else "$phaseName phase deadline exceeded"
+                )
+            }
+            task.get(remainingNanos, TimeUnit.NANOSECONDS)
             worker.join(100L)
             if (worker.isAlive) {
                 val exited = cancelCloseAndJoin()
                 if (!exited) throw IOException("$phaseName completed but its helper thread did not exit after bounded cleanup")
             }
         } catch (e: TimeoutException) {
+            val now = System.nanoTime()
+            val totalExpired = now >= totalDeadline
             val exited = cancelCloseAndJoin()
             val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
-            throw SocketTimeoutException("$phaseName timed out at its absolute deadline; $cleanup")
+            val deadlineName = if (totalExpired) "total preflight deadline exceeded" else "$phaseName phase deadline exceeded"
+            throw SocketTimeoutException("$deadlineName; $cleanup")
         } catch (e: SocketTimeoutException) {
             val exited = cancelCloseAndJoin()
             val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
