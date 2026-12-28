@@ -31,6 +31,7 @@ internal enum class NetworkQualityDnsFailureStage {
 
 internal data class NetworkQualityDnsPreflightTimings(
     val socksConnectMs: Long = 0,
+    val socksNegotiationMs: Long = 0,
     val tcpConnectMs: Long = 0,
     val tlsHandshakeMs: Long = 0,
     val httpRequestMs: Long = 0,
@@ -40,6 +41,7 @@ internal data class NetworkQualityDnsPreflightTimings(
 ) {
     fun toJson() = JSONObject()
         .put("socks_connect_ms", socksConnectMs)
+        .put("socks_negotiation_ms", socksNegotiationMs)
         .put("tcp_connect_ms", tcpConnectMs)
         .put("tls_handshake_ms", tlsHandshakeMs)
         .put("http_request_ms", httpRequestMs)
@@ -72,6 +74,7 @@ internal object NetworkQualityDnsPreflight {
 
     private class Timings {
         var socks = 0L
+        var socksNegotiation = 0L
         var tcp = 0L
         var tls = 0L
         var request = 0L
@@ -85,7 +88,7 @@ internal object NetworkQualityDnsPreflight {
                 .put("ended_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - overallStarted))
                 .put("duration_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - phaseStarted)))
         }
-        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, tcp, tls, request, read, total, JSONArray(events.toString()))
+        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, socksNegotiation, tcp, tls, request, read, total, JSONArray(events.toString()))
     }
 
     fun resolve(loopbackPort: Int, timeoutMs: Int): List<String> =
@@ -154,9 +157,11 @@ internal object NetworkQualityDnsPreflight {
                 throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
-            // Perform SOCKS5 negotiation explicitly so the local proxy TCP connect and
-            // the requested DoH destination connect have distinct, diagnosable phases.
+            // Perform SOCKS5 negotiation explicitly so proxy setup and target CONNECT
+            // have separate budgets, timing records and failure stages.
+            val socksNegotiationStart = System.nanoTime()
             try {
+                raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
                 raw.getOutputStream().write(byteArrayOf(5, 1, 0))
                 raw.getOutputStream().flush()
                 val greeting = readExact(raw, 2)
@@ -165,6 +170,9 @@ internal object NetworkQualityDnsPreflight {
                 }
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e)
+            } finally {
+                t.socksNegotiation += elapsedMs(socksNegotiationStart)
+                t.record("socks_negotiation", socksNegotiationStart, overallStarted)
             }
 
             val tcpStart = System.nanoTime()
