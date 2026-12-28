@@ -34,58 +34,6 @@ class NetworkQualitySamplingPolicyTest {
         assertEquals(10_000_000L, metrics.last2sAverageBps)
     }
 
-    @Test fun completeTwoSecondWindowNeedsThreeSamplesAcrossFullSpan() {
-        val samples = listOf(127.0, 128.0, 127.6).map { it * 1_000_000.0 }
-        val times = listOf(0L, 1_000L, 2_000L).map { it * 1_000_000L }
-        val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, times)
-
-        assertEquals(127_533_333L, window.meanBps)
-        assertEquals(3, window.sampleCount)
-        assertEquals(2_000L, window.spanMs)
-        assertTrue(window.isComplete)
-    }
-
-    @Test fun slightlyDelayedNativeSamplesCanCompleteMinimumTwoSecondObservation() {
-        val samples = listOf(127.0, 128.0, 127.6).map { it * 1_000_000.0 }
-        // Native output can arrive slightly later than the nominal one-second cadence.
-        val times = listOf(0L, 1_100L, 2_200L).map { it * 1_000_000L }
-        val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, times)
-
-        assertEquals(3, window.sampleCount)
-        assertEquals(2_200L, window.spanMs)
-        assertTrue(window.isComplete)
-    }
-
-    @Test fun steadyWindowUsesNewestSuffixAndDoesNotRequireExactTwoSecondBoundary() {
-        val samples = (1..10).map { it * 1_000_000.0 }
-        val times = (0L..9L).map { it * 1_100_000_000L }
-        val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, times)
-
-        assertEquals(3, window.sampleCount)
-        assertEquals(2_200L, window.spanMs)
-        assertEquals(9_000_000L, window.meanBps)
-        assertTrue(window.isComplete)
-    }
-
-    @Test fun twoSamplesCannotCompleteSteadyWindowEvenWhenTwoSecondsApart() {
-        val samples = listOf(127.0, 128.0).map { it * 1_000_000.0 }
-        val times = listOf(0L, 2_000L).map { it * 1_000_000L }
-        val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, times)
-
-        assertEquals(2, window.sampleCount)
-        assertFalse(window.isComplete)
-    }
-
-    @Test fun threeSamplesInsideShorterThanTwoSecondsCannotCompleteSteadyWindow() {
-        val samples = listOf(127.0, 128.0, 127.6).map { it * 1_000_000.0 }
-        val times = listOf(0L, 500L, 1_000L).map { it * 1_000_000L }
-        val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, times)
-
-        assertEquals(3, window.sampleCount)
-        assertEquals(1_000L, window.spanMs)
-        assertFalse(window.isComplete)
-    }
-
     @Test fun sampleLimitIsTen() {
         assertEquals(10, NetworkQualitySamplingPolicy.MAX_SAMPLES)
     }

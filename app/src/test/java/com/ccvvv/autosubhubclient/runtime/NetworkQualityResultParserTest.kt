@@ -41,10 +41,6 @@ class NetworkQualityResultParserTest {
     @Test fun acceptsLowAccuracyAsAValidMeasurementButKeepsItsConfidenceLabel() {
         val low = output.replace("Accuracy: High", "Accuracy: Low")
         val result = parse(low)
-            .put("download_capacity_last_2s_bps", 18_400_000L)
-            .put("download_last_2s_sample_count", 3)
-            .put("download_last_2s_sample_span_ms", 2_000L)
-            .put("download_last_2s_window_ms", 2_000L)
         assertEquals("Low", result.getString("download_capacity_accuracy"))
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))

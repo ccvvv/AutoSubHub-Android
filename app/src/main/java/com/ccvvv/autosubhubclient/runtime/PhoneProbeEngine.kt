@@ -420,10 +420,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("device", "android").put("workers", workers)
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
-                    .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
-                    .put("network_quality_startup_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
-                    .put("network_quality_download_max_runtime_seconds", NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS)
-                    .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
+                .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS)
+                .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                 .put("network_quality_minimum_valid_speed_bps", NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS)
                 .put("network_quality_minimum_valid_duration_seconds", NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS)
                 .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
@@ -431,9 +429,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_stable_seconds", NETWORK_QUALITY_STABLE_SECONDS)
                 .put("network_quality_stable_threshold", NETWORK_QUALITY_STABLE_THRESHOLD)
                 .put("network_quality_diagnostic_threshold_bps", NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS)
-                    .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
-                    .put("network_quality_startup_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
-                    .put("network_quality_download_max_runtime_seconds", NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS)
+                    .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS)
                     .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                     .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
                     .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
@@ -900,19 +896,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("elapsed_ms", measured.elapsedMs)
                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
-                                .put("threshold_bytes_per_sec", DownloadPrefilter.MIN_SPEED_BYTES_PER_SEC)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
-                                .put("max_runtime_seconds", DownloadPrefilter.WINDOW_MS / 1000L)
-                                .put("warmup_same_response_stream", measured.warmup.sameResponseStream)
-                                .put("avg_speed_bytes_per_sec", measured.speedBytesPerSec)
-                                .put("observe_only_ms", DownloadPrefilter.OBSERVE_ONLY_MS)
-                                .put("sample_interval_ms", DownloadPrefilter.SAMPLE_INTERVAL_MS)
-                                .put("stable_window_ms", DownloadPrefilter.STABLE_WINDOW_MS)
-                                .put("initial_speed_bytes_per_sec", measured.initialSpeedBytesPerSec)
-                                .put("steady_speed_bytes_per_sec", measured.steadySpeedBytesPerSec)
-                                .put("steady_speed_mbps", measured.steadySpeedBytesPerSec * 8.0 / 1_000_000.0)
-                                .put("window_extended", measured.windowExtended)
-                                .put("incomplete", measured.incomplete)
+                                .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
                                 .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
@@ -920,10 +905,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.steadySpeedBytesPerSec < 1_000_000.0 -> belowOneMbps.incrementAndGet()
-                                measured.steadySpeedBytesPerSec < 3_000_000.0 -> oneToThreeMbps.incrementAndGet()
-                                measured.steadySpeedBytesPerSec < 5_000_000.0 -> threeToFiveMbps.incrementAndGet()
-                                measured.steadySpeedBytesPerSec < 10_000_000.0 -> fiveToTenMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
                                 else -> tenMbpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
@@ -936,13 +921,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             }
                             val speedMbps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps)
                             val speedMBps = String.format(java.util.Locale.US, "%.2f", measured.avgSpeedMbps / 8.0)
-                            val steadyMBps = String.format(java.util.Locale.US, "%.2f", measured.steadySpeedBytesPerSec / 1_000_000.0)
                             val resultLabel = when (measured.status) {
                                 "prefilter_passed" -> "通过"
                                 "prefilter_failed" -> "低速淘汰"
                                 else -> "连接失败"
                             }
-                            onProgress("预筛节点：$name | 全程均速=${speedMbps} Mbps (${speedMBps} MB/s) | 最近2秒稳态=${steadyMBps} MB/s | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
+                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
@@ -972,11 +956,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, selector, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；启动≤${NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS}s；下载≤${NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS}s；总硬超时=${NETWORK_QUALITY_MAX_RUNTIME_SECONDS}s")
+                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
                         val qualityRuntimeConfig = NetworkQualityRuntimeConfig(
                             maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
-                            idleLatencyTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS,
-                            downloadMaxRuntimeSeconds = NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS,
+                            idleLatencyTimeoutSeconds = NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS,
                             noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
                             lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
                             lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
@@ -993,92 +976,60 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         check(workerIndex >= 0) { "Network Quality 找不到当前 worker selector：$selector" }
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val dnsResult = runCatching {
-                            NetworkQualityDnsPreflight.resolveWithDiagnostics(
+                            NetworkQualityDnsPreflight.resolve(
                                 builtConfig!!.inboundPorts[workerIndex],
                                 qualityRuntimeConfig.dnsPreflightTimeoutMs
                             )
                         }
-                        val probeResult = NetworkQualityPreflightExecution.execute(
-                            preflightResult = dnsResult,
-                            timeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs,
-                            onPreflightFailure = { failureStage, reason, timings ->
-                                timings.put("native_dns_path_diagnostics", NetworkQualityConfigBuilder.dnsPathDiagnostics(outboundTag))
-                                onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
-                            },
-                            startNative = { preflight ->
-                                val ips = preflight.addresses
-                                val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
-                                val timingJson = preflight.timings.toJson()
-                                    .put("native_dns_path_diagnostics", NetworkQualityConfigBuilder.dnsPathDiagnostics(outboundTag))
-                                onProgress("【Network Quality】节点：$name；DNS 预检通过；mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=$timingJson")
-                                try {
-                                    singBoxCore!!.networkQuality(
-                                        builtConfig!!.config!!.toString(),
-                                        outboundTag,
-                                        qualityRuntimeConfig
-                                    ) { line -> onProgress("【Network Quality】节点：$name；$line") }
-                                        .put("dns_preflight", "passed")
-                                        .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                        .put("dns_preflight_timings", timingJson)
-                                } catch (error: Exception) {
-                                    val reason = "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500)
-                                    onProgress("【Network Quality 启动失败】节点：$name；原因：$reason")
-                                    val executionError = error as? NetworkQualityExecutionException
-                                    JSONObject()
-                                        .put("status", if (executionError?.nativeProcessStarted == true) "measurement_incomplete" else "native_start_failed")
-                                        .put("native_process_started", executionError?.nativeProcessStarted == true)
-                                        .put("native_error", reason)
-                                        .put("dns_preflight", "passed")
-                                        .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                        .put("dns_preflight_timings", timingJson)
-                                }
+                        val probeResult = if (dnsResult.isSuccess) {
+                            val ips = dnsResult.getOrThrow()
+                            val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
+                            onProgress("【Network Quality】节点：$name；DNS 预检：mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath")
+                            try {
+                                singBoxCore!!.networkQuality(
+                                    builtConfig!!.config!!.toString(),
+                                    outboundTag,
+                                    qualityRuntimeConfig
+                                ) { line -> onProgress("【Network Quality】节点：$name；$line") }
+                            } catch (error: Exception) {
+                                onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
+                                throw error
                             }
-                        )
-                        val nativeStatus = probeResult.optString("status", "unknown")
-                        val normalizedStatus = PhoneProbeStagePolicy.normalizedNetworkQualityStatus(probeResult)
-                        if (normalizedStatus != nativeStatus) {
-                            probeResult.put("native_status", nativeStatus).put("status", normalizedStatus)
+                        } else {
+                            val reason = dnsResult.exceptionOrNull()?.message.orEmpty().take(500)
+                            onProgress("【Network Quality】节点：$name；DNS 预检失败：mensura.cdn-apple.com；$reason")
+                            JSONObject().put("status", "dns_error")
+                                .put("dns_preflight", "failed")
+                                .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
+                                .put("dns_preflight_error", reason)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val measured = probeResult.optString("status") == "measured"
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
                         stageTimes.put("network_quality_total_ms", elapsed)
                         row.put("network_quality_check", probeResult)
                             .put("network_quality_gate", JSONObject()
                                 .put("status", if (passed) "passed" else "failed"))
-                        val preflightFailed = probeResult.optString("status") == "preflight_failed"
-                        row.put("status", if (preflightFailed) "failed" else if (passed) "passed" else "failed")
-                        if (!passed) {
-                            val preflightStage = probeResult.optString("dns_preflight_failure_stage", "PREFLIGHT_IO")
-                            row.put("failure_stage", if (preflightFailed) {
-                                "network_quality_dns_${preflightStage.lowercase()}"
-                            } else "network_quality")
-                        }
+                        val dnsError = probeResult.optString("status") == "dns_error"
+                        row.put("status", if (dnsError) "dns_error" else if (passed) "passed" else "failed")
+                        if (!passed) row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
 
-                        val meanDownloadBps = if (measured) probeResult.optLong("download_capacity_mean_bps",
-                            probeResult.optLong("download_capacity_bps", 0L)) else 0L
-                        val lastTwoSecondsDownloadBps: Long =
-                            probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                        val steadyDownloadBps: Long = if (!measured) {
-                            0L
-                        } else if (lastTwoSecondsDownloadBps > 0L) {
-                            lastTwoSecondsDownloadBps
-                        } else {
-                            meanDownloadBps
-                        }
+                        val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
+                            probeResult.optLong("download_capacity_bps", 0L))
+                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
+                            .takeIf { it > 0L } ?: meanDownloadBps
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
-                        val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val speedText = if (measured) "${speedFormat.format(downloadMBps)} MB/s" else "未测量"
-                        val latencyText = if (measured && probeResult.has("idle_latency_ms")) "${probeResult.optLong("idle_latency_ms")} ms" else "未测量"
-                        val rpmText = if (measured && probeResult.has("download_rpm")) "${probeResult.optInt("download_rpm")} RPM" else "未测量"
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
+                        val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
+                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
+                            meanDownloadBps in 1 until 3_000_000L
                         val highVariation = probeResult.optString("download_variation_status") == "high"
-                        val highLatencyOrLowResponse = measured && (probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
-                            probeResult.optInt("download_rpm", -1) == 0)
+                        val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
+                            probeResult.optInt("download_rpm", -1) == 0
                         val verdictTags = buildList {
+                            if (meanLowSpeedPass) add("低速通过")
                             if (highVariation) add("高波动")
                             if (highLatencyOrLowResponse) add("高延迟/低响应")
                         }
@@ -1088,28 +1039,24 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
-                        val uploadSummary = if (!measured) {
-                            "上传速度：未测量"
-                        } else if (probeResult.optBoolean("skip_upload", false)) {
+                        val uploadSummary = if (probeResult.optBoolean("skip_upload", false)) {
                             "上传测速：未执行（仅下载模式）"
                         } else if (earlyStopped) {
                             "上传测速：未执行（下载速度稳定后提前结束）"
                         } else {
                             "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）"
                         }
-                        val responsivenessSummary = if (!measured) {
-                            "响应能力：未测量"
-                        } else if (probeResult.optBoolean("skip_upload", false) || earlyStopped) {
-                            "下载响应能力：$rpmText"
+                        val responsivenessSummary = if (probeResult.optBoolean("skip_upload", false) || earlyStopped) {
+                            "下载响应能力：${probeResult.optInt("download_rpm")} RPM"
                         } else {
-                            "响应能力：下载 $rpmText（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
+                            "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
                         }
                         onProgress(
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
-                                "空闲延迟：$latencyText\n" +
-                                "下载速度：$speedText" + (if (measured) "（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）" else "") + "\n" +
-                                (if (measured) "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" else "") +
+                                "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
@@ -1643,18 +1590,17 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 4
+        private const val DOWNLOAD_PREFILTER_WORKERS = 10
         private const val NETWORK_QUALITY_WORKERS = 1
-        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 60
-        private const val NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS = 30
-        private const val NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS = 30
+        private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
+        private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
         private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
         private const val NETWORK_QUALITY_SKIP_UPLOAD = true
         private const val NETWORK_QUALITY_STABLE_SECONDS = 2
         private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
-        private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 4500
+        private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 3000
         private const val NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS = 100_000L
         private const val NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS = 2
         private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L

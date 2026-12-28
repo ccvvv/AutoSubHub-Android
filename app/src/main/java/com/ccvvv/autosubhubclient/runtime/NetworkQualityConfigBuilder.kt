@@ -73,23 +73,6 @@ internal object NetworkQualityConfigBuilder {
         return config
     }
 
-    internal fun dnsPathDiagnostics(outboundTag: String): JSONObject = JSONObject()
-        .put("native_dns_target_domain", "mensura.cdn-apple.com")
-        .put("native_dns_proxy_server", "8.8.8.8:443")
-        .put("native_dns_proxy_protocol", "HTTPS_RFC8484")
-        .put("native_dns_proxy_path", "/dns-query")
-        .put("native_dns_proxy_tls_server_name", "dns.google")
-        .put("native_dns_proxy_detour_configured", outboundTag)
-        .put("native_dns_cname_direct_suffixes", JSONArray().put("aaplimg.com").put("cdn-apple.com"))
-        .put("native_dns_direct_server", "223.5.5.5:443")
-        .put("native_dns_direct_protocol", "HTTPS_RFC8484")
-        .put("native_dns_direct_path", "/dns-query")
-        .put("native_dns_direct_tls_server_name", "dns.alidns.com")
-        .put("native_dns_final", DIRECT_DNS_TAG)
-        .put("native_route_default_domain_resolver", DIRECT_DNS_TAG)
-        .put("native_route_final_outbound", outboundTag)
-        .put("diagnostic_scope", "serialized_config_intent; runtime outbound binding not proven")
-
     private fun dnsConfig(outboundTag: String): JSONObject {
         val proxyDoh = JSONObject()
             .put("type", "https").put("tag", PROXY_DNS_TAG)

@@ -20,12 +20,12 @@ object PhoneProbeStagePolicy {
         val classified: Int get() = belowOne + oneToThree + threeToFive + fiveToTen + tenOrMore
         val total: Int get() = classified + noDataErrors
         fun logLines(timestamp: String): String =
-            "[$timestamp] 预筛稳态速度区间分布：<1 MB/s: $belowOne | 1-3 MB/s: $oneToThree | 3-5 MB/s: $threeToFive | 5-10 MB/s: $fiveToTen | >=10 MB/s: $tenOrMore" +
+            "[$timestamp] 预筛速度区间分布：<1 Mbps: $belowOne | 1-3 Mbps: $oneToThree | 3-5 Mbps: $threeToFive | 5-10 Mbps: $fiveToTen | >=10 Mbps: $tenOrMore" +
                 "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
                 (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
-    /** Uses the prefilter's own final two-second stable MB/s measurements; never reads Network Quality fields. */
+    /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
         var belowOne = 0; var oneToThree = 0; var threeToFive = 0
         var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
@@ -34,11 +34,7 @@ object PhoneProbeStagePolicy {
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
             val status = detail.optString("status")
             val bytes = detail.optLong("total_bytes", 0L)
-            val speed = when {
-                detail.has("steady_speed_bytes_per_sec") -> detail.optDouble("steady_speed_bytes_per_sec") / 1_000_000.0
-                detail.has("steady_speed_mbps") -> detail.optDouble("steady_speed_mbps") / 8.0
-                else -> detail.optDouble("avg_speed_mbps", Double.NaN) / 8.0
-            }
+            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
             if (status == "prefilter_error" && bytes == 0L) {
                 noDataErrors++
                 otherFailures++
@@ -117,20 +113,11 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
         val status = result.optString("status", "unknown")
-        val reason = result.optString("early_stop_reason").ifBlank { result.optString("native_error") }
-        if (status != "measured") {
-            return when (status) {
-                "preflight_failed" -> "DNS 预检失败，原生测速未启动；速度、延迟和 RPM 均未测量"
-                "native_start_failed" -> "原生 Network Quality 启动失败；原因：${reason.ifBlank { "无" }}；速度、延迟和 RPM 均未测量"
-                "measurement_incomplete" -> "原生 Network Quality 未完成有效测量；原因：${reason.ifBlank { "无" }}；速度、延迟和 RPM 均未测量"
-                else -> "Network Quality 状态为 $status；原因：${reason.ifBlank { "无" }}；未产生可用于判定的完整测量数据"
-            }
-        }
+        val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
         val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
-        val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 60)
-        val idleTimeoutSeconds = result.optInt("startup_timeout_seconds", result.optInt("idle_latency_timeout_seconds", 30))
-        val downloadMaxRuntimeSeconds = result.optInt("download_max_runtime_seconds", 30)
+        val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 20)
+        val idleTimeoutSeconds = result.optInt("idle_latency_timeout_seconds", 12)
         val noDownloadSeconds = result.optInt("no_download_seconds", 3)
         val validSpeedBps = result.optLong("download_minimum_valid_speed_bps", 100_000L)
         val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
@@ -154,6 +141,9 @@ object PhoneProbeStagePolicy {
         } else {
             "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
+        val lowSpeedPassNote = if (downloadBps in 1 until 3_000_000L && comparisonBps < referenceThresholdBps) {
+            "；整窗均值低于 3 Mbps，标记为低速通过，便于后续过滤"
+        } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
         val variationStatus = result.optString("download_variation_status")
         val variationSummary = when {
@@ -165,11 +155,8 @@ object PhoneProbeStagePolicy {
         }
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
-            reason == "startup_phase_timeout" -> "启动阶段超过 ${idleTimeoutSeconds} 秒仍未进入下载阶段，判定失败"
-            reason == "idle_latency_output_timeout_high_latency_skip" -> "${idleTimeoutSeconds} 秒内未收到 Measuring idle latency...，按启动超时跳过"
-            reason == "download_window_complete_at_deadline" -> "下载阶段达到 ${downloadMaxRuntimeSeconds} 秒预算；最近2秒完整稳态窗口满足5 Mbps，按正常测量结果判定"
-            reason == "download_runtime_exceeded" -> "下载阶段达到 ${downloadMaxRuntimeSeconds} 秒预算，但完整稳态窗口或5 Mbps条件未满足"
-            reason == "max_runtime_exceeded" -> "触发 ${maxRuntimeSeconds} 秒总硬超时，测速未完整结束"
+            reason == "max_runtime_exceeded" -> "触发 ${maxRuntimeSeconds} 秒硬超时，测速未完整结束"
+            reason == "idle_latency_output_timeout_high_latency_skip" -> "${idleTimeoutSeconds} 秒内未收到 Measuring idle latency...，按 idle latency 超时跳过"
             reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" -> "进入下载阶段后 ${noDownloadSeconds} 秒内未出现有效下载采样（≥${validSpeedBps / 1000.0} Kbps；另留调度余量）"
             reason == "download_confirmation_timeout" -> "已出现有效下载采样，但未能连续达到 ${validDurationSeconds} 秒（≥${validSpeedBps / 1000.0} Kbps）"
             reason == "download_below_minimum_speed_timeout" -> "下载低于 ${lowSpeedBps / 1000.0} Kbps 持续超过 ${lowSpeedSeconds} 秒"
@@ -178,37 +165,25 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
-    }
-
-    fun normalizedNetworkQualityStatus(result: JSONObject): String {
-        val status = result.optString("status", "unknown")
-        if (status == "preflight_failed" || status == "native_start_failed" ||
-            status == "measurement_incomplete") return status
-        if (status != "measured") return "measurement_incomplete"
-        val hasValidMeasurement = result.optLong("idle_latency_ms", 0L) > 0L &&
-            result.has("download_rpm") && result.optInt("download_rpm", -1) >= 0 &&
-            result.optLong("download_capacity_last_2s_bps", 0L) > 0L &&
-            result.optInt("download_last_2s_sample_count", 0) >= 3 &&
-            result.optLong("download_last_2s_sample_span_ms", 0L) >= 2_000L &&
-            result.optLong("download_last_2s_window_ms", 0L) >= 2_000L
-        return if (hasValidMeasurement) "measured" else "measurement_incomplete"
+        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
-        if (!result.has("download_rpm") || result.optInt("download_rpm", -1) < 0) return Gate.FAILED
         val meanBps = result.optLong("download_capacity_mean_bps",
             result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (meanBps <= 0L || steadyBps <= 0L) return Gate.FAILED
-        // A normal pass requires a complete trailing two-second window with
-        // at least three effective samples spanning the full window.
-        if (result.optInt("download_last_2s_sample_count", 0) < 3) return Gate.FAILED
-        if (result.optLong("download_last_2s_sample_span_ms", 0L) < 2_000L) return Gate.FAILED
-        if (result.optLong("download_last_2s_window_ms", 0L) < 2_000L) return Gate.FAILED
-        if (steadyBps < 5_000_000L) return Gate.FAILED
+        if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
+        if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
+        // Prefer the last-two-second steady throughput. Preserve very-low mean
+        // measurements as a labeled pass so users can filter them downstream.
+        // Older/parser-only results may not contain the two-second steady
+        // metric. Fall back to the whole-window mean only when steady data is absent.
+        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
+        val speedPassed = comparisonBps >= 5_000_000L ||
+            (meanBps in 1 until 3_000_000L)
+        if (!speedPassed) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
@@ -245,7 +220,7 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(4, eligibleNodes)
+        return minOf(10, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
