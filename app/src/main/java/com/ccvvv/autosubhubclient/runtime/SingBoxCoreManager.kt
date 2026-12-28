@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit
  */
 data class NetworkQualityRuntimeConfig(
     val maxRuntimeSeconds: Int = 20,
-    val idleLatencyTimeoutSeconds: Int = 12,
     val noDownloadSeconds: Int = 3,
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
@@ -583,7 +582,6 @@ class SingBoxCoreManager(
                 .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
                 .put("test_mode", "native_serial_download_first")
                 .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
-                .put("idle_latency_timeout_seconds", runtimeConfig.idleLatencyTimeoutSeconds)
                 .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                 .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                 .put("skip_upload", runtimeConfig.skipUpload)
