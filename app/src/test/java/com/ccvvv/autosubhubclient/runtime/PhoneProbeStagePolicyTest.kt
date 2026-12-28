@@ -134,6 +134,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_last_2s_window_ms", 2_000L)
             .put("idle_latency_ms", 25)
             .put("download_capacity_bps", 18_000_000)
+            .put("download_capacity_mean_bps", 18_000_000L)
             .put("download_capacity_peak_bps", 19_700_000)
             .put("download_capacity_last_2s_bps", 19_500_000)
             .put("download_rpm", 100)
