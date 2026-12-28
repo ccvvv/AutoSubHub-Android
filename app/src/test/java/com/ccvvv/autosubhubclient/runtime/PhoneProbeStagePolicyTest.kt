@@ -238,15 +238,15 @@ class PhoneProbeStagePolicyTest {
     @Test fun prefilterDistributionIncludesRejectedNodesAndExcludesOnlyZeroByteErrors() {
         val rows = listOf(
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("avg_speed_mbps", 0.7)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 10).put("steady_speed_bytes_per_sec", 700_000)),
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("avg_speed_mbps", 1.0)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 20).put("steady_speed_bytes_per_sec", 1_500_000)),
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("avg_speed_mbps", 3.0)),
+                org.json.JSONObject().put("status", "prefilter_failed").put("total_bytes", 30).put("steady_speed_bytes_per_sec", 3_500_000)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("avg_speed_mbps", 5.0)),
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 40).put("steady_speed_bytes_per_sec", 7_000_000)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
-                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 50).put("avg_speed_mbps", 10.0)),
+                org.json.JSONObject().put("status", "prefilter_passed").put("total_bytes", 50).put("steady_speed_bytes_per_sec", 12_000_000)),
             org.json.JSONObject().put("status", "prefilter_error").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_error").put("total_bytes", 0).put("avg_speed_mbps", 0.0))
         )
@@ -263,7 +263,7 @@ class PhoneProbeStagePolicyTest {
         assertEquals(3, summary.lowSpeedRejected)
         assertEquals(1, summary.otherFailures)
         org.junit.Assert.assertTrue(summary.logLines("12:34:56").contains(
-            "[12:34:56] 预筛速度区间分布：<1 Mbps: 1 | 1-3 Mbps: 1 | 3-5 Mbps: 1 | 5-10 Mbps: 1 | >=10 Mbps: 1"))
+            "[12:34:56] 预筛稳态速度区间分布：<1 MB/s: 1 | 1-3 MB/s: 1 | 3-5 MB/s: 1 | 5-10 MB/s: 1 | >=10 MB/s: 1"))
     }
 
     @Test fun downloadPrefilterConcurrencyIsFixedAtFour() {
@@ -278,11 +278,11 @@ class PhoneProbeStagePolicyTest {
             org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_failed")
                     .put("total_bytes", 50_000_000).put("avg_speed_mbps", 40.0)
-                    .put("steady_speed_mbps", 16.0)),
+                    .put("steady_speed_bytes_per_sec", 2_000_000)),
             org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
                 org.json.JSONObject().put("status", "prefilter_passed")
                     .put("total_bytes", 50_000_000).put("avg_speed_mbps", 16.0)
-                    .put("steady_speed_mbps", 32.0))
+                    .put("steady_speed_bytes_per_sec", 4_000_000))
         )
         val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(rows)
         assertEquals(1, summary.oneToThree)
