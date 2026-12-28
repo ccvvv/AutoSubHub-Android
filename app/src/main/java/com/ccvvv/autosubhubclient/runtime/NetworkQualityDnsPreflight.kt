@@ -222,7 +222,6 @@ internal object NetworkQualityDnsPreflight {
         if ((flags and 0x8000) == 0) throw DnsAnswerException("DNS packet is not a response")
         if ((flags and 0x7800) != 0) throw DnsAnswerException("Unsupported DNS opcode")
         val rcode = flags and 15
-        if (rcode != 0) throw DnsAnswerException("DNS response RCODE=$rcode", rcode)
         val questions = u16(4)
         val answerCount = u16(6)
         if ((flags and 0x0200) != 0) throw DnsAnswerException("DNS response is truncated")
