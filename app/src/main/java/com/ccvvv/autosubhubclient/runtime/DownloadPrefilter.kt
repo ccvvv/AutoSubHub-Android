@@ -164,7 +164,7 @@ internal object DownloadPrefilter {
         } else 0.0
         val status = when {
             total == 0L -> "prefilter_error"
-            (passedEarly || elapsed >= WINDOW_MS) && steadySpeed >= MIN_SPEED_BYTES_PER_SEC -> "prefilter_passed"
+            (passedEarly || elapsed >= WINDOW_MS) && steadySpeed >= MIN_SPEED_BYTES_PER_SEC && !incomplete -> "prefilter_passed"
             else -> "prefilter_failed"
         }
         return Result(
