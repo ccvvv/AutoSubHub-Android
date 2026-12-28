@@ -163,28 +163,35 @@ class NetworkQualityDnsPreflightSocksSocketTest {
     }
 
     @Test fun tlsHandshakeTimeoutClosesSocketAndWorkerWithinBound() {
+        val releaseServer = java.util.concurrent.CountDownLatch(1)
         ServerSocket(0).use { listener ->
             val serverThread = Thread {
-                listener.accept().use { Thread.sleep(600) }
+                listener.accept().use { releaseServer.await(10, TimeUnit.SECONDS) }
             }.apply { isDaemon = true; start() }
-            Socket("127.0.0.1", listener.localPort).use { raw ->
-                val tls = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
-                    .createSocket(raw, "localhost", listener.localPort, true) as javax.net.ssl.SSLSocket)
-                tls.soTimeout = 180
-                try {
-                    NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
-                        tls, deadline(400), deadline(400), "test TLS handshake"
-                    ) { tls.startHandshake() }
-                    throw AssertionError("TLS handshake unexpectedly succeeded")
-                } catch (expected: Exception) {
-                    assertTrue(expected is SocketTimeoutException || expected.cause is SocketTimeoutException ||
-                        expected.message.orEmpty().contains("timed out"))
-                } finally {
-                    tls.close()
+            try {
+                Socket("127.0.0.1", listener.localPort).use { raw ->
+                    val tls = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
+                        .createSocket(raw, "localhost", listener.localPort, true) as javax.net.ssl.SSLSocket)
+                    tls.soTimeout = 300
+                    try {
+                        NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
+                            tls, deadline(2000), deadline(2000), "test TLS handshake"
+                        ) { tls.startHandshake() }
+                        throw AssertionError("TLS handshake unexpectedly succeeded")
+                    } catch (expected: Exception) {
+                        val causes = generateSequence<Throwable>(expected) { it.cause }.take(10).toList()
+                        assertTrue("Expected timeout, got: $expected; causes=$causes",
+                            causes.any { it is SocketTimeoutException })
+                        assertTrue("TLS socket must be closed after timeout", tls.isClosed)
+                    } finally {
+                        tls.close()
+                    }
                 }
+            } finally {
+                releaseServer.countDown()
+                serverThread.join(1200)
+                assertTrue("TLS test server did not exit", !serverThread.isAlive)
             }
-            serverThread.join(1200)
-            assertTrue("TLS test server did not exit", !serverThread.isAlive)
         }
     }
 
