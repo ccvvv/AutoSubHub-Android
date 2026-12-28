@@ -306,6 +306,10 @@ class SingBoxCoreManager(
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
                 val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
                 return result
+                    .put("download_steady_window_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_steady_window_observation_ms", finalSteadyWindow.spanMs)
+                    .put("download_steady_window_minimum_ms", finalSteadyWindow.windowMs)
+                    // Retain legacy receipt keys for compatibility; values describe the minimum-duration suffix.
                     .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
                     .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
                     .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
@@ -401,6 +405,9 @@ class SingBoxCoreManager(
                     .put("download_stability_tolerance_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_stability_observation_ms", stableWindowSpan)
                     .put("download_stability_window_samples", stableWindowCount)
+                    .put("download_steady_window_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_steady_window_observation_ms", finalSteadyWindow.spanMs)
+                    .put("download_steady_window_minimum_ms", finalSteadyWindow.windowMs)
                     .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
                     .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
                     .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
@@ -559,7 +566,7 @@ class SingBoxCoreManager(
                                 val rangePct = if (sampleMean > 0.0) {
                                     (windowSamples.maxOrNull()!! - windowSamples.minOrNull()!!) / sampleMean * 100.0
                                 } else 0.0
-                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算；最近2秒完整窗口${window.sampleCount}个采样、稳态${String.format(java.util.Locale.US, "%.2f", window.meanBps / 1_000_000.0)} Mbps，作为正常测量结果")
+                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算；最近至少2秒完整观测窗口${window.sampleCount}个采样、稳态${String.format(java.util.Locale.US, "%.2f", window.meanBps / 1_000_000.0)} Mbps，作为正常测量结果")
                                 earlyResult = measuredDownloadResult(
                                     "download_window_complete_at_deadline",
                                     stablePct,
