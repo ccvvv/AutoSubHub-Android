@@ -151,8 +151,9 @@ internal object NetworkQualityDnsPreflight {
             val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE else e.stage
             throw failure(stage, "${e.cause?.javaClass?.simpleName}: ${e.cause?.message}", started, timings)
         } catch (e: SocketTimeoutException) {
-            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE,
-                "preflight socket operation timed out: ${e.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+                else NetworkQualityDnsFailureStage.PREFLIGHT_IO
+            throw failure(stage, "preflight socket operation timed out: ${e.message}", started, timings)
         } catch (e: JSONException) {
             throw failure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
                 "invalid DNS wire response: ${e.message}", started, timings)
@@ -210,7 +211,7 @@ internal object NetworkQualityDnsPreflight {
         return WireDnsQuery(id, out.toByteArray())
     }
 
-    internal fun parseWireDnsAnswer(packet: ByteArray, expectedId: Int): DnsAnswer {
+    internal fun parseWireDnsAnswer(packet: ByteArray, expectedId: Int, expectedName: String? = null): DnsAnswer {
         if (packet.size < 12) throw DnsAnswerException("DNS wire response shorter than header")
         fun u16(at: Int): Int {
             if (at < 0 || at + 2 > packet.size) throw DnsAnswerException("Truncated DNS field")
@@ -224,6 +225,7 @@ internal object NetworkQualityDnsPreflight {
         if (rcode != 0) throw DnsAnswerException("DNS response RCODE=$rcode", rcode)
         val questions = u16(4)
         val answerCount = u16(6)
+        if ((flags and 0x0200) != 0) throw DnsAnswerException("DNS response is truncated")
         if (questions != 1) throw DnsAnswerException("Unexpected DNS question count=$questions")
         fun decodeName(at: Int): Pair<String, Int> {
             var pos = at
@@ -253,8 +255,14 @@ internal object NetworkQualityDnsPreflight {
             }
             return labels.joinToString(".") to next
         }
-        var offset = decodeName(12).second
+        val (questionName, questionEnd) = decodeName(12)
+        var offset = questionEnd
         if (offset + 4 > packet.size) throw DnsAnswerException("Truncated DNS question")
+        val questionType = u16(offset)
+        val questionClass = u16(offset + 2)
+        if (expectedName != null && !questionName.equals(expectedName.trimEnd('.'), ignoreCase = true))
+            throw DnsAnswerException("DNS question name mismatch")
+        if (questionType != 1 || questionClass != 1) throw DnsAnswerException("Unexpected DNS question type/class")
         offset += 4
         val addresses = ArrayList<String>()
         var cname: String? = null
@@ -392,7 +400,7 @@ internal object NetworkQualityDnsPreflight {
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e, deadline)
             } finally { t.read += elapsedMs(readStart); t.record("http_read", readStart, overallStarted) }
-            return try { parseWireDnsAnswer(decoded, dnsQuery.id) }
+            return try { parseWireDnsAnswer(decoded, dnsQuery.id, name) }
             catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e, deadline) }
         } finally {
             runCatching { secure?.close() }
