@@ -131,7 +131,7 @@ internal object DownloadPrefilter {
                 0L
             }
             if (received <= 0L) break
-            total += minOf(received, BYTE_LIMIT)
+            total += received
             val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
             val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
             if (total >= BYTE_LIMIT && elapsedSoFar >= MIN_EARLY_STOP_ELAPSED_MS &&
@@ -160,9 +160,13 @@ internal object DownloadPrefilter {
     /** Resolve Apple's per-session URL through this node's outbound, with one transient-error retry. */
     fun resolveDownloadUrl(
         proxy: Proxy,
-        connectTimeoutMs: Long = CONFIG_CONNECT_TIMEOUT_MS,
+        connectTimeoutMs: Long = WINDOW_MS,
         readTimeoutMs: Long = connectTimeoutMs
-    ): String = resolveDownloadUrlOnce(proxy, connectTimeoutMs, readTimeoutMs)
+    ): String = resolveDownloadUrlOnce(
+        proxy,
+        connectTimeoutMs.coerceIn(1L, WINDOW_MS),
+        readTimeoutMs.coerceIn(1L, WINDOW_MS)
+    )
 
     private fun resolveDownloadUrlOnce(proxy: Proxy, connectTimeoutMs: Long, readTimeoutMs: Long): String {
         val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
