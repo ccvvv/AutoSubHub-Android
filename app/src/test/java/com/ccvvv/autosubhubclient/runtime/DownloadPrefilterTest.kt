@@ -117,8 +117,7 @@ class DownloadPrefilterTest {
                 now += elapsed.coerceAtLeast(1L)
                 bytes
             },
-            nowMs = { now },
-            sleep = { now += it }
+            nowMs = { now }
         )
     }
 
