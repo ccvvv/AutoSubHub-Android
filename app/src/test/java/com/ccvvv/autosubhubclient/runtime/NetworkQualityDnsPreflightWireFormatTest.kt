@@ -40,6 +40,9 @@ class NetworkQualityDnsPreflightWireFormatTest {
         assertTrue(runCatching {
             NetworkQualityDnsPreflight.parseWireDnsAnswer(response(0x1234), 0x4321)
         }.exceptionOrNull() is NetworkQualityDnsPreflight.DnsAnswerException)
+        assertTrue(runCatching {
+            NetworkQualityDnsPreflight.parseWireDnsAnswer(response(0x1234), 0x1234, "other.test")
+        }.exceptionOrNull() is NetworkQualityDnsPreflight.DnsAnswerException)
     }
 
     @Test fun nxdomainRemainsDnsResolutionFailureNotTransportFailure() {
