@@ -115,6 +115,8 @@ internal object NetworkQualityDnsPreflight {
                 "DNS CNAME chain exceeded 8 records", started, timings)
         } catch (e: NetworkQualityDnsPreflightException) {
             throw e
+        } catch (e: StageFailure) {
+            throw failure(e.stage, "${e.cause?.javaClass?.simpleName}: ${e.cause?.message}", started, timings)
         } catch (e: SocketTimeoutException) {
             throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE,
                 "preflight socket operation timed out: ${e.message}", started, timings)
