@@ -10,6 +10,9 @@ class NetworkQualityDnsPreflightFailureTest {
             NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT,
             NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION,
             NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT,
+            NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE,
+            NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER,
+            NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS,
             NetworkQualityDnsFailureStage.TLS_HANDSHAKE,
             NetworkQualityDnsFailureStage.HTTP_REQUEST,
             NetworkQualityDnsFailureStage.HTTP_READ,
@@ -24,6 +27,10 @@ class NetworkQualityDnsPreflightFailureTest {
         val timings = NetworkQualityDnsPreflightTimings(
             socksConnectMs = 121,
             tcpConnectMs = 304,
+            socksConnectRequestWriteMs = 22,
+            socksConnectResponseHeaderMs = 41,
+            socksConnectResponseAddressMs = 17,
+            socksConnectResponseStatus = 0,
             tlsHandshakeMs = 0,
             httpRequestMs = 0,
             httpReadMs = 0,
@@ -38,6 +45,10 @@ class NetworkQualityDnsPreflightFailureTest {
         val json = failure.timings.toJson()
         assertEquals(121L, json.getLong("socks_connect_ms"))
         assertEquals(304L, json.getLong("tcp_connect_ms"))
+        assertEquals(22L, json.getLong("socks_connect_request_write_ms"))
+        assertEquals(41L, json.getLong("socks_connect_response_header_ms"))
+        assertEquals(17L, json.getLong("socks_connect_response_address_ms"))
+        assertEquals(0, json.getInt("socks_connect_response_status"))
         assertEquals(427L, json.getLong("total_preflight_ms"))
     }
 
