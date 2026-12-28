@@ -46,8 +46,10 @@ class NetworkQualityDnsPreflightWireFormatTest {
     }
 
     @Test fun nxdomainRemainsDnsResolutionFailureNotTransportFailure() {
+        val answer = NetworkQualityDnsPreflight.parseWireDnsAnswer(response(0x1234, rcode = 3), 0x1234)
+        assertEquals(3, answer.status)
         val error = runCatching {
-            NetworkQualityDnsPreflight.parseWireDnsAnswer(response(0x1234, rcode = 3), 0x1234)
+            NetworkQualityDnsPreflight.resolveWireDnsChain("example.test") { answer }
         }.exceptionOrNull() as NetworkQualityDnsPreflight.DnsAnswerException
         assertEquals(3, error.dnsStatus)
     }
