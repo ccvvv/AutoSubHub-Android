@@ -421,6 +421,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
                     .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
+                    .put("network_quality_startup_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
                     .put("network_quality_download_max_runtime_seconds", NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS)
                     .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                 .put("network_quality_minimum_valid_speed_bps", NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS)
@@ -431,6 +432,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_stable_threshold", NETWORK_QUALITY_STABLE_THRESHOLD)
                 .put("network_quality_diagnostic_threshold_bps", NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS)
                     .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
+                    .put("network_quality_startup_timeout_seconds", NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS)
                     .put("network_quality_download_max_runtime_seconds", NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS)
                     .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                     .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
@@ -970,7 +972,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, selector, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
-                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
+                        onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；启动≤${NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS}s；下载≤${NETWORK_QUALITY_DOWNLOAD_MAX_RUNTIME_SECONDS}s；总硬超时=${NETWORK_QUALITY_MAX_RUNTIME_SECONDS}s")
                         val qualityRuntimeConfig = NetworkQualityRuntimeConfig(
                             maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
                             idleLatencyTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS,
