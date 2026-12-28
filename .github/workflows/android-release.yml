@@ -87,6 +87,17 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
+      - name: Set up Go for patched sing-box core
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: true
+
+      - name: Set up Android NDK for patched sing-box core
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
       - name: Download and verify bundled sing-box core
         run: bash scripts/fetch-sing-box.sh
 
