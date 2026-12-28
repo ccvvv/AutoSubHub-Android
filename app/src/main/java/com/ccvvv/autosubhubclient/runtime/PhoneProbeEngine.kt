@@ -1073,12 +1073,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val rpmText = if (measured && probeResult.has("download_rpm")) "${probeResult.optInt("download_rpm")} RPM" else "未测量"
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
-                        val meanLowSpeedPass = false
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = measured && (probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
                             probeResult.optInt("download_rpm", -1) == 0)
                         val verdictTags = buildList {
-                            if (meanLowSpeedPass) add("低速通过")
                             if (highVariation) add("高波动")
                             if (highLatencyOrLowResponse) add("高延迟/低响应")
                         }
