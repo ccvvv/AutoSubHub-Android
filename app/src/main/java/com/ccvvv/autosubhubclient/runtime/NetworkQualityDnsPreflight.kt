@@ -369,9 +369,9 @@ internal object NetworkQualityDnsPreflight {
         return remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
     }
 
-    private class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
+    internal class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
 
-    private fun readHttpResponseBody(socket: SSLSocket, totalDeadline: Long): ByteArray {
+    internal fun readHttpResponseBody(socket: Socket, totalDeadline: Long): ByteArray {
         val phaseDeadline = minOf(totalDeadline,
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HTTP_BUDGET_MS.toLong()))
         var consumed = 0
