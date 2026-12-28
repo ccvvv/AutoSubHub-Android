@@ -271,12 +271,14 @@ internal object NetworkQualityDnsPreflight {
                 val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(raw, DOH_HOST, 443, true) as SSLSocket
                 secure = tlsSocket
-                tlsSocket.soTimeout = phaseTimeout(deadline, TLS_BUDGET_MS)
+                val tlsDeadline = minOf(deadline,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TLS_BUDGET_MS.toLong()))
+                tlsSocket.soTimeout = phaseTimeout(tlsDeadline, Int.MAX_VALUE, deadline)
                 val parameters = tlsSocket.sslParameters
                 parameters.serverNames = listOf(SNIHostName(DOH_HOST))
                 parameters.endpointIdentificationAlgorithm = "HTTPS"
                 tlsSocket.sslParameters = parameters
-                runSocketOperationWithTimeout(tlsSocket, phaseTimeout(deadline, TLS_BUDGET_MS), "TLS handshake") {
+                runSocketOperationWithDeadline(tlsSocket, tlsDeadline, deadline, "TLS handshake") {
                     tlsSocket.startHandshake()
                 }
             } catch (e: Exception) {
@@ -288,7 +290,9 @@ internal object NetworkQualityDnsPreflight {
             val requestSocket = secure!!
             val requestStart = System.nanoTime()
             try {
-                runSocketOperationWithTimeout(requestSocket, phaseTimeout(deadline, HTTP_BUDGET_MS), "HTTP request") {
+                val httpRequestDeadline = minOf(deadline,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HTTP_BUDGET_MS.toLong()))
+                runSocketOperationWithDeadline(requestSocket, httpRequestDeadline, deadline, "HTTP request") {
                     requestSocket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
                     requestSocket.outputStream.flush()
                 }
@@ -382,12 +386,18 @@ internal object NetworkQualityDnsPreflight {
 
     private fun phaseTimeout(phaseDeadline: Long, phaseBudgetMs: Int, totalDeadline: Long): Int {
         val now = System.nanoTime()
-        val phaseRemaining = TimeUnit.NANOSECONDS.toMillis(phaseDeadline - now)
-        val totalRemaining = TimeUnit.NANOSECONDS.toMillis(totalDeadline - now)
-        val remaining = minOf(phaseRemaining, totalRemaining, phaseBudgetMs.toLong())
-        if (remaining <= 0L) throw SocketTimeoutException(
-            if (totalRemaining <= 0L) "total preflight deadline exceeded" else "SOCKS5 phase deadline exceeded")
-        return remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+        val phaseRemainingNanos = phaseDeadline - now
+        val totalRemainingNanos = totalDeadline - now
+        if (phaseRemainingNanos <= 0L || totalRemainingNanos <= 0L) {
+            throw SocketTimeoutException(
+                if (totalRemainingNanos <= 0L) "total preflight deadline exceeded" else "SOCKS5 phase deadline exceeded")
+        }
+        // Round a positive sub-millisecond remainder up to 1ms; never pass a
+        // zero SO_TIMEOUT while still inside the absolute deadline.
+        val phaseRemainingMs = (phaseRemainingNanos + 999_999L) / 1_000_000L
+        val totalRemainingMs = (totalRemainingNanos + 999_999L) / 1_000_000L
+        val remaining = minOf(phaseRemainingMs, totalRemainingMs, phaseBudgetMs.toLong())
+        return remaining.coerceAtMost(Int.MAX_VALUE.toLong()).coerceAtLeast(1).toInt()
     }
 
     internal class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
