@@ -243,8 +243,11 @@ internal object DownloadPrefilter {
         var warmupResult = WarmupResult()
         fun openSession(timeoutMs: Long): DownloadSession {
             val connection = URL(resolved).openConnection(proxy) as HttpURLConnection
+            val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
+            val openDeadline = DEADLINE_EXECUTOR.schedule(
+                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
+            )
             try {
-                val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
                 connection.connectTimeout = minOf(timeout, CONFIG_TIMEOUT_MS.toInt())
                 connection.readTimeout = timeout
                 connection.instanceFollowRedirects = true
@@ -252,8 +255,11 @@ internal object DownloadPrefilter {
                 connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
                 val code = connection.responseCode
                 check(code in 200..299) { "Apple download HTTP $code" }
-                return DownloadSession(connection, connection.inputStream, connection.url.toString())
+                val input = connection.inputStream
+                openDeadline.cancel(false)
+                return DownloadSession(connection, input, connection.url.toString())
             } catch (failure: Exception) {
+                openDeadline.cancel(false)
                 connection.disconnect()
                 throw failure
             }
@@ -267,7 +273,8 @@ internal object DownloadPrefilter {
                 try {
                     session = openSession(WARMUP_TIMEOUT_MS)
                     val active = session!!
-                    active.connection.readTimeout = WARMUP_TIMEOUT_MS.toInt()
+                    val warmupRemainingMs = (WARMUP_TIMEOUT_MS - (nowMs() - started)).coerceAtLeast(1L)
+                    active.connection.readTimeout = warmupRemainingMs.toInt()
                     val buffer = ByteArray(16 * 1024)
                     while (received < WARMUP_BYTES && nowMs() - started < WARMUP_TIMEOUT_MS) {
                         val count = active.input.read(buffer, 0,
