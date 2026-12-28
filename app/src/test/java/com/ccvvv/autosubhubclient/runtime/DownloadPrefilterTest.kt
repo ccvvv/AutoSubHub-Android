@@ -3,128 +3,129 @@ package com.ccvvv.autosubhubclient.runtime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ConnectException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class DownloadPrefilterTest {
-    @Test fun tenMbpsNodeStopsAtOneMillionBytesInAboutEightHundredMs() {
+    @Test fun sustainedThreePointFiveMegabytesPerSecondPassesAfterStableWindow() {
         var now = 0L
         val result = DownloadPrefilter.measure(
-            fetch = { _, remaining -> now += 800L; remaining },
+            fetch = { _, _ -> now += 1_000L; DownloadPrefilter.ChunkResult(3_500_000L) },
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(1_000_000L, result.totalBytes)
-        assertEquals(800L, result.elapsedMs)
-        assertEquals(10.0, result.avgSpeedMbps, 0.01)
+        assertEquals(17_500_000L, result.totalBytes)
+        assertEquals(5_000L, result.elapsedMs)
+        assertEquals(3_500_000.0, result.steadySpeedBytesPerSec, 0.01)
+        assertTrue(result.windowExtended)
     }
 
-    @Test fun threePointFiveMbpsNodeStopsAtOneMillionBytesInAboutTwoPointThreeSeconds() {
+    @Test fun slowStartupIsObservedForThreeSecondsAndLaterRampCanPass() {
         var now = 0L
+        var sample = 0
         val result = DownloadPrefilter.measure(
-            fetch = { _, remaining -> now += 2_286L; remaining },
+            fetch = { _, _ ->
+                sample++
+                now += 1_000L
+                DownloadPrefilter.ChunkResult(if (sample <= 3) 500_000L else 4_000_000L)
+            },
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(1_000_000L, result.totalBytes)
-        assertEquals(2_286L, result.elapsedMs)
-        assertEquals(3.5, result.avgSpeedMbps, 0.01)
+        assertEquals(3_000L, result.elapsedMs - 2_000L)
+        assertEquals(500_000.0, result.initialSpeedBytesPerSec, 0.01)
+        assertEquals(4_000_000.0, result.steadySpeedBytesPerSec, 0.01)
     }
 
-    @Test fun byteToMbpsFormulaMatchesThreeMbpsReferenceCase() {
-        val speedMbps = 1_125_000L * 8.0 / 3_000L / 1000.0
-        assertEquals(3.0, speedMbps, 0.0001)
-    }
-
-    @Test fun threeMbpsBoundaryPassesAtOneMillionBytes() {
+    @Test fun fastInitialBurstCannotHideSlowStableTail() {
         var now = 0L
+        var sample = 0
         val result = DownloadPrefilter.measure(
-            fetch = { _, remaining -> now += 2_666L; remaining },
-            nowMs = { now }
-        )
-        assertEquals("prefilter_passed", result.status)
-        assertEquals(1_000_000L, result.totalBytes)
-        assertTrue(result.avgSpeedMbps >= 3.0)
-        assertTrue(result.avgSpeedMbps < 3.01)
-    }
-
-    @Test fun twoPointFiveMbpsNodeRunsFullThreeSecondWindowAndFails() {
-        var now = 0L
-        val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> now += 3_000L; 937_500L },
-            nowMs = { now }
-        )
-        assertEquals("prefilter_failed", result.status)
-        assertEquals(3_000L, result.elapsedMs)
-        assertEquals(937_500L, result.totalBytes)
-        assertEquals(2.5, result.avgSpeedMbps, 0.01)
-    }
-
-    @Test fun halfMbpsNodeRunsFullThreeSecondWindowAndFails() {
-        var now = 0L
-        val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> now += 3_000L; 187_500L },
-            nowMs = { now }
-        )
-        assertEquals("prefilter_failed", result.status)
-        assertEquals(3_000L, result.elapsedMs)
-        assertEquals(187_500L, result.totalBytes)
-        assertEquals(0.5, result.avgSpeedMbps, 0.01)
-    }
-
-    @Test fun belowThreeMbpsContinuesAfterOneMillionBytesUntilWindowEnds() {
-        var now = 0L
-        var calls = 0
-        val result = DownloadPrefilter.measure(
-            fetch = { remainingMs, _ ->
-                calls++
-                if (calls == 1) {
-                    now += 2_760L
-                    DownloadPrefilter.BYTE_LIMIT
-                } else {
-                    now += remainingMs
-                    87_000L
-                }
+            fetch = { _, _ ->
+                sample++
+                now += 1_000L
+                DownloadPrefilter.ChunkResult(if (sample <= 3) 8_000_000L else 2_500_000L)
             },
             nowMs = { now }
         )
         assertEquals("prefilter_failed", result.status)
-        assertEquals(3_000L, result.elapsedMs)
-        assertEquals(1_087_000L, result.totalBytes)
-        assertEquals(2.899, result.avgSpeedMbps, 0.01)
-        assertEquals(2, calls)
+        assertEquals(10_000L, result.elapsedMs)
+        assertEquals(2_500_000.0, result.steadySpeedBytesPerSec, 0.01)
     }
 
-    @Test fun connectionFailureWithZeroBytesIsError() {
+    @Test fun twoPointFiveMegabytesPerSecondRunsFullTenSecondsAndFails() {
+        var now = 0L
         val result = DownloadPrefilter.measure(
-            fetch = { _, _ -> throw java.net.ConnectException("refused") },
+            fetch = { _, _ -> now += 1_000L; DownloadPrefilter.ChunkResult(2_500_000L) },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(10_000L, result.elapsedMs)
+        assertEquals(25_000_000L, result.totalBytes)
+        assertEquals(2_500_000.0, result.steadySpeedBytesPerSec, 0.01)
+    }
+
+    @Test fun zeroPointFiveMegabytesPerSecondRunsFullTenSecondsAndFails() {
+        var now = 0L
+        val result = DownloadPrefilter.measure(
+            fetch = { _, _ -> now += 1_000L; DownloadPrefilter.ChunkResult(500_000L) },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(10_000L, result.elapsedMs)
+        assertEquals(5_000_000L, result.totalBytes)
+    }
+
+    @Test fun warmupBytesAreExcludedAndFetchStartsAfterWarmup() {
+        var now = 0L
+        var warmed = false
+        val result = DownloadPrefilter.measure(
+            warmup = {
+                warmed = true
+                DownloadPrefilter.WarmupResult(bytes = DownloadPrefilter.WARMUP_BYTES, elapsedMs = 700L)
+            },
+            fetch = { _, _ ->
+                assertTrue(warmed)
+                now += 1_000L
+                DownloadPrefilter.ChunkResult(4_000_000L)
+            },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_passed", result.status)
+        assertEquals(20_000_000L, result.totalBytes)
+        assertEquals(DownloadPrefilter.WARMUP_BYTES, result.warmup.bytes)
+    }
+
+    @Test fun zeroByteConnectionFailureIsAnError() {
+        val result = DownloadPrefilter.measure(
+            fetch = { _, _ -> throw ConnectException("refused") },
             nowMs = { 100L }
         )
         assertEquals("prefilter_error", result.status)
         assertEquals(0L, result.totalBytes)
+        assertEquals(2, result.requestCount)
     }
 
-    @Test fun tenKnownTenMbpsNodesAtTenConcurrencyMatchSerialWithinTenPercent() {
+    @Test fun tenNodesAtTenConcurrencyProduceSameStableRateAsSerial() {
         fun runOne(): Double {
             val clock = AtomicLong(0L)
             return DownloadPrefilter.measure(
-                fetch = { _, remaining ->
-                    val bytes = minOf(65_536L, remaining)
-                    clock.addAndGet(52L)
-                    bytes
+                fetch = { _, _ ->
+                    clock.addAndGet(1_000L)
+                    DownloadPrefilter.ChunkResult(4_000_000L)
                 },
                 nowMs = { clock.get() }
-            ).also { assertEquals("prefilter_passed", it.status) }.avgSpeedMbps
+            ).also { assertEquals("prefilter_passed", it.status) }.steadySpeedBytesPerSec
         }
 
         val serial = (0 until 10).map { runOne() }
         val pool = Executors.newFixedThreadPool(10)
         try {
-            val parallel = (0 until 10).map {
-                pool.submit(Callable { runOne() })
-            }.map { it.get(5, TimeUnit.SECONDS) }
+            val parallel = (0 until 10).map { pool.submit(Callable { runOne() }) }
+                .map { it.get(5, TimeUnit.SECONDS) }
             assertEquals(10, parallel.size)
             parallel.forEachIndexed { index, speed ->
                 assertTrue(kotlin.math.abs(speed - serial[index]) / serial[index] < 0.10)
