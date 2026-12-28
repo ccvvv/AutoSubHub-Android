@@ -1,100 +1,272 @@
 package com.ccvvv.autosubhubclient.runtime
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.Proxy
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import org.json.JSONException
 import org.json.JSONObject
-import java.net.URLEncoder
 
-/** Resolves the Network Quality host through the already-selected sing-box SOCKS outbound. */
+internal enum class NetworkQualityDnsFailureStage {
+    SOCKS_PROXY_CONNECT,
+    SOCKS_NEGOTIATION,
+    TARGET_TCP_CONNECT,
+    TLS_HANDSHAKE,
+    HTTP_REQUEST,
+    HTTP_READ,
+    DNS_RESPONSE_PARSE,
+    DNS_RESOLUTION,
+    DOH_HTTP_STATUS,
+    PREFLIGHT_DEADLINE,
+    PREFLIGHT_IO
+}
+
+internal data class NetworkQualityDnsPreflightTimings(
+    val socksConnectMs: Long = 0,
+    val tcpConnectMs: Long = 0,
+    val tlsHandshakeMs: Long = 0,
+    val httpRequestMs: Long = 0,
+    val httpReadMs: Long = 0,
+    val totalPreflightMs: Long = 0
+) {
+    fun toJson() = JSONObject()
+        .put("socks_connect_ms", socksConnectMs)
+        .put("tcp_connect_ms", tcpConnectMs)
+        .put("tls_handshake_ms", tlsHandshakeMs)
+        .put("http_request_ms", httpRequestMs)
+        .put("http_read_ms", httpReadMs)
+        .put("total_preflight_ms", totalPreflightMs)
+}
+
+internal class NetworkQualityDnsPreflightException(
+    val failureStage: NetworkQualityDnsFailureStage,
+    message: String,
+    val timings: NetworkQualityDnsPreflightTimings
+) : IOException("failure_stage=${failureStage.name}: $message")
+
+internal data class NetworkQualityDnsPreflightResult(
+    val addresses: List<String>,
+    val timings: NetworkQualityDnsPreflightTimings
+)
+
+/** Resolves the Network Quality host only through the already-selected local sing-box SOCKS outbound. */
 internal object NetworkQualityDnsPreflight {
     private const val DOH_IP = "8.8.8.8"
     private const val DOH_HOST = "dns.google"
     private const val MAX_RESPONSE_BYTES = 64 * 1024
+    private const val DEFAULT_TOTAL_BUDGET_MS = 4500
+    private const val SOCKS_CONNECT_BUDGET_MS = 700
+    private const val TARGET_CONNECT_BUDGET_MS = 900
+    private const val TLS_BUDGET_MS = 1200
+    private const val HTTP_BUDGET_MS = 1800
 
-    fun resolve(loopbackPort: Int, timeoutMs: Int): List<String> {
-        require(loopbackPort in 1024..65535)
-        require(timeoutMs in 500..10000)
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        var current = "mensura.cdn-apple.com"
-        repeat(8) {
-            val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
-            check(remaining > 0) { "DNS 预检超时（${timeoutMs}ms）" }
-            val json = query(current, loopbackPort, deadline)
-            check(json.optInt("Status", -1) == 0) {
-                "DoH 返回 DNS 状态 ${json.optInt("Status", -1)}"
-            }
-            val answers = json.optJSONArray("Answer")
-            var cname: String? = null
-            val ips = mutableListOf<String>()
-            if (answers != null) for (i in 0 until answers.length()) {
-                val answer = answers.optJSONObject(i) ?: continue
-                when (answer.optInt("type")) {
-                    1, 28 -> answer.optString("data").takeIf { it.isNotBlank() }?.let(ips::add)
-                    5 -> answer.optString("data").trimEnd('.').takeIf { it.isNotBlank() }?.let { cname = it }
-                }
-            }
-            if (ips.isNotEmpty()) return ips.distinct()
-            current = cname ?: error("DNS 响应没有 A/AAAA 或 CNAME 记录")
-        }
-        error("DNS CNAME 链超过 8 层")
+    private class Timings {
+        var socks = 0L
+        var tcp = 0L
+        var tls = 0L
+        var request = 0L
+        var read = 0L
+        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, tcp, tls, request, read, total)
     }
 
-    private fun query(name: String, port: Int, deadline: Long): JSONObject {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(InetAddress.getByName("::1"), port))
-        val raw = Socket(proxy)
-        raw.connect(InetSocketAddress(DOH_IP, 443), remainingMs(deadline))
-        raw.soTimeout = remainingMs(deadline)
-        val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-            .createSocket(raw, DOH_HOST, 443, true) as SSLSocket
-        ssl.soTimeout = remainingMs(deadline)
-        val parameters = ssl.sslParameters
-        parameters.serverNames = listOf(SNIHostName(DOH_HOST))
-        parameters.endpointIdentificationAlgorithm = "HTTPS"
-        ssl.sslParameters = parameters
-        ssl.use { secure ->
-            secure.soTimeout = remainingMs(deadline)
-            secure.startHandshake()
-            secure.soTimeout = remainingMs(deadline)
+    fun resolve(loopbackPort: Int, timeoutMs: Int): List<String> =
+        resolveWithDiagnostics(loopbackPort, timeoutMs).addresses
+
+    fun resolveWithDiagnostics(loopbackPort: Int, timeoutMs: Int): NetworkQualityDnsPreflightResult {
+        require(loopbackPort in 1024..65535)
+        require(timeoutMs in 3000..5000)
+        val started = System.nanoTime()
+        val budget = minOf(timeoutMs, DEFAULT_TOTAL_BUDGET_MS)
+        val deadline = started + TimeUnit.MILLISECONDS.toNanos(budget.toLong())
+        val timings = Timings()
+        try {
+            var current = "mensura.cdn-apple.com"
+            repeat(8) {
+                val json = query(current, loopbackPort, deadline, timings)
+                val status = json.optInt("Status", -1)
+                if (status != 0) {
+                    throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
+                        "DoH DNS status=$status for $current", started, timings)
+                }
+                val answers = json.optJSONArray("Answer")
+                var cname: String? = null
+                val ips = mutableListOf<String>()
+                if (answers != null) for (i in 0 until answers.length()) {
+                    val answer = answers.optJSONObject(i) ?: continue
+                    when (answer.optInt("type")) {
+                        1, 28 -> answer.optString("data").takeIf { it.isNotBlank() }?.let(ips::add)
+                        5 -> answer.optString("data").trimEnd('.').takeIf { it.isNotBlank() }?.let { cname = it }
+                    }
+                }
+                if (ips.isNotEmpty()) return NetworkQualityDnsPreflightResult(
+                    ips.distinct(), timings.snapshot(elapsedMs(started))
+                )
+                current = cname ?: throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
+                    "DNS response contains no A/AAAA/CNAME record for $current", started, timings)
+            }
+            throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
+                "DNS CNAME chain exceeded 8 records", started, timings)
+        } catch (e: NetworkQualityDnsPreflightException) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE,
+                "preflight socket operation timed out: ${e.message}", started, timings)
+        } catch (e: JSONException) {
+            throw failure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
+                "invalid DoH JSON: ${e.message}", started, timings)
+        } catch (e: Exception) {
+            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_IO,
+                "${e.javaClass.simpleName}: ${e.message}", started, timings)
+        }
+    }
+
+    private fun query(name: String, port: Int, deadline: Long, t: Timings): JSONObject {
+        val raw = Socket()
+        var secure: SSLSocket? = null
+        try {
+            val socksStart = System.nanoTime()
+            try {
+                raw.connect(InetSocketAddress(InetAddress.getByName("::1"), port),
+                    phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS))
+                raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
+            } catch (e: SocketTimeoutException) {
+                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
+            } finally { t.socks += elapsedMs(socksStart) }
+
+            // Perform SOCKS5 negotiation explicitly so the local proxy TCP connect and
+            // the requested DoH destination connect have distinct, diagnosable phases.
+            try {
+                raw.getOutputStream().write(byteArrayOf(5, 1, 0))
+                raw.getOutputStream().flush()
+                val greeting = readExact(raw, 2)
+                check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
+                    "SOCKS5 proxy rejected no-auth negotiation"
+                }
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e)
+            }
+
+            val tcpStart = System.nanoTime()
+            try {
+                raw.soTimeout = phaseTimeout(deadline, TARGET_CONNECT_BUDGET_MS)
+                raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187))
+                raw.getOutputStream().flush()
+                val head = readExact(raw, 4)
+                check(head[0].toInt() == 5 && head[1].toInt() == 0) {
+                    "SOCKS5 target CONNECT rejected, reply=${head[1].toInt() and 0xff}"
+                }
+                val addressLength = when (head[3].toInt() and 0xff) {
+                    1 -> 4
+                    4 -> 16
+                    3 -> readExact(raw, 1)[0].toInt() and 0xff
+                    else -> error("Invalid SOCKS5 address type")
+                }
+                readExact(raw, addressLength + 2)
+            } catch (e: SocketTimeoutException) {
+                throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
+            } finally { t.tcp += elapsedMs(tcpStart) }
+
+            val tlsStart = System.nanoTime()
+            try {
+                secure = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(raw, DOH_HOST, 443, true) as SSLSocket
+                secure.soTimeout = phaseTimeout(deadline, TLS_BUDGET_MS)
+                val parameters = secure.sslParameters
+                parameters.serverNames = listOf(SNIHostName(DOH_HOST))
+                parameters.endpointIdentificationAlgorithm = "HTTPS"
+                secure.sslParameters = parameters
+                secure.startHandshake()
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
+            } finally { t.tls += elapsedMs(tlsStart) }
+
             val path = "/resolve?name=" + URLEncoder.encode(name, "UTF-8") + "&type=A"
             val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
-            secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
-            secure.outputStream.flush()
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(4096)
-            while (true) {
-                secure.soTimeout = remainingMs(deadline)
-                val count = secure.inputStream.read(buffer)
-                if (count < 0) break
-                output.write(buffer, 0, count)
-                check(output.size() <= MAX_RESPONSE_BYTES) { "DoH 响应超过大小限制" }
-            }
-            val response = output.toByteArray()
+            val requestStart = System.nanoTime()
+            try {
+                secure!!.soTimeout = phaseTimeout(deadline, HTTP_BUDGET_MS)
+                secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+                secure.outputStream.flush()
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
+            } finally { t.request += elapsedMs(requestStart) }
+
+            val readStart = System.nanoTime()
+            val response = try {
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                while (true) {
+                    secure!!.soTimeout = phaseTimeout(deadline, HTTP_BUDGET_MS)
+                    val count = secure.inputStream.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    if (output.size() > MAX_RESPONSE_BYTES) error("DoH response exceeds size limit")
+                }
+                output.toByteArray()
+            } catch (e: SocketTimeoutException) {
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
+            } finally { t.read += elapsedMs(readStart) }
+
             val headerEnd = indexOf(response, byteArrayOf(13, 10, 13, 10))
-            check(headerEnd >= 0) { "DoH HTTP 响应头不完整" }
+            if (headerEnd < 0) throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
+                IOException("Incomplete HTTP response headers"))
             val headers = response.copyOfRange(0, headerEnd).toString(Charsets.US_ASCII)
-            check(headers.lineSequence().firstOrNull()?.contains(" 200 ") == true) {
-                "DoH HTTP 请求失败：${headers.lineSequence().firstOrNull().orEmpty()}"
-            }
+            val statusLine = headers.lineSequence().firstOrNull().orEmpty()
+            if (!statusLine.contains(" 200 ")) throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS,
+                IOException("DoH HTTP status: $statusLine"))
             val body = response.copyOfRange(headerEnd + 4, response.size)
-            val decoded = if (headers.contains("transfer-encoding: chunked", true)) decodeChunked(body) else body
-            return JSONObject(decoded.toString(Charsets.UTF_8))
+            val decoded = try {
+                if (headers.contains("transfer-encoding: chunked", true)) decodeChunked(body) else body
+            } catch (e: Exception) {
+                throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e)
+            }
+            return try { JSONObject(decoded.toString(Charsets.UTF_8)) }
+            catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e) }
+        } finally {
+            runCatching { secure?.close() }
+            runCatching { raw.close() }
         }
     }
 
-    private fun remainingMs(deadline: Long): Int {
-        val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
-        check(remaining > 0) { "DNS 预检超时" }
-        return remaining.coerceAtLeast(1)
+    private fun readExact(socket: Socket, count: Int): ByteArray {
+        val result = ByteArray(count)
+        var offset = 0
+        while (offset < count) {
+            val read = socket.getInputStream().read(result, offset, count - offset)
+            if (read < 0) throw IOException("Unexpected EOF during SOCKS5 handshake")
+            offset += read
+        }
+        return result
     }
 
+    private fun phaseTimeout(deadline: Long, phaseBudgetMs: Int): Int {
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).toInt()
+        if (remaining <= 0) throw SocketTimeoutException("total preflight deadline exceeded")
+        return minOf(remaining, phaseBudgetMs).coerceAtLeast(1)
+    }
+
+    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception) =
+        StageFailure(stage, error)
+
+    private class StageFailure(val stage: NetworkQualityDnsFailureStage, cause: Exception) : IOException(cause)
+
+    private fun failure(stage: NetworkQualityDnsFailureStage, message: String, started: Long, t: Timings) =
+        NetworkQualityDnsPreflightException(stage, message, t.snapshot(elapsedMs(started)))
+
+    private fun elapsedMs(start: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
     private fun indexOf(bytes: ByteArray, needle: ByteArray): Int {
-        if (needle.isEmpty()) return 0
         for (i in 0..bytes.size - needle.size) {
             var match = true
             for (j in needle.indices) if (bytes[i + j] != needle[j]) { match = false; break }
@@ -109,14 +281,16 @@ internal object NetworkQualityDnsPreflight {
         while (offset < bytes.size) {
             var end = offset
             while (end + 1 < bytes.size && !(bytes[end] == 13.toByte() && bytes[end + 1] == 10.toByte())) end++
-            if (end + 1 >= bytes.size) break
-            val length = bytes.copyOfRange(offset, end).toString(Charsets.US_ASCII).substringBefore(';').trim().toInt(16)
+            if (end + 1 >= bytes.size) throw IOException("Incomplete chunk header")
+            val length = bytes.copyOfRange(offset, end).toString(Charsets.US_ASCII)
+                .substringBefore(';').trim().toInt(16)
             if (length == 0) break
             val start = end + 2
-            check(start + length <= bytes.size) { "DoH chunk 数据不完整" }
+            if (start + length > bytes.size) throw IOException("Incomplete chunk body")
             output.write(bytes, start, length)
             offset = start + length + 2
         }
         return output.toByteArray()
     }
+
 }
