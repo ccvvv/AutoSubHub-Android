@@ -106,99 +106,54 @@ internal object DownloadPrefilter {
         val stats: RetryStats
     ) : IOException(lastFailure.message, lastFailure)
 
-    /** Testable serial request loop. Transport failures never become low-speed rejections. */
+    /** Legacy contract: one continuous three-second window; partial bytes remain usable. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
         sleep: (Long) -> Unit = { Thread.sleep(it) }
     ): Result {
+        val started = nowMs()
+        val deadline = started + WINDOW_MS
+        var total = 0L
         var requestCount = 0
         var downloadAttempts = 0
-        var retrySucceeded = 0
-        var retryFailed = 0
-        var lastError: String? = null
-        var finalBytes = 0L
-        var finalElapsedMs = 0L
-        var finalFailure = false
+        var error: String? = null
 
-        // A retry is a fresh, complete measurement window. Bytes from a failed
-        // window are deliberately discarded so partial transfers cannot inflate
-        // or corrupt the next attempt's throughput sample.
-        for (windowAttempt in 0..MAX_RETRIES) {
-            downloadAttempts++
-            val started = nowMs()
-            val deadline = started + WINDOW_MS
-            var attemptBytes = 0L
-            try {
-                while (nowMs() < deadline) {
-                    val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
-                    if (remainingMs <= 0L) break
-                    // BYTE_LIMIT is a per-request chunk size, not a total-window cap.
-                    requestCount++
-                    val received = fetch(remainingMs, BYTE_LIMIT)
-                    if (received <= 0L) {
-                        if (attemptBytes == 0L) {
-                            throw IOException("download returned no data")
-                        }
-                        break
-                    }
-                    attemptBytes += minOf(received, BYTE_LIMIT)
-                    val elapsed = (nowMs() - started).coerceAtLeast(1L)
-                    val speedMbps = attemptBytes * 8.0 / elapsed / 1000.0
-                    if (attemptBytes >= BYTE_LIMIT &&
-                        elapsed >= MIN_EARLY_STOP_ELAPSED_MS &&
-                        speedMbps >= MIN_SPEED_MBPS) {
-                        break
-                    }
-                }
-                if (attemptBytes <= 0L) throw IOException("download returned no data")
-                finalBytes = attemptBytes
-                finalElapsedMs = (nowMs() - started).coerceAtLeast(1L)
-                finalFailure = false
-                lastError = null
-                if (windowAttempt > 0) retrySucceeded++
-                break
+        while (true) {
+            val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
+            if (remainingMs <= 0L) break
+            val received = try {
+                requestCount++
+                downloadAttempts++
+                fetch(remainingMs, BYTE_LIMIT)
             } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
-                if (failure is InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw failure
-                }
-                lastError = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
-                // Do not retain bytes from a failed measurement window.
-                finalBytes = 0L
-                finalElapsedMs = 0L
-                finalFailure = true
-                if (windowAttempt >= MAX_RETRIES || !isRetryable(failure)) {
-                    if (windowAttempt > 0) retryFailed++
-                    break
-                }
-                try {
-                    sleep(RETRY_BACKOFF_MS)
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw interrupted
-                }
+                error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
+                0L
             }
+            if (received <= 0L) break
+            total += minOf(received, BYTE_LIMIT)
+            val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
+            val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
+            if (total >= BYTE_LIMIT && elapsedSoFar >= MIN_EARLY_STOP_ELAPSED_MS &&
+                speedSoFar >= MIN_SPEED_MBPS) break
         }
 
-        val speed = if (finalBytes > 0L && finalElapsedMs > 0L) {
-            finalBytes * 8.0 / finalElapsedMs / 1000.0
-        } else 0.0
+        val elapsed = (nowMs() - started).coerceAtLeast(1L)
+        val speed = total * 8.0 / elapsed / 1000.0
         val status = when {
-            finalFailure || finalBytes == 0L -> "prefilter_error"
+            total == 0L -> "prefilter_error"
             speed >= MIN_SPEED_MBPS -> "prefilter_passed"
             else -> "prefilter_failed"
         }
         return Result(
             status = status,
-            totalBytes = finalBytes,
-            elapsedMs = finalElapsedMs,
+            totalBytes = total,
+            elapsedMs = elapsed,
             avgSpeedMbps = speed,
             requestCount = requestCount,
-            error = lastError,
-            failureCategory = if (status == "prefilter_error") "download_failed" else null,
-            downloadStats = RetryStats(downloadAttempts, retrySucceeded, retryFailed)
+            error = error,
+            failureCategory = if (total == 0L) "download_failed" else null,
+            downloadStats = RetryStats(attempts = downloadAttempts)
         )
     }
 
@@ -206,13 +161,8 @@ internal object DownloadPrefilter {
     fun resolveDownloadUrl(
         proxy: Proxy,
         connectTimeoutMs: Long = CONFIG_CONNECT_TIMEOUT_MS,
-        readTimeoutMs: Long = CONFIG_READ_TIMEOUT_MS
-    ): String {
-        val (target, _) = withOneRetry(operation = {
-            resolveDownloadUrlOnce(proxy, connectTimeoutMs, readTimeoutMs)
-        })
-        return target
-    }
+        readTimeoutMs: Long = connectTimeoutMs
+    ): String = resolveDownloadUrlOnce(proxy, connectTimeoutMs, readTimeoutMs)
 
     private fun resolveDownloadUrlOnce(proxy: Proxy, connectTimeoutMs: Long, readTimeoutMs: Long): String {
         val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
@@ -250,34 +200,38 @@ internal object DownloadPrefilter {
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     ): Result {
         val configStarted = nowMs()
-        val configResult = try {
-            withOneRetry(operation = { resolveDownloadUrlOnce(proxy, CONFIG_CONNECT_TIMEOUT_MS, CONFIG_READ_TIMEOUT_MS) })
+        val target = try {
+            // Preserve the pre-#138 contract: config discovery has its own bounded
+            // timeout, but does not retry or consume the download measurement window.
+            resolveDownloadUrl(proxy, WINDOW_MS, WINDOW_MS)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             if (failure is InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw failure
             }
-            val exhausted = failure as? RetryExhaustedException
-            val stats = exhausted?.stats ?: RetryStats(attempts = 1)
+            val configElapsedMs = (nowMs() - configStarted).coerceAtLeast(1L)
             return Result(
-                status = "prefilter_error", totalBytes = 0L, elapsedMs = (nowMs() - configStarted).coerceAtLeast(0L),
-                avgSpeedMbps = 0.0, requestCount = 0,
-                error = (exhausted?.lastFailure ?: failure).let {
-                    it.javaClass.simpleName + ": " + it.message.orEmpty().take(400)
-                },
-                failureCategory = "config_failed", configStats = stats,
-                configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L)
+                status = "prefilter_error",
+                totalBytes = 0L,
+                elapsedMs = configElapsedMs,
+                avgSpeedMbps = 0.0,
+                requestCount = 0,
+                error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400),
+                failureCategory = "config_failed",
+                configStats = RetryStats(attempts = 1),
+                configElapsedMs = configElapsedMs
             )
         }
-        val target = configResult.first
-        // Freeze config timing before the independent download measurement starts.
         val configElapsedMs = (nowMs() - configStarted).coerceAtLeast(0L)
         val measured = measure(fetch = { remainingMs, remainingBytes ->
             val deadline = nowMs() + remainingMs
             downloadOnce(target, proxy, deadline, remainingBytes, nowMs)
         }, nowMs = nowMs)
-        return measured.copy(configStats = configResult.second, configElapsedMs = configElapsedMs)
+        return measured.copy(
+            configStats = RetryStats(attempts = 1),
+            configElapsedMs = configElapsedMs
+        )
     }
 
     private fun downloadOnce(
@@ -309,13 +263,19 @@ internal object DownloadPrefilter {
                 val code = connection.responseCode
                 if (code !in 200..299) throw HttpStatusException(code)
                 val buffer = ByteArray(16 * 1024)
-                connection.inputStream.use { input ->
-                    while (received < remainingBytes && nowMs() < deadlineMs) {
-                        val count = input.read(buffer,
-                            0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                        if (count < 0) break
-                        if (count > 0) received += count
+                try {
+                    connection.inputStream.use { input ->
+                        while (received < remainingBytes && nowMs() < deadlineMs) {
+                            val count = input.read(buffer,
+                                0, minOf(buffer.size.toLong(), remainingBytes - received).toInt())
+                            if (count < 0) break
+                            if (count > 0) received += count
+                        }
                     }
+                } catch (readError: IOException) {
+                    // Legacy behavior: bytes received before a mid-stream close remain
+                    // part of this window. Only a zero-byte read failure is an error.
+                    if (received == 0L) throw readError
                 }
                 return received
             } catch (failure: IOException) {
