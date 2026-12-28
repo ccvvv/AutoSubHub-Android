@@ -266,7 +266,6 @@ internal object DownloadPrefilter {
 
         val result = measure(
             warmup = {
-                if (!WARMUP_ENABLED) return@measure WarmupResult()
                 val started = nowMs()
                 var received = 0L
                 try {
@@ -300,19 +299,22 @@ internal object DownloadPrefilter {
                     if (session == null) session = openSession(minOf(remainingMs, CONFIG_TIMEOUT_MS))
                     val active = session!!
                     val leftMs = (remainingMs - (nowMs() - fetchStarted)).coerceAtLeast(0L)
-                    if (leftMs <= 0L) return@measure ChunkResult(0L)
-                    active.connection.readTimeout = leftMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
-                    val buffer = ByteArray(32 * 1024)
-                    while (nowMs() - fetchStarted < remainingMs) {
-                        val count = active.input.read(buffer)
-                        if (count < 0) {
-                            active.close()
-                            session = null
-                            break
+                    if (leftMs <= 0L) {
+                        ChunkResult(0L)
+                    } else {
+                        active.connection.readTimeout = leftMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
+                        val buffer = ByteArray(32 * 1024)
+                        while (nowMs() - fetchStarted < remainingMs) {
+                            val count = active.input.read(buffer)
+                            if (count < 0) {
+                                active.close()
+                                session = null
+                                break
+                            }
+                            if (count > 0) received += count
                         }
-                        if (count > 0) received += count
+                        ChunkResult(received)
                     }
-                    ChunkResult(received)
                 } catch (failure: SocketTimeoutException) {
                     ChunkResult(received)
                 } catch (failure: Exception) {
