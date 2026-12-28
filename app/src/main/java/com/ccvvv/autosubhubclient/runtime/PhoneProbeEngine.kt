@@ -45,7 +45,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         progressTargetIds: Set<String> = emptySet(),
         onProgress: (String) -> Unit = {}
     ): Outcome {
-        require(workers in 1..PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
+        require(workers in 1..20)
         require(tcpWorkers in 1..MAX_TCP_WORKERS)
         val runtimeWorkers = maxOf(workers, DOWNLOAD_PREFILTER_WORKERS, NETWORK_QUALITY_WORKERS)
         if (bundle.candidateCount > BATCH_SIZE && !skipBatchWrapper) {
@@ -595,16 +595,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 val progressTotal = if (progressTargetIds.isEmpty()) stageNames.size else
                     stageNames.count { ids.getValue(it) in progressTargetIds }
                 val activeWorkers = minOf(stageWorkers, stageNames.size)
-                val concurrencyStage = when (stageLabel) {
-                    "TCP" -> "tcp"
-                    "Sing-box实际代理" -> "singbox_proxy"
-                    "应用站点" -> "application"
-                    "快速下载预筛" -> "download_prefilter"
-                    "Network Quality" -> "network_quality"
-                    else -> stageLabel
-                }
-                onProgress("阶段并发配置：$concurrencyStage 配置并发=$stageWorkers；本批实际并发=$activeWorkers")
-                Log.i("AutoSubHubProbe", "stage_concurrency stage=$concurrencyStage configured=$stageWorkers active=$activeWorkers")
                 val completion = java.util.concurrent.ExecutorCompletionService<Unit>(stageExecutor)
                 val stageQueuedAt = System.nanoTime()
                 val futures = (0 until activeWorkers).map { worker ->
@@ -630,11 +620,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             } catch (e: ProbeInfrastructureException) {
                                 throw e
                             } catch (e: Exception) {
-                                val failureKind = PhoneProbeStagePolicy.classifyProbeFailure(
-                                    "test_error", e.javaClass.simpleName, e.message
-                                )
-                                row.put("status", failureKind)
-                                    .put("failure_reason", failureKind)
+                                row.put("status", "test_error")
                                     .put("error", e.javaClass.simpleName)
                                     .put("error_message", e.message.orEmpty().take(500))
                                     .put("failure_stage", stageLabel)
@@ -644,10 +630,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 stageTimes.put("total_elapsed_ms", stageTimes.optLong("total_elapsed_ms") + elapsed)
                                 stageTimes.put("total_elapsed_seconds", stageTimes.optLong("total_elapsed_ms") / 1000.0)
                                 row.put("stage_timings_ms", stageTimes)
-                                val failureReason = row.optString("failure_reason").ifBlank { "none" }
                                 Log.i("AutoSubHubProbe", "stage=" + stageLabel + " node=" + name +
-                                    " elapsed_ms=" + elapsed + " result=" + row.optString("status") +
-                                    " failure_reason=" + failureReason)
+                                    " elapsed_ms=" + elapsed + " result=" + row.optString("status"))
                                 val done = completed.incrementAndGet()
                                 val progressDone = if (progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds) {
                                     targetCompleted.incrementAndGet()
@@ -655,9 +639,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 val percent = (progressStart + done * (progressEnd - progressStart) / stageNames.size)
                                     .coerceIn(progressStart, progressEnd)
                                 val elapsedLabel = String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)
-                                val failureReasonForLog = row.optString("failure_reason").ifBlank { "none" }
                                 val resultLabel = if (row.optString("status") == "passed") "通过" else if (row.optString("status") == "failed") "失败" else row.optString("status")
-                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel；原因=$failureReasonForLog）\n批次进度 $progressDone/$progressTotal\n阶段进度 $percent%")
+                                onProgress("正在测速:$stageLabel / $name（用时 ${elapsedLabel}秒；$resultLabel）\n批次进度 $progressDone/$progressTotal\n阶段进度 $percent%")
                             }
                         }
                     })
@@ -762,14 +745,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 row.put("singbox_proxy_check", proxyCheck)
                 stageTimes.put("singbox_proxy_check_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stageStart))
                 if (proxyCheck.optString("status") == "passed") row.put("status", "singbox_passed")
-                else {
-                    val failureKind = PhoneProbeStagePolicy.classifyProbeFailure(
-                        "failed", proxyCheck.optString("error_type"), proxyCheck.optString("error_message")
-                    )
-                    row.put("status", "failed").put("failure_stage", "singbox_proxy")
-                        .put("failure_reason", failureKind)
-                    onProgress("Sing-box 代理失败分类：$name；类型=$failureKind；错误=${proxyCheck.optString("error_type")}；详情=${proxyCheck.optString("error_message")}")
-                }
+                else row.put("status", "failed").put("failure_stage", "singbox_proxy")
             }
             }
 
@@ -806,19 +782,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         .put("stopped_early", apps.length() < appTargets.size && appGate == PhoneProbeStagePolicy.Gate.PASSED)
                         .put("passed_count", appPassed.size).put("passed_services", JSONArray(appPassed))
                         .put("status", if (appGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
-                val appFailureCounts = appTargets.keys.mapNotNull { apps.optJSONObject(it) }
-                    .map { check -> PhoneProbeStagePolicy.classifyProbeFailure(
-                        check.optString("status"), check.optString("error_type"),
-                        check.optString("error_message", check.optString("detail"))
-                    ) }.groupingBy { it }.eachCount()
-                onProgress("应用站点诊断：$name；通过=${appFailureCounts["passed"] ?: 0}；普通解锁/HTTP失败=${appFailureCounts["unlock_failed"] ?: 0}；timeout=${appFailureCounts["timeout"] ?: 0}；连接错误=${appFailureCounts["connection_error"] ?: 0}；连接数限制=${appFailureCounts["connection_limit"] ?: 0}；test_error=${appFailureCounts["test_error"] ?: 0}")
                 if (appGate == PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "application_passed")
-                else {
-                    val failureKind = listOf("connection_limit", "timeout", "connection_error", "test_error")
-                        .firstOrNull { (appFailureCounts[it] ?: 0) > 0 } ?: "unlock_failed"
-                    row.put("status", "failed").put("failure_stage", "application_checks")
-                        .put("failure_reason", failureKind)
-                }
+                else row.put("status", "failed").put("failure_stage", "application_checks")
             }
             }
 
@@ -828,8 +793,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             // Stage 4: streaming checks; only application survivors enter this stage.
             val streamWorkers = PhoneProbeStagePolicy.streamingWorkers(workers, applicationPassedNames.size)
             if (stageOnly == null || stageOnly == "streaming") {
-            onProgress("阶段并发配置：streaming 配置并发=$workers；本批实际并发=$streamWorkers")
-            Log.i("AutoSubHubProbe", "stage_concurrency stage=streaming configured=$workers active=$streamWorkers")
             if (applicationPassedNames.isNotEmpty()) {
                 val streamPool = Executors.newFixedThreadPool(streamWorkers)
                 val streamProgress = java.util.concurrent.atomic.AtomicInteger(0)
@@ -861,11 +824,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                     if (!PhoneProbeStagePolicy.shouldContinueStreamingChecks(confirmed)) break
                                 }
                                 val yes = streams.keys().asSequence().count { streams.optJSONObject(it)?.optString("status") == "yes" }
-                                val streamFailureCounts = streams.keys().asSequence().mapNotNull { streams.optJSONObject(it) }
-                                    .map { check -> PhoneProbeStagePolicy.classifyProbeFailure(
-                                        check.optString("status"), check.optString("error_type"),
-                                        check.optString("detail", check.optString("error_message"))
-                                    ) }.groupingBy { it }.eachCount()
                                 val streamingGate = PhoneProbeStagePolicy.streamingGate(yes)
                                 val streamingElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - streamStarted)
                                 synchronized(results) {
@@ -876,14 +834,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                             .put("stopped_early", streams.length() < 6 && streamingGate == PhoneProbeStagePolicy.Gate.PASSED)
                                             .put("passed_count", yes).put("status", if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) "passed" else "failed"))
                                     if (streamingGate == PhoneProbeStagePolicy.Gate.PASSED) row.put("status", "streaming_passed")
-                                    else {
-                                        val failureKind = listOf("connection_limit", "timeout", "connection_error", "test_error")
-                                            .firstOrNull { (streamFailureCounts[it] ?: 0) > 0 } ?: "unlock_failed"
-                                        row.put("status", "failed").put("failure_stage", "streaming")
-                                            .put("failure_reason", failureKind)
-                                            .put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
-                                    }
-                                    onProgress("流媒体诊断：$name；解锁确认=$yes；普通解锁失败=${streamFailureCounts["unlock_failed"] ?: 0}；timeout=${streamFailureCounts["timeout"] ?: 0}；连接错误=${streamFailureCounts["connection_error"] ?: 0}；连接数限制=${streamFailureCounts["connection_limit"] ?: 0}；test_error=${streamFailureCounts["test_error"] ?: 0}")
+                                    else row.put("status", "failed").put("failure_stage", "streaming").put("streaming_note", "六大流媒体均未确认解锁，节点判定失败")
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
@@ -894,24 +845,17 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         }
                         streamJobs.forEach { (name, future) ->
                             try { future.get() } catch (e: Exception) {
-                                val failureKind = PhoneProbeStagePolicy.classifyProbeFailure(
-                                    "test_error", e.javaClass.simpleName, e.message
-                                )
                                 synchronized(results) {
                                     val row = results.first { it.optString("node_id") == ids[name] }
-                                    row.put("streaming_checks", JSONObject().put("error", JSONObject()
-                                        .put("status", failureKind).put("confidence", "low")
-                                        .put("error_type", e.javaClass.simpleName)
-                                        .put("detail", e.message.orEmpty().take(300))))
+                                    row.put("streaming_checks", JSONObject().put("error", JSONObject().put("status", "error").put("confidence", "low").put("detail", e.javaClass.simpleName)))
                                         .put("streaming_verdict", "failed")
                                         .put("streaming_gate", JSONObject().put("required_yes", 1).put("passed_count", 0).put("status", "failed"))
                                         .put("status", "failed").put("failure_stage", "streaming")
-                                        .put("failure_reason", failureKind)
                                 }
                                 val done = streamProgress.incrementAndGet()
                                 val progressDone = if (name in streamTargetNames) streamTargetProgress.incrementAndGet() else streamTargetProgress.get()
                                 val percent = (55 + done * 20 / applicationPassedNames.size).coerceIn(55, 75)
-                                onProgress("正在测速:流媒体 / $name（异常结束；原因=$failureKind；${e.javaClass.simpleName}: ${e.message.orEmpty().take(180)}）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
+                                onProgress("正在测速:流媒体 / $name（异常结束）\n批次进度 $progressDone/$streamTargetTotal\n阶段进度 $percent%")
                             }
                         }
                     }
@@ -935,11 +879,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     val passedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
                     val errorCount = java.util.concurrent.atomic.AtomicInteger(0)
-                    val belowThreeMBps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val threeToFiveMBps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val fiveToTenMBps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val tenToTwentyMBps = java.util.concurrent.atomic.AtomicInteger(0)
-                    val twentyMBpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
+                    val belowOneMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val oneToThreeMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val threeToFiveMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val fiveToTenMbps = java.util.concurrent.atomic.AtomicInteger(0)
+                    val tenMbpsOrMore = java.util.concurrent.atomic.AtomicInteger(0)
                     try {
                         runBatchStage(prefilterTargets, "快速下载预筛", 75, 85, "download_prefilter_stage",
                             stageWorkers = prefilterWorkers, stageExecutor = prefilterPool) { name, selector, proxy, row, stageTimes ->
@@ -950,35 +894,22 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("status", measured.status)
                                 .put("total_bytes", measured.totalBytes)
                                 .put("elapsed_ms", measured.elapsedMs)
-                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
-                                .put("avg_speed_MBps", measured.avgSpeedMbps / 8.0)
+                                .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
-                                .put("threshold_MBps", DownloadPrefilter.MIN_SPEED_MBPS / 8.0)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
-                                .put("minimum_early_stop_elapsed_ms", DownloadPrefilter.MIN_EARLY_STOP_ELAPSED_MS)
                                 .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
                                 .put("request_round_count", measured.requestCount)
-                                .put("failure_category", measured.failureCategory ?: JSONObject.NULL)
-                                .put("config_connect_timeout_ms", DownloadPrefilter.CONFIG_CONNECT_TIMEOUT_MS)
-                                .put("config_read_timeout_ms", DownloadPrefilter.CONFIG_READ_TIMEOUT_MS)
-                                .put("config_elapsed_ms", measured.configElapsedMs)
-                                .put("config_attempt_count", measured.configStats.attempts)
-                                .put("config_retry_succeeded", measured.configStats.retrySucceeded)
-                                .put("config_retry_failed", measured.configStats.retryFailed)
-                                .put("download_attempt_count", measured.downloadStats.attempts)
-                                .put("download_retry_succeeded", measured.downloadStats.retrySucceeded)
-                                .put("download_retry_failed", measured.downloadStats.retryFailed)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
                                 .put("avg_speed_mbps_prefilter", measured.avgSpeedMbps)
                             stageTimes.put("download_prefilter_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                             when {
                                 measured.status == "prefilter_error" -> errorCount.incrementAndGet()
-                                measured.avgSpeedMbps < 24.0 -> belowThreeMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 40.0 -> threeToFiveMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 80.0 -> fiveToTenMBps.incrementAndGet()
-                                measured.avgSpeedMbps < 160.0 -> tenToTwentyMBps.incrementAndGet()
-                                else -> twentyMBpsOrMore.incrementAndGet()
+                                measured.avgSpeedMbps < 1.0 -> belowOneMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 3.0 -> oneToThreeMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 5.0 -> threeToFiveMbps.incrementAndGet()
+                                measured.avgSpeedMbps < 10.0 -> fiveToTenMbps.incrementAndGet()
+                                else -> tenMbpsOrMore.incrementAndGet()
                             }
                             val passed = measured.status == "prefilter_passed"
                             if (passed) {
@@ -993,9 +924,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val resultLabel = when (measured.status) {
                                 "prefilter_passed" -> "通过"
                                 "prefilter_failed" -> "低速淘汰"
-                                else -> if (measured.failureCategory == "config_failed") "配置失败" else "下载失败"
+                                else -> "连接失败"
                             }
-                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 配置耗时=${measured.configElapsedMs}ms | 下载用时=${measured.elapsedMs}ms | 结果=$resultLabel | 配置重试成功/失败=${measured.configStats.retrySucceeded}/${measured.configStats.retryFailed} | 下载重试成功/失败=${measured.downloadStats.retrySucceeded}/${measured.downloadStats.retryFailed}")
+                            onProgress("预筛节点：$name | 速度=${speedMbps} Mbps (${speedMBps} MB/s) | 字节=${measured.totalBytes} | 用时=${measured.elapsedMs}ms | 结果=$resultLabel")
                         }
                     } finally { stopExecutor(prefilterPool) }
                     val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(
@@ -1073,9 +1004,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("dns_preflight_error", reason)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        val finalDownloadRpm = probeResult.optInt("download_rpm_final", 0)
-                        probeResult.put("download_rpm", finalDownloadRpm)
-                            .put("download_rpm_final", finalDownloadRpm)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
                         stageTimes.put("network_quality_total_ms", elapsed)
@@ -1084,30 +1012,30 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("status", if (passed) "passed" else "failed"))
                         val dnsError = probeResult.optString("status") == "dns_error"
                         row.put("status", if (dnsError) "dns_error" else if (passed) "passed" else "failed")
-                        val failureReason = PhoneProbeStagePolicy.networkQualityFailureReason(
-                            probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
-                        )
-                        if (!passed) {
-                            row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
-                                .put("failure_reason", failureReason ?: "network_quality_failed")
-                            probeResult.put("failure_reason", failureReason ?: "network_quality_failed")
-                        }
+                        if (!passed) row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
                         val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                        val peakDownloadBps = probeResult.optLong("download_capacity_peak_bps", 0L)
-                        val downloadMBps = steadyDownloadBps / 8_000_000.0
-                        val meanDownloadMBps = meanDownloadBps / 8_000_000.0
-                        val peakDownloadMBps = peakDownloadBps / 8_000_000.0
+                            .takeIf { it > 0L } ?: meanDownloadBps
+                        val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
+                        val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
-                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8_000_000.0
+                        val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val verdict = PhoneProbeStagePolicy.networkQualityVerdict(
-                            probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
-                        )
-                        probeResult.put("network_quality_verdict", verdict)
-                        row.put("network_quality_verdict", verdict)
+                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
+                            meanDownloadBps in 1 until 3_000_000L
+                        val highVariation = probeResult.optString("download_variation_status") == "high"
+                        val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
+                            probeResult.optInt("download_rpm", -1) == 0
+                        val verdictTags = buildList {
+                            if (meanLowSpeedPass) add("低速通过")
+                            if (highVariation) add("高波动")
+                            if (highLatencyOrLowResponse) add("高延迟/低响应")
+                        }
+                        val verdict = if (passed) {
+                            if (verdictTags.isEmpty()) "通过" else "通过（${verdictTags.joinToString("、")}）"
+                        } else "未通过"
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
@@ -1119,7 +1047,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "上传速度：${speedFormat.format(uploadMBps)} MB/s（${probeResult.optString("upload_capacity")}；精度 ${probeResult.optString("upload_capacity_accuracy")}）"
                         }
                         val responsivenessSummary = if (probeResult.optBoolean("skip_upload", false) || earlyStopped) {
-                            "下载响应能力：${finalDownloadRpm} RPM"
+                            "下载响应能力：${probeResult.optInt("download_rpm")} RPM"
                         } else {
                             "响应能力：下载 ${probeResult.optInt("download_rpm")} RPM（${probeResult.optString("download_rpm_accuracy")}）；上传 ${probeResult.optInt("upload_rpm")} RPM（${probeResult.optString("upload_rpm_accuracy")}）"
                         }
@@ -1127,12 +1055,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
-                                "最近2秒稳态均值：${speedFormat.format(downloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
-                                "最终稳态下载 RPM：$finalDownloadRpm（门槛 ${PhoneProbeStagePolicy.NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM}）\n" +
-                                "失败原因：${failureReason ?: "无"}\n" +
-"稳态波动率：${String.format(java.util.Locale.US, "%.2f", probeResult.optDouble("download_variation_pct", Double.NaN))}%\n" +
-                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；" +
-                                "峰值：${speedFormat.format(peakDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", peakDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
@@ -1141,24 +1065,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 }
             } else onProgress("正在测速:无节点进入 Network Quality 阶段\n阶段进度 100%")
             }
-            val ordered = synchronized(results) {
-                results.sortedWith(
-                    compareByDescending<JSONObject> { row -> row.optString("status") == "passed" }
-                        .thenByDescending { row ->
-                        row.optJSONObject("network_quality_check")?.optLong("download_capacity_last_2s_bps", 0L) ?: 0L
-                    }.thenByDescending { row ->
-                        row.optJSONObject("network_quality_check")?.let {
-                            it.optInt("download_rpm_final", it.optInt("download_rpm", -1))
-                        } ?: -1
-                    }.thenBy { row ->
-                        row.optJSONObject("network_quality_check")?.optDouble("download_variation_pct", Double.NaN)
-                            ?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY
-                    }.thenBy { row ->
-                        row.optJSONObject("network_quality_check")?.optLong("idle_latency_ms", Long.MAX_VALUE)
-                            ?.takeIf { it > 0L } ?: Long.MAX_VALUE
-                    }
-                )
-            }
+            val ordered = synchronized(results) { results.sortedBy { namesById[it.optString("node_id")]?.let(names::indexOf) ?: Int.MAX_VALUE } }
             val passedCount = ordered.count { it.optString("status") == "passed" }
             val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
@@ -1683,10 +1590,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = PhoneProbeStagePolicy.DOWNLOAD_PREFILTER_WORKERS
-        private const val NETWORK_QUALITY_WORKERS = PhoneProbeStagePolicy.NETWORK_QUALITY_WORKERS
+        private const val DOWNLOAD_PREFILTER_WORKERS = 10
+        private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
-        private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 10
+        private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
         private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
@@ -1696,7 +1603,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 3000
         private const val NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS = 100_000L
         private const val NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS = 2
-        private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 40_000_000L
+        private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300

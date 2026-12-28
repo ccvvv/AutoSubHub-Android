@@ -59,39 +59,11 @@ android {
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    var passedCount = 0
-    var failedCount = 0
-    var skippedCount = 0
-    val failedCases = mutableListOf<String>()
-    addTestListener(object : org.gradle.api.tasks.testing.TestListener {
-        override fun beforeSuite(suite: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun beforeTest(test: org.gradle.api.tasks.testing.TestDescriptor) {}
-        override fun afterTest(test: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
-            when (result.resultType) {
-                org.gradle.api.tasks.testing.TestResult.ResultType.SUCCESS -> passedCount++
-                org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE -> {
-                    failedCount++
-                    failedCases.add("${test.className}.${test.name}: ${result.exception?.message}")
-                }
-                org.gradle.api.tasks.testing.TestResult.ResultType.SKIPPED -> skippedCount++
-            }
-        }
-        override fun afterSuite(suite: org.gradle.api.tasks.testing.TestDescriptor, result: org.gradle.api.tasks.testing.TestResult) {
-            if (suite.parent == null) {
-                logger.lifecycle("Unit test summary: passed=$passedCount failed=$failedCount skipped=$skippedCount")
-                failedCases.forEach { logger.lifecycle("FAILED: $it") }
-            }
-        }
-    })
     testLogging {
-        // Make test discovery and every individual outcome visible in Actions logs.
-        events("started", "passed", "skipped", "failed")
+        events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStandardStreams = true
-        showCauses = true
-        showStackTraces = true
     }
-
 }
 
 dependencies {

@@ -28,7 +28,6 @@ import com.ccvvv.autosubhubclient.backend.GitHubReadOnlyTransport
 import com.ccvvv.autosubhubclient.backend.SshDeployKeyManager
 import com.ccvvv.autosubhubclient.backend.SshReceiptUploader
 import com.ccvvv.autosubhubclient.runtime.PhoneProbeEngine
-import com.ccvvv.autosubhubclient.runtime.PhoneProbeStagePolicy
 import com.ccvvv.autosubhubclient.runtime.SingBoxCoreManager
 import com.ccvvv.autosubhubclient.runtime.SingBoxConfigConverter
 import com.ccvvv.autosubhubclient.runtime.ProbeRuntimeInitializer
@@ -930,14 +929,14 @@ class MainActivity : Activity() {
                     probeStatus.text = "后端配置错误：${error.message}"
                     return@setOnClickListener
                 }
-                val workers = PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS
+                val workers = DEFAULT_PROBE_CONCURRENCY
                 val tcpWorkers = preferences.getInt(KEY_TCP_PROBE_CONCURRENCY, DEFAULT_TCP_PROBE_CONCURRENCY)
                     .coerceIn(MIN_TCP_PROBE_CONCURRENCY, MAX_TCP_PROBE_CONCURRENCY)
                 isEnabled = false
                 probeRunning = true
                 resetProbeButton.isEnabled = false
-                probeStatus.text = "正在准备全新测速任务：TCP 并发 $tcpWorkers；常规并发 $workers；预筛并发 5；NQ 串行（1）"
-                appendRuntimeLog("开始全新测速任务：严格顺序 TCP → Sing-box 实际代理 → 应用站点（9选3）→ 流媒体（6选1）→ download_prefilter → Network Quality（最后阶段）；各阶段独立执行，上一阶段通过后才进入下一阶段；并发配置：singbox_proxy/application/streaming=$workers；TCP=$tcpWorkers；download_prefilter=5；Network Quality=1（串行）")
+                probeStatus.text = "正在准备全新测速任务：新任务将从清单第 1 个节点开始；TCP 并发 $tcpWorkers；其他阶段并发 $workers"
+                appendRuntimeLog("开始全新测速任务：严格顺序 TCP → Sing-box 实际代理 → 应用站点（9选3）→ 流媒体（6选1）→ 官方 sing-box Network Quality 检测（最后阶段）；各阶段独立执行，上一阶段通过后才进入下一阶段；从清单第 1 个节点启动；常规并发 $workers；TCP 并发 $tcpWorkers")
                 ioExecutor.execute {
                     try {
                         val transport = GitHubReadOnlyTransport(config)
@@ -1166,6 +1165,7 @@ class MainActivity : Activity() {
         private const val DEFAULT_TCP_PROBE_CONCURRENCY = 300
         private const val MIN_TCP_PROBE_CONCURRENCY = 1
         private const val MAX_TCP_PROBE_CONCURRENCY = 300
+        private const val DEFAULT_PROBE_CONCURRENCY = 20
     }
 
     @Deprecated("Legacy activity result")
