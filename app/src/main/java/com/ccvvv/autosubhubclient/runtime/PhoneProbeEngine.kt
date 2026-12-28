@@ -1016,8 +1016,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             } catch (error: Exception) {
                                 val reason = "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500)
                                 onProgress("【Network Quality 启动失败】节点：$name；原因：$reason")
+                                val executionError = error as? NetworkQualityExecutionException
                                 JSONObject()
-                                    .put("status", "native_start_failed")
+                                    .put("status", if (executionError?.nativeProcessStarted == true) "measurement_incomplete" else "native_start_failed")
+                                    .put("native_process_started", executionError?.nativeProcessStarted == true)
                                     .put("native_error", reason)
                                     .put("dns_preflight", "passed")
                                     .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
