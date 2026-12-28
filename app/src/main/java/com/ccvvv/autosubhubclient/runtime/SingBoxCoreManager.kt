@@ -8,13 +8,19 @@ import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+private const val NATIVE_DOWNLOAD_RUNTIME_GRACE_SECONDS = 5
+
 /**
  * Runs the official Android ARM64 sing-box CLI binary as an isolated child process.
  * Each worker owns one manager/process, avoiding libbox's process-global SetupOptions.
  */
 data class NetworkQualityRuntimeConfig(
-    val maxRuntimeSeconds: Int = 20,
-    val idleLatencyTimeoutSeconds: Int = 12,
+    /** Absolute process wall-clock cap, including startup and download. */
+    val maxRuntimeSeconds: Int = 60,
+    /** Maximum time from process start until the download phase begins. */
+    val idleLatencyTimeoutSeconds: Int = 30,
+    /** Download-phase cap, independent of startup latency. */
+    val downloadMaxRuntimeSeconds: Int = 30,
     val noDownloadSeconds: Int = 3,
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
@@ -229,8 +235,12 @@ class SingBoxCoreManager(
         onProgress: (String) -> Unit = {}
     ): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
-        require(runtimeConfig.maxRuntimeSeconds in 5..60)
+        require(runtimeConfig.maxRuntimeSeconds in 30..120)
         require(runtimeConfig.idleLatencyTimeoutSeconds in 1..60)
+        require(runtimeConfig.downloadMaxRuntimeSeconds in 5..60)
+        require(runtimeConfig.idleLatencyTimeoutSeconds + runtimeConfig.downloadMaxRuntimeSeconds <= runtimeConfig.maxRuntimeSeconds) {
+            "Network Quality 启动与下载预算不能超过总硬超时"
+        }
         require(runtimeConfig.noDownloadSeconds in 1..10) { "下载无数据超时配置无效" }
         require(runtimeConfig.lowSpeedThresholdBps > 0L && runtimeConfig.lowSpeedDurationSeconds > 0)
         require(runtimeConfig.downloadStableSeconds in 1..10)
@@ -243,6 +253,11 @@ class SingBoxCoreManager(
         val binary = executable
         val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }?.removePrefix("sing-box version ")?.trim() ?: error("无法识别 sing-box 版本")
         val binaryDigest = sha256(binary)
+        // sing-box 1.14.11 splits --max-runtime evenly between download and upload
+        // in serial mode. Reserve five seconds of native-side headroom; the app
+        // still enforces the stricter per-download and absolute wall-clock caps.
+        val nativeMaxRuntimeSeconds =
+            (runtimeConfig.downloadMaxRuntimeSeconds + NATIVE_DOWNLOAD_RUNTIME_GRACE_SECONDS) * 2
         val qualityConfig = NetworkQualityConfigBuilder.forOutbound(configJson, outboundTag)
         val suffix = UUID.randomUUID().toString()
         val qualityConfigFile = File(baseDir, "network-quality-$suffix.json")
@@ -251,11 +266,11 @@ class SingBoxCoreManager(
         var readerThread: Thread? = null
         try {
             qualityConfigFile.writeText(qualityConfig.toString(2))
-            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；封装硬超时=${runtimeConfig.maxRuntimeSeconds}s")
+            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；启动预算=${runtimeConfig.idleLatencyTimeoutSeconds}s；下载预算=${runtimeConfig.downloadMaxRuntimeSeconds}s；总硬超时=${runtimeConfig.maxRuntimeSeconds}s；原生预算=${nativeMaxRuntimeSeconds}s")
             val started = ProcessBuilder(
                 "/system/bin/linker64", executable.absolutePath, "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath, "tools", "--outbound", outboundTag,
-                "networkquality", "--serial", "--max-runtime", runtimeConfig.maxRuntimeSeconds.toString()
+                "networkquality", "--serial", "--max-runtime", nativeMaxRuntimeSeconds.toString()
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
             val processStartedAt = System.nanoTime()
@@ -383,16 +398,6 @@ class SingBoxCoreManager(
             }
 
             while (started.isAlive || !readerFinished.get() || lines.isNotEmpty()) {
-                val now = System.nanoTime()
-                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(now - processStartedAt)
-                if (elapsedMs >= runtimeConfig.maxRuntimeSeconds * 1000L) {
-                    onProgress("硬超时：${elapsedMs}ms；强制终止原生进程，保留已采集数据")
-                    started.destroyForcibly()
-                    started.waitFor(300, TimeUnit.MILLISECONDS)
-                    earlyResult = partial("incomplete", "max_runtime_exceeded", elapsedMs)
-                    break
-                }
-
                 val line = lines.poll(100, TimeUnit.MILLISECONDS)
                 if (line != null) {
                     onProgress("原生输出：${line.take(600)}")
@@ -508,10 +513,50 @@ class SingBoxCoreManager(
 
                 val current = System.nanoTime()
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(current - processStartedAt)
-                if (!idleMeasuringSeen && elapsed >= runtimeConfig.idleLatencyTimeoutSeconds * 1000L) {
-                    onProgress("idle latency 超时跳过：启动后 ${runtimeConfig.idleLatencyTimeoutSeconds}s 内未收到 Measuring idle latency... 输出；终止当前节点")
-                    earlyResult = partial("failed", "idle_latency_output_timeout_high_latency_skip", elapsed)
-                    break
+                if (lines.isEmpty()) {
+                    val downloadElapsed = if (downloadPhaseAt > 0L) {
+                        TimeUnit.NANOSECONDS.toMillis(current - downloadPhaseAt)
+                    } else 0L
+                    when {
+                        downloadPhaseAt == 0L &&
+                            elapsed >= runtimeConfig.idleLatencyTimeoutSeconds * 1000L -> {
+                            val reason = if (idleMeasuringSeen) "startup_phase_timeout"
+                                else "idle_latency_output_timeout_high_latency_skip"
+                            onProgress("启动阶段超时：${runtimeConfig.idleLatencyTimeoutSeconds}s 内未进入下载阶段；终止当前节点")
+                            earlyResult = partial("failed", reason, elapsed)
+                            break
+                        }
+                        downloadPhaseAt > 0L &&
+                            downloadElapsed >= runtimeConfig.downloadMaxRuntimeSeconds * 1000L -> {
+                            val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
+                            if (idleLatencyMs > 0L && lastDownloadRpm >= 0 &&
+                                window.isComplete && window.meanBps >= runtimeConfig.downloadDiagnosticThresholdBps) {
+                                val windowSamples = samples.takeLast(window.sampleCount)
+                                val stablePct = coefficientOfVariationPct(windowSamples)
+                                val sampleMean = windowSamples.average()
+                                val rangePct = if (sampleMean > 0.0) {
+                                    (windowSamples.maxOrNull()!! - windowSamples.minOrNull()!!) / sampleMean * 100.0
+                                } else 0.0
+                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算；最近2秒完整窗口${window.sampleCount}个采样、稳态${String.format(java.util.Locale.US, "%.2f", window.meanBps / 1_000_000.0)} Mbps，作为正常测量结果")
+                                earlyResult = measuredDownloadResult(
+                                    "download_window_complete_at_deadline",
+                                    stablePct,
+                                    window.spanMs,
+                                    window.sampleCount,
+                                    rangePct
+                                )
+                            } else {
+                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算，但最近2秒完整窗口或5 Mbps稳态条件未满足；判定失败")
+                                earlyResult = partial("incomplete", "download_runtime_exceeded", elapsed)
+                            }
+                            break
+                        }
+                        elapsed >= runtimeConfig.maxRuntimeSeconds * 1000L -> {
+                            onProgress("Network Quality 总硬超时：${elapsed}ms；强制终止原生进程")
+                            earlyResult = partial("incomplete", "max_runtime_exceeded", elapsed)
+                            break
+                        }
+                    }
                 }
                 val confirmationTimeout = if (lines.isEmpty()) downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current)) else null
                 if (confirmationTimeout?.failed == true) {
@@ -546,6 +591,8 @@ class SingBoxCoreManager(
                     .put("test_mode", "native_serial_download_first")
                     .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                     .put("idle_latency_timeout_seconds", runtimeConfig.idleLatencyTimeoutSeconds)
+                    .put("download_max_runtime_seconds", runtimeConfig.downloadMaxRuntimeSeconds)
+                    .put("native_max_runtime_seconds", nativeMaxRuntimeSeconds)
                     .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                     .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                     .put("skip_upload", runtimeConfig.skipUpload)
@@ -578,6 +625,8 @@ class SingBoxCoreManager(
                 .put("test_mode", "native_serial_download_first")
                 .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                 .put("idle_latency_timeout_seconds", runtimeConfig.idleLatencyTimeoutSeconds)
+                .put("download_max_runtime_seconds", runtimeConfig.downloadMaxRuntimeSeconds)
+                .put("native_max_runtime_seconds", nativeMaxRuntimeSeconds)
                 .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                 .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                 .put("skip_upload", runtimeConfig.skipUpload)
