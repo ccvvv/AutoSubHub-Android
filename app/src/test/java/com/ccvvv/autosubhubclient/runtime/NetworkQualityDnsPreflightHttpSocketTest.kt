@@ -70,6 +70,38 @@ class NetworkQualityDnsPreflightHttpSocketTest {
         )
     }
 
+    @Test fun expectedDnsMessageContentTypeIsEnforced() {
+        val body = byteArrayOf(0, 1, 2, 3)
+        val response = "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message; charset=binary\r\nContent-Length: 4\r\n\r\n".toByteArray() + body
+        withServer(
+            response = { it.getOutputStream().apply { write(response); flush() } },
+            client = { socket ->
+                val bytes = NetworkQualityDnsPreflight.readHttpResponseBody(
+                    socket, deadline(), expectedContentType = "application/dns-message"
+                )
+                assertTrue(bytes.contentEquals(body))
+            }
+        )
+    }
+
+    @Test fun unexpectedDnsMessageContentTypeIsRejected() {
+        val body = "{}".toByteArray()
+        val response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n".toByteArray() + body
+        withServer(
+            response = { it.getOutputStream().apply { write(response); flush() } },
+            client = { socket ->
+                try {
+                    NetworkQualityDnsPreflight.readHttpResponseBody(
+                        socket, deadline(), expectedContentType = "application/dns-message"
+                    )
+                    throw AssertionError("unexpected content type accepted")
+                } catch (expected: IOException) {
+                    assertTrue(expected.message.orEmpty().contains("Unexpected DoH Content-Type"))
+                }
+            }
+        )
+    }
+
     @Test fun non200StatusPreservesStatusCode() {
         val response = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
         withServer(

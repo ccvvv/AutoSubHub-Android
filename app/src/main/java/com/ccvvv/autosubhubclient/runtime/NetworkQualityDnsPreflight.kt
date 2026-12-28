@@ -6,7 +6,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.URLEncoder
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -17,6 +16,8 @@ import javax.net.ssl.SSLSocketFactory
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.net.IDN
+import java.security.SecureRandom
 
 internal enum class NetworkQualityDnsFailureStage {
     SOCKS_PROXY_CONNECT,
@@ -63,6 +64,17 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("http_read_ms", httpReadMs)
         .put("total_preflight_ms", totalPreflightMs)
         .put("phase_events", phaseEvents)
+        .put("preflight_dns_protocol", "RFC8484_DNS_MESSAGE")
+        .put("preflight_doh_method", "POST")
+        .put("preflight_doh_path", "/dns-query")
+        .put("preflight_http_content_type", "application/dns-message")
+        .put("preflight_doh_endpoint", "8.8.8.8:443")
+        .put("preflight_doh_tls_server_name", "dns.google")
+        .put("preflight_transport", "SOCKS5_LOOPBACK")
+        .put("preflight_socks_target", "8.8.8.8:443")
+        .put("preflight_cname_followup_doh_endpoint", "8.8.8.8:443")
+        .put("preflight_native_cname_path_consistency", "initial_query_matches_proxy_doh; CNAME follow-ups stay on proxy DoH while native suffix rules use direct DoH")
+        .put("preflight_outbound_binding_status", "loopback_inbound_only; tested_outbound_identity_not_runtime_verified")
 }
 
 internal class NetworkQualityDnsPreflightException(
@@ -76,7 +88,7 @@ internal data class NetworkQualityDnsPreflightResult(
     val timings: NetworkQualityDnsPreflightTimings
 )
 
-/** Resolves the Network Quality host only through the already-selected local sing-box SOCKS outbound. */
+/** Resolves the Network Quality host through the local sing-box SOCKS inbound; its runtime outbound binding is not proven here. */
 internal object NetworkQualityDnsPreflight {
     private const val DOH_IP = "8.8.8.8"
     private const val DOH_HOST = "dns.google"
@@ -134,26 +146,30 @@ internal object NetworkQualityDnsPreflight {
         val deadline = started + TimeUnit.MILLISECONDS.toNanos(budget.toLong())
         val timings = Timings()
         try {
-            val addresses = resolveDnsChain("mensura.cdn-apple.com") { current ->
+            val addresses = resolveWireDnsChain("mensura.cdn-apple.com") { current ->
                 query(current, loopbackPort, deadline, timings, started)
             }
             return NetworkQualityDnsPreflightResult(addresses, timings.snapshot(elapsedMs(started)))
         } catch (e: NetworkQualityDnsPreflightException) {
             throw e
         } catch (e: StageFailure) {
-            throw failure(e.stage, "${e.cause?.javaClass?.simpleName}: ${e.cause?.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE else e.stage
+            throw failure(stage, "${e.cause?.javaClass?.simpleName}: ${e.cause?.message}", started, timings)
         } catch (e: SocketTimeoutException) {
-            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE,
-                "preflight socket operation timed out: ${e.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+                else NetworkQualityDnsFailureStage.PREFLIGHT_IO
+            throw failure(stage, "preflight socket operation timed out: ${e.message}", started, timings)
         } catch (e: JSONException) {
             throw failure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
-                "invalid DoH JSON: ${e.message}", started, timings)
+                "invalid DNS wire response: ${e.message}", started, timings)
         } catch (e: DnsAnswerException) {
-            throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
-                "DNS status=${e.dnsStatus ?: "invalid"}: ${e.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+                else NetworkQualityDnsFailureStage.DNS_RESOLUTION
+            throw failure(stage, "DNS status=${e.dnsStatus ?: "invalid"}: ${e.message}", started, timings)
         } catch (e: Exception) {
-            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_IO,
-                "${e.javaClass.simpleName}: ${e.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+                else NetworkQualityDnsFailureStage.PREFLIGHT_IO
+            throw failure(stage, "${e.javaClass.simpleName}: ${e.message}", started, timings)
         }
     }
 
@@ -181,6 +197,113 @@ internal object NetworkQualityDnsPreflight {
         return DnsAnswer(addresses.distinct(), cname, status)
     }
 
+
+    internal data class WireDnsQuery(val id: Int, val packet: ByteArray)
+
+    internal fun buildWireDnsQuery(name: String, id: Int = SecureRandom().nextInt(0x10000)): WireDnsQuery {
+        val asciiName = IDN.toASCII(name.trimEnd('.'), IDN.USE_STD3_ASCII_RULES)
+        require(asciiName.isNotBlank() && asciiName.length <= 253) { "Invalid DNS query name" }
+        val out = ByteArrayOutputStream()
+        out.write((id ushr 8) and 255); out.write(id and 255)
+        out.write(1); out.write(0); out.write(0); out.write(1)
+        repeat(3) { out.write(0); out.write(0) }
+        asciiName.split('.').forEach { label ->
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            require(bytes.isNotEmpty() && bytes.size <= 63) { "Invalid DNS label length" }
+            out.write(bytes.size); out.write(bytes)
+        }
+        out.write(0); out.write(0); out.write(1); out.write(0); out.write(1)
+        return WireDnsQuery(id, out.toByteArray())
+    }
+
+    internal fun parseWireDnsAnswer(packet: ByteArray, expectedId: Int, expectedName: String? = null): DnsAnswer {
+        if (packet.size < 12) throw DnsAnswerException("DNS wire response shorter than header")
+        fun u16(at: Int): Int {
+            if (at < 0 || at + 2 > packet.size) throw DnsAnswerException("Truncated DNS field")
+            return ((packet[at].toInt() and 255) shl 8) or (packet[at + 1].toInt() and 255)
+        }
+        if (u16(0) != expectedId) throw DnsAnswerException("DNS transaction ID mismatch")
+        val flags = u16(2)
+        if ((flags and 0x8000) == 0) throw DnsAnswerException("DNS packet is not a response")
+        if ((flags and 0x7800) != 0) throw DnsAnswerException("Unsupported DNS opcode")
+        val rcode = flags and 15
+        val questions = u16(4)
+        val answerCount = u16(6)
+        if ((flags and 0x0200) != 0) throw DnsAnswerException("DNS response is truncated")
+        if (questions != 1) throw DnsAnswerException("Unexpected DNS question count=$questions")
+        fun decodeName(at: Int): Pair<String, Int> {
+            var pos = at
+            var next = -1
+            var jumps = 0
+            val labels = ArrayList<String>()
+            while (true) {
+                if (pos >= packet.size) throw DnsAnswerException("Truncated DNS name")
+                val length = packet[pos].toInt() and 255
+                if (length == 0) {
+                    pos++
+                    if (next < 0) next = pos
+                    break
+                }
+                if ((length and 0xc0) == 0xc0) {
+                    if (pos + 1 >= packet.size) throw DnsAnswerException("Truncated DNS compression pointer")
+                    val pointer = ((length and 0x3f) shl 8) or (packet[pos + 1].toInt() and 255)
+                    if (pointer >= packet.size || ++jumps > 16) throw DnsAnswerException("Invalid DNS compression pointer")
+                    if (next < 0) next = pos + 2
+                    pos = pointer
+                } else {
+                    if ((length and 0xc0) != 0 || length > 63 || pos + 1 + length > packet.size)
+                        throw DnsAnswerException("Invalid DNS label")
+                    labels.add(packet.copyOfRange(pos + 1, pos + 1 + length).toString(Charsets.US_ASCII))
+                    pos += length + 1
+                }
+            }
+            return labels.joinToString(".") to next
+        }
+        val (questionName, questionEnd) = decodeName(12)
+        var offset = questionEnd
+        if (offset + 4 > packet.size) throw DnsAnswerException("Truncated DNS question")
+        val questionType = u16(offset)
+        val questionClass = u16(offset + 2)
+        if (expectedName != null && !questionName.equals(expectedName.trimEnd('.'), ignoreCase = true))
+            throw DnsAnswerException("DNS question name mismatch")
+        if (questionType != 1 || questionClass != 1) throw DnsAnswerException("Unexpected DNS question type/class")
+        offset += 4
+        val addresses = ArrayList<String>()
+        var cname: String? = null
+        repeat(answerCount) {
+            offset = decodeName(offset).second
+            if (offset + 10 > packet.size) throw DnsAnswerException("Truncated DNS resource record")
+            val type = u16(offset)
+            val clazz = u16(offset + 2)
+            val length = u16(offset + 8)
+            val data = offset + 10
+            val end = data + length
+            if (end > packet.size) throw DnsAnswerException("Truncated DNS RDATA")
+            if (clazz == 1) when (type) {
+                1 -> if (length == 4) addresses.add((0 until 4).joinToString(".") { (packet[data + it].toInt() and 255).toString() })
+                28 -> if (length == 16) addresses.add(java.net.InetAddress.getByAddress(packet.copyOfRange(data, end)).hostAddress ?: throw DnsAnswerException("Invalid AAAA address"))
+                5 -> {
+                    val (target, consumed) = decodeName(data)
+                    if (consumed > end) throw DnsAnswerException("CNAME exceeds RDATA length")
+                    cname = target.trimEnd('.')
+                }
+            }
+            offset = end
+        }
+        return DnsAnswer(addresses.distinct(), cname, rcode)
+    }
+
+    internal fun resolveWireDnsChain(initialName: String, query: (String) -> DnsAnswer): List<String> {
+        var current = initialName
+        repeat(8) {
+            val answer = query(current)
+            if (answer.status != 0) throw DnsAnswerException("DNS response status=${answer.status}", answer.status)
+            if (answer.addresses.isNotEmpty()) return answer.addresses
+            current = answer.cname ?: throw DnsAnswerException("DNS response contains no A/AAAA/CNAME record for $current")
+        }
+        throw DnsAnswerException("DNS CNAME chain exceeded 8 records")
+    }
+
     internal fun resolveDnsChain(
         initialName: String,
         query: (String) -> JSONObject
@@ -196,7 +319,7 @@ internal object NetworkQualityDnsPreflight {
         throw DnsAnswerException("DNS CNAME chain exceeded 8 records")
     }
 
-    private fun query(name: String, port: Int, deadline: Long, t: Timings, overallStarted: Long): JSONObject {
+    private fun query(name: String, port: Int, deadline: Long, t: Timings, overallStarted: Long): DnsAnswer {
         val raw = Socket()
         var secure: SSLSocket? = null
         try {
@@ -206,7 +329,7 @@ internal object NetworkQualityDnsPreflight {
                     phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS))
                 raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e, deadline)
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
             val exchange = try {
@@ -251,34 +374,38 @@ internal object NetworkQualityDnsPreflight {
                     tlsSocket.startHandshake()
                 }
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e, deadline)
             } finally { t.tls += elapsedMs(tlsStart); t.record("tls_handshake", tlsStart, overallStarted) }
 
-            val path = "/resolve?name=" + URLEncoder.encode(name, "UTF-8") + "&type=A"
-            val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
+            val dnsQuery = buildWireDnsQuery(name)
+            val requestBody = dnsQuery.packet
+            val requestHeader = "POST /dns-query HTTP/1.1\r\nHost: $DOH_HOST\r\n" +
+                "Accept: application/dns-message\r\nContent-Type: application/dns-message\r\n" +
+                "Content-Length: ${requestBody.size}\r\nConnection: close\r\n\r\n"
+            val request = requestHeader.toByteArray(Charsets.US_ASCII) + requestBody
             val requestSocket = secure!!
             val requestStart = System.nanoTime()
             try {
                 val httpRequestDeadline = minOf(deadline,
                     System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HTTP_BUDGET_MS.toLong()))
                 runSocketOperationWithDeadline(requestSocket, httpRequestDeadline, deadline, "HTTP request") {
-                    requestSocket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+                    requestSocket.outputStream.write(request)
                     requestSocket.outputStream.flush()
                 }
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e, deadline)
             } finally { t.request += elapsedMs(requestStart); t.record("http_request", requestStart, overallStarted) }
 
             val readStart = System.nanoTime()
             val decoded = try {
-                readHttpResponseBody(secure!!, deadline)
+                readHttpResponseBody(secure!!, deadline, expectedContentType = "application/dns-message")
             } catch (e: HttpStatusException) {
-                throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS, e, deadline)
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e, deadline)
             } finally { t.read += elapsedMs(readStart); t.record("http_read", readStart, overallStarted) }
-            return try { JSONObject(decoded.toString(Charsets.UTF_8)) }
-            catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e) }
+            return try { parseWireDnsAnswer(decoded, dnsQuery.id, name) }
+            catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e, deadline) }
         } finally {
             runCatching { secure?.close() }
             runCatching { raw.close() }
@@ -290,9 +417,8 @@ internal object NetworkQualityDnsPreflight {
         error: Exception,
         totalDeadline: Long
     ): NetworkQualityDnsFailureStage =
-        if (error is SocketTimeoutException &&
-            (System.nanoTime() >= totalDeadline ||
-                error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
+        if (System.nanoTime() >= totalDeadline ||
+            (error is SocketTimeoutException && error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
             NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
         } else requestedStage
 
@@ -418,22 +544,35 @@ internal object NetworkQualityDnsPreflight {
         phaseName: String,
         operation: () -> Unit
     ) {
+        val initialNow = System.nanoTime()
+        if (initialNow >= totalDeadline) throw SocketTimeoutException("total preflight deadline exceeded before $phaseName")
+        if (initialNow >= phaseDeadline) throw SocketTimeoutException("$phaseName phase deadline exceeded before worker start")
         val task = FutureTask<Unit> { operation(); Unit }
         val worker = Thread(task, "network-quality-preflight-$phaseName").apply {
             isDaemon = true
             start()
         }
 
+        fun joinWithinTotalDeadline(maxWaitMs: Long): Boolean {
+            val remainingNanos = totalDeadline - System.nanoTime()
+            if (remainingNanos <= 0L) return !worker.isAlive
+            val waitMs = minOf(maxWaitMs, TimeUnit.NANOSECONDS.toMillis(remainingNanos))
+            if (waitMs > 0L) worker.join(waitMs)
+            return !worker.isAlive
+        }
+
         fun cancelCloseAndJoin(): Boolean {
             runCatching { socket.close() }
             task.cancel(true)
-            worker.join(150L)
-            return !worker.isAlive
+            return joinWithinTotalDeadline(150L)
         }
 
         try {
             val now = System.nanoTime()
-            val effectiveDeadline = minOf(phaseDeadline, totalDeadline)
+            val totalRemainingNanos = totalDeadline - now
+            val cleanupReserveNanos = minOf(TimeUnit.MILLISECONDS.toNanos(150L), totalRemainingNanos.coerceAtLeast(0L) / 4L)
+            val operationDeadline = if (phaseDeadline >= totalDeadline) totalDeadline - cleanupReserveNanos else phaseDeadline
+            val effectiveDeadline = minOf(operationDeadline, totalDeadline)
             val remainingNanos = effectiveDeadline - now
             if (remainingNanos <= 0L) {
                 throw SocketTimeoutException(
@@ -441,22 +580,22 @@ internal object NetworkQualityDnsPreflight {
                 )
             }
             task.get(remainingNanos, TimeUnit.NANOSECONDS)
-            worker.join(100L)
-            if (worker.isAlive) {
+            if (!joinWithinTotalDeadline(100L)) {
                 val exited = cancelCloseAndJoin()
                 if (!exited) throw IOException("$phaseName completed but its helper thread did not exit after bounded cleanup")
             }
         } catch (e: TimeoutException) {
             val now = System.nanoTime()
-            val totalExpired = now >= totalDeadline
+            val totalExpired = now >= totalDeadline || phaseDeadline >= totalDeadline
             val exited = cancelCloseAndJoin()
-            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
-            val deadlineName = if (totalExpired) "total preflight deadline exceeded" else "$phaseName phase deadline exceeded"
+            val cleanup = if (exited) "helper thread exited within total deadline" else "helper thread cleanup not confirmed within total deadline"
+            val deadlineName = if (totalExpired) "total preflight deadline exceeded (cleanup reserve)" else "$phaseName phase deadline exceeded"
             throw SocketTimeoutException("$deadlineName; $cleanup")
         } catch (e: SocketTimeoutException) {
             val exited = cancelCloseAndJoin()
-            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
-            throw SocketTimeoutException("$phaseName socket operation timed out: ${e.message}; $cleanup")
+            val cleanup = if (exited) "helper thread exited within total deadline" else "helper thread cleanup not confirmed within total deadline"
+            val deadlineName = if (System.nanoTime() >= totalDeadline) "total preflight deadline exceeded" else "$phaseName socket operation timed out"
+            throw SocketTimeoutException("$deadlineName: ${e.message}; $cleanup")
         } catch (e: ExecutionException) {
             val cause = e.cause
             if (cause is SocketTimeoutException) {
@@ -464,7 +603,7 @@ internal object NetworkQualityDnsPreflight {
                 val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
                 throw SocketTimeoutException("$phaseName socket operation timed out: ${cause.message}; $cleanup")
             }
-            worker.join(100L)
+            joinWithinTotalDeadline(100L)
             if (cause is Exception) throw cause
             throw IOException("$phaseName failed", cause)
         } catch (e: InterruptedException) {
@@ -507,7 +646,7 @@ internal object NetworkQualityDnsPreflight {
 
     internal class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
 
-    internal fun readHttpResponseBody(socket: Socket, totalDeadline: Long): ByteArray {
+    internal fun readHttpResponseBody(socket: Socket, totalDeadline: Long, expectedContentType: String? = null): ByteArray {
         val phaseDeadline = minOf(totalDeadline,
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HTTP_BUDGET_MS.toLong()))
         var consumed = 0
@@ -560,6 +699,12 @@ internal object NetworkQualityDnsPreflight {
             headers[key] = if (headers.containsKey(key)) headers.getValue(key) + ", " + value else value
         }
         if (status != 200) throw HttpStatusException(status, "DoH HTTP status=$status")
+        if (expectedContentType != null) {
+            val actual = headers["content-type"].orEmpty().substringBefore(';').trim()
+            if (!actual.equals(expectedContentType, ignoreCase = true)) {
+                throw IOException("Unexpected DoH Content-Type: ${if (actual.isEmpty()) "<missing>" else actual}")
+            }
+        }
         val transferEncoding = headers["transfer-encoding"].orEmpty()
         if (transferEncoding.split(',').any { it.trim().equals("chunked", true) }) {
             val output = ByteArrayOutputStream()
@@ -602,9 +747,9 @@ internal object NetworkQualityDnsPreflight {
         return output.toByteArray()
     }
 
-    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception): StageFailure {
-        val resolvedStage = if (error is SocketTimeoutException &&
-            error.message.orEmpty().contains("total preflight deadline", ignoreCase = true)) {
+    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception, totalDeadline: Long): StageFailure {
+        val resolvedStage = if (System.nanoTime() >= totalDeadline ||
+            (error is SocketTimeoutException && error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
             NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
         } else stage
         return StageFailure(resolvedStage, error)

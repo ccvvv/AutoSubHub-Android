@@ -195,19 +195,37 @@ class NetworkQualityDnsPreflightSocksSocketTest {
         }
     }
 
+    @Test fun expiredTotalDeadlineDoesNotStartHelperWorker() {
+        val started = AtomicInteger(0)
+        val expired = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1)
+        try {
+            NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
+                Socket(), expired, expired, "already expired"
+            ) { started.incrementAndGet() }
+            throw AssertionError("expired deadline unexpectedly started")
+        } catch (expected: SocketTimeoutException) {
+            assertTrue(expected.message.orEmpty().contains("total preflight deadline"))
+        }
+        assertEquals(0, started.get())
+    }
+
     @Test fun futureTaskCancellationClosesSocketAndConfirmsWorkerExit() {
         ServerSocket(0).use { listener ->
             val serverThread = Thread {
                 listener.accept().use { Thread.sleep(550) }
             }.apply { isDaemon = true; start() }
             Socket("127.0.0.1", listener.localPort).use { socket ->
+                val totalDeadline = deadline(120)
+                val started = System.nanoTime()
                 try {
                     NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
-                        socket, deadline(120), deadline(120), "blocked socket read"
+                        socket, totalDeadline, totalDeadline, "blocked socket read"
                     ) { socket.getInputStream().read() }
                     throw AssertionError("blocked socket read unexpectedly succeeded")
                 } catch (expected: SocketTimeoutException) {
                     assertTrue(expected.message.orEmpty().contains("helper thread exited"))
+                    val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                    assertTrue("helper cleanup exceeded the total deadline: ${elapsed}ms", elapsed < 260L)
                 }
             }
             serverThread.join(1200)

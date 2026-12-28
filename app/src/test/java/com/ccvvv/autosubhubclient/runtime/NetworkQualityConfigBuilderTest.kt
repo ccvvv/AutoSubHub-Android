@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkQualityConfigBuilderTest {
@@ -62,6 +63,19 @@ class NetworkQualityConfigBuilderTest {
         assertFalse((0 until outbounds.length()).any {
             outbounds.getJSONObject(it).optString("tag") == "node-unused"
         })
+    }
+
+    @Test fun dnsPathDiagnosticsExposeConfigIntentWithoutClaimingRuntimeBinding() {
+        val diagnostics = NetworkQualityConfigBuilder.dnsPathDiagnostics("node-target")
+        assertEquals("mensura.cdn-apple.com", diagnostics.getString("native_dns_target_domain"))
+        assertEquals("8.8.8.8:443", diagnostics.getString("native_dns_proxy_server"))
+        assertEquals("HTTPS_RFC8484", diagnostics.getString("native_dns_proxy_protocol"))
+        assertEquals("node-target", diagnostics.getString("native_dns_proxy_detour_configured"))
+        assertEquals("223.5.5.5:443", diagnostics.getString("native_dns_direct_server"))
+        assertEquals("network-quality-direct-doh", diagnostics.getString("native_dns_final"))
+        assertEquals("node-target", diagnostics.getString("native_route_final_outbound"))
+        assertEquals("aaplimg.com", diagnostics.getJSONArray("native_dns_cname_direct_suffixes").getString(0))
+        assertTrue(diagnostics.getString("diagnostic_scope").contains("runtime outbound binding not proven"))
     }
 
     @Test fun addsDirectOutboundWithExplicitDirectDohResolverWhenDetourChainDoesNotContainIt() {
