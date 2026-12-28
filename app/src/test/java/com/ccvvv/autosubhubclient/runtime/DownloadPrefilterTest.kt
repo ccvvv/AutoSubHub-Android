@@ -35,7 +35,7 @@ class DownloadPrefilterTest {
             nowMs = { now }
         )
         assertEquals("prefilter_passed", result.status)
-        assertEquals(3_000L, result.elapsedMs - 2_000L)
+        assertEquals(5_000L, result.elapsedMs)
         assertEquals(500_000.0, result.initialSpeedBytesPerSec, 0.01)
         assertEquals(4_000_000.0, result.steadySpeedBytesPerSec, 0.01)
     }
