@@ -3,21 +3,25 @@ package com.ccvvv.autosubhubclient.runtime
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.net.URL
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 
-/** Three-second download prefilter. Warmup is isolated from formal measurement. */
+/** Ten-second bounded download prefilter. Warmup and formal sampling share one response stream. */
 internal object DownloadPrefilter {
-    const val WINDOW_MS = 3_000L
-    const val BYTE_LIMIT = 9_000_000L
-    const val MIN_BYTES = 3_000_000L
+    const val WINDOW_MS = 10_000L
+    const val OBSERVE_ONLY_MS = 3_000L
+    const val SAMPLE_INTERVAL_MS = 1_000L
+    const val STABLE_WINDOW_MS = 2_000L
     const val MIN_SPEED_BYTES_PER_SEC = 3_000_000.0
+    const val MIN_SPEED_MBPS = 24.0
     const val CONFIG_TIMEOUT_MS = 5_000L
     const val WARMUP_ENABLED = true
     const val WARMUP_TIMEOUT_MS = 2_000L
     const val WARMUP_BYTES = 524_288L
+    const val BYTE_LIMIT = Long.MAX_VALUE // No fixed byte cap; the 10-second deadline is authoritative.
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class ChunkResult(
@@ -50,10 +54,34 @@ internal object DownloadPrefilter {
         val warmupRetryCount: Int = 0,
         val downloadRetryCount: Int = 0,
         val targetHost: String? = null,
-        val finalUrl: String? = null
-    )
+        val finalUrl: String? = null,
+        val initialSpeedBytesPerSec: Double = 0.0,
+        val steadySpeedBytesPerSec: Double = 0.0,
+        val windowExtended: Boolean = false
+    ) {
+        // Compatibility/reporting field only. All decisions use bytes per second.
+        val avgSpeedMbps: Double get() = speedBytesPerSec * 8.0 / 1_000_000.0
+    }
 
-    /** Warmup runs before the formal clock; its bytes and elapsed time are never included. */
+    private data class Sample(val bytes: Long, val elapsedMs: Long) {
+        val speedBytesPerSec: Double get() = bytes * 1000.0 / elapsedMs.coerceAtLeast(1L)
+    }
+
+    private class DownloadSession(
+        val connection: HttpURLConnection,
+        val input: java.io.InputStream,
+        val finalUrl: String
+    ) : AutoCloseable {
+        override fun close() {
+            runCatching { input.close() }
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Samples in one-second slices. No rejection is possible during the first three seconds.
+     * Thereafter the latest two-second rolling throughput must meet the threshold to pass.
+     */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> ChunkResult,
         warmup: () -> WarmupResult = { WarmupResult() },
@@ -74,49 +102,80 @@ internal object DownloadPrefilter {
         var error: String? = null
         var errorType: String? = null
         var incomplete = false
+        val samples = ArrayList<Sample>()
+        var passedEarly = false
 
-        while (nowMs() < deadline && total < BYTE_LIMIT) {
-            val remainingMs = (deadline - nowMs()).coerceAtLeast(0L)
-            val remainingBytes = (BYTE_LIMIT - total).coerceAtLeast(0L)
-            if (remainingMs <= 0L || remainingBytes <= 0L) break
+        while (nowMs() < deadline) {
+            val before = nowMs()
+            val remainingMs = (deadline - before).coerceAtLeast(0L)
+            if (remainingMs <= 0L) break
+            val sliceMs = minOf(SAMPLE_INTERVAL_MS, remainingMs)
             val chunk = try {
-                fetch(remainingMs, remainingBytes)
+                fetch(sliceMs, Long.MAX_VALUE - total)
             } catch (failure: Exception) {
                 ChunkResult(0L, incomplete = true, error = errorText(failure),
                     errorType = failure.javaClass.simpleName)
             }
             requestCount++
+            val after = nowMs()
+            val sampleElapsed = (after - before).coerceAtLeast(1L)
             if (chunk.bytes > 0L) {
-                total = (total + chunk.bytes).coerceAtMost(BYTE_LIMIT)
+                total += chunk.bytes
+                samples.add(Sample(chunk.bytes, sampleElapsed))
                 consecutiveFailures = 0
-                if (chunk.incomplete) incomplete = true
-                if (chunk.error != null) {
-                    error = chunk.error
-                    errorType = chunk.errorType
-                }
-                continue
+            } else {
+                consecutiveFailures++
+                if (chunk.error != null || chunk.errorType != null) downloadRetryCount++
             }
             incomplete = incomplete || chunk.incomplete
             error = chunk.error ?: error
             errorType = chunk.errorType ?: errorType
-            consecutiveFailures++
+
+            val elapsed = (after - started).coerceAtLeast(0L)
+            if (elapsed >= OBSERVE_ONLY_MS && samples.size >= 2) {
+                val lastTwo = samples.takeLast(2)
+                val steady = lastTwo.sumOf { it.bytes } * 1000.0 /
+                    lastTwo.sumOf { it.elapsedMs }.coerceAtLeast(1L)
+                if (steady >= MIN_SPEED_BYTES_PER_SEC) {
+                    passedEarly = true
+                    break
+                }
+            }
             if (consecutiveFailures >= 2) break
-            if (chunk.error == null && chunk.errorType == null) break
-            downloadRetryCount++
+            if (chunk.bytes == 0L && chunk.error == null && chunk.errorType == null) break
         }
 
         val elapsed = (nowMs() - started).coerceAtLeast(1L).coerceAtMost(WINDOW_MS)
-        val speed = total * 1000.0 / elapsed
+        val average = total * 1000.0 / elapsed
+        val initialSamples = samples.takeWhileIndexed { index, _ ->
+            samples.take(index + 1).sumOf { it.elapsedMs } <= OBSERVE_ONLY_MS
+        }
+        val initialSpeed = if (initialSamples.isNotEmpty()) {
+            initialSamples.sumOf { it.bytes } * 1000.0 /
+                initialSamples.sumOf { it.elapsedMs }.coerceAtLeast(1L)
+        } else 0.0
+        val lastSamples = samples.takeLast(2)
+        val steadySpeed = if (lastSamples.size == 2) {
+            lastSamples.sumOf { it.bytes } * 1000.0 /
+                lastSamples.sumOf { it.elapsedMs }.coerceAtLeast(1L)
+        } else 0.0
         val status = when {
             total == 0L -> "prefilter_error"
-            total >= MIN_BYTES && speed >= MIN_SPEED_BYTES_PER_SEC -> "prefilter_passed"
+            (passedEarly || elapsed >= WINDOW_MS) && steadySpeed >= MIN_SPEED_BYTES_PER_SEC -> "prefilter_passed"
             else -> "prefilter_failed"
         }
-        return Result(status, total, elapsed, speed, requestCount, error, errorType,
-            incomplete, configRetryCount, warmupResult, 0, downloadRetryCount, targetHost, finalUrl)
+        return Result(
+            status = status, totalBytes = total, elapsedMs = elapsed,
+            speedBytesPerSec = average, requestCount = requestCount,
+            error = error, errorType = errorType, incomplete = incomplete,
+            configRetryCount = configRetryCount, warmup = warmupResult,
+            downloadRetryCount = downloadRetryCount, targetHost = targetHost,
+            finalUrl = finalUrl, initialSpeedBytesPerSec = initialSpeed,
+            steadySpeedBytesPerSec = steadySpeed,
+            windowExtended = elapsed > OBSERVE_ONLY_MS
+        )
     }
 
-    /** Resolve Apple's per-session URL; configuration lookup has its own 5-second timeout. */
     fun resolveDownloadUrl(proxy: Proxy, timeoutMs: Long = CONFIG_TIMEOUT_MS): String {
         val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
         try {
@@ -126,9 +185,7 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
-            )
+            val deadlineTask = DEADLINE_EXECUTOR.schedule({ connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS)
             try {
                 val code = connection.responseCode
                 check(code in 200..299) { "Apple config HTTP $code" }
@@ -145,18 +202,13 @@ internal object DownloadPrefilter {
                 }
                 val urls = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("urls")
                     ?: error("Apple config 缺少 urls")
-                val target = urls.optString("large_https_download_url")
-                val parsed = URL(target)
+                val parsed = URL(urls.optString("large_https_download_url"))
                 check(parsed.protocol == "https" && parsed.host.isNotBlank()) {
                     "Apple config 缺少有效 large_https_download_url"
                 }
                 return parsed.toString()
-            } finally {
-                deadlineTask.cancel(false)
-            }
-        } finally {
-            connection.disconnect()
-        }
+            } finally { deadlineTask.cancel(false) }
+        } finally { connection.disconnect() }
     }
 
     fun probe(
@@ -166,10 +218,10 @@ internal object DownloadPrefilter {
         var configRetryCount = 0
         var target: String? = null
         var configFailure: Exception? = null
-        repeat(2) { attempt ->
+        for (attempt in 0..1) {
             try {
                 target = resolveDownloadUrl(proxy, CONFIG_TIMEOUT_MS)
-                return@repeat
+                break
             } catch (failure: Exception) {
                 configFailure = failure
                 if (attempt == 0) configRetryCount++
@@ -178,123 +230,98 @@ internal object DownloadPrefilter {
         val resolved = target
         if (resolved == null) {
             val failure = configFailure ?: IllegalStateException("Apple config URL resolution failed")
-            return Result(
-                status = "prefilter_error", totalBytes = 0L, elapsedMs = 0L,
-                speedBytesPerSec = 0.0, requestCount = 0, error = errorText(failure),
-                errorType = failure.javaClass.simpleName, configRetryCount = configRetryCount
-            )
+            return Result("prefilter_error", 0L, 0L, 0.0, 0,
+                error = errorText(failure), errorType = failure.javaClass.simpleName,
+                configRetryCount = configRetryCount)
         }
-        val host = runCatching { URL(resolved).host }.getOrNull()
-        return measure(
-            warmup = { if (WARMUP_ENABLED) warmupOnce(resolved, proxy, nowMs) else WarmupResult() },
-            fetch = { remainingMs, remainingBytes ->
-                downloadOnce(resolved, proxy, nowMs() + remainingMs, remainingBytes, nowMs)
-            },
-            targetHost = host,
-            finalUrl = resolved,
-            configRetryCount = configRetryCount,
-            nowMs = nowMs
-        )
-    }
 
-    private fun warmupOnce(target: String, proxy: Proxy, nowMs: () -> Long): WarmupResult {
-        val started = nowMs()
-        val deadline = started + WARMUP_TIMEOUT_MS
-        val connection = URL(target).openConnection(proxy) as HttpURLConnection
-        var received = 0L
-        var incomplete = false
-        var error: String? = null
-        var errorType: String? = null
-        try {
-            val timeout = WARMUP_TIMEOUT_MS.toInt()
-            connection.connectTimeout = timeout
+        var session: DownloadSession? = null
+        var warmupResult = WarmupResult()
+        fun openSession(timeoutMs: Long): DownloadSession {
+            val connection = URL(resolved).openConnection(proxy) as HttpURLConnection
+            val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
+            connection.connectTimeout = minOf(timeout, CONFIG_TIMEOUT_MS.toInt())
             connection.readTimeout = timeout
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
-            )
-            try {
-                val code = connection.responseCode
-                check(code in 200..299) { "Apple warmup HTTP $code" }
-                val buffer = ByteArray(16 * 1024)
-                connection.inputStream.use { input ->
-                    while (received < WARMUP_BYTES && nowMs() < deadline) {
-                        val count = input.read(buffer, 0,
+            val code = connection.responseCode
+            check(code in 200..299) { "Apple download HTTP $code" }
+            return DownloadSession(connection, connection.inputStream, connection.url.toString())
+        }
+
+        val result = measure(
+            warmup = {
+                if (!WARMUP_ENABLED) return@measure WarmupResult()
+                val started = nowMs()
+                var received = 0L
+                try {
+                    session = openSession(WARMUP_TIMEOUT_MS)
+                    val active = session!!
+                    active.connection.readTimeout = WARMUP_TIMEOUT_MS.toInt()
+                    val buffer = ByteArray(16 * 1024)
+                    while (received < WARMUP_BYTES && nowMs() - started < WARMUP_TIMEOUT_MS) {
+                        val count = active.input.read(buffer, 0,
                             minOf(buffer.size.toLong(), WARMUP_BYTES - received).toInt())
                         if (count < 0) break
                         if (count > 0) received += count
                     }
+                    active.connection.readTimeout = SAMPLE_INTERVAL_MS.toInt()
+                    warmupResult = WarmupResult(received, (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS))
+                } catch (failure: Exception) {
+                    session?.close()
+                    session = null
+                    warmupResult = WarmupResult(received,
+                        (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS),
+                        errorText(failure), failure.javaClass.simpleName,
+                        incomplete = received > 0L, unreachable = received == 0L)
                 }
-            } catch (failure: Exception) {
-                incomplete = received > 0L
-                error = errorText(failure)
-                errorType = failure.javaClass.simpleName
-            } finally {
-                deadlineTask.cancel(false)
-            }
-        } catch (failure: Exception) {
-            error = errorText(failure)
-            errorType = failure.javaClass.simpleName
-        } finally {
-            connection.disconnect()
-        }
-        val elapsed = (nowMs() - started).coerceAtLeast(0L).coerceAtMost(WARMUP_TIMEOUT_MS)
-        return WarmupResult(received, elapsed, error, errorType, incomplete, received == 0L)
-    }
-
-    /** A fresh GET is used for formal measurement; partial bytes survive a read interruption. */
-    private fun downloadOnce(
-        target: String,
-        proxy: Proxy,
-        deadlineMs: Long,
-        remainingBytes: Long,
-        nowMs: () -> Long
-    ): ChunkResult {
-        val remaining = (deadlineMs - nowMs()).coerceAtLeast(0L)
-        if (remaining <= 0L || remainingBytes <= 0L) return ChunkResult(0L)
-        val connection = URL(target).openConnection(proxy) as HttpURLConnection
-        var received = 0L
-        try {
-            val timeout = remaining.coerceIn(1L, WINDOW_MS).toInt()
-            connection.connectTimeout = timeout
-            connection.readTimeout = timeout
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Cache-Control", "no-cache")
-            connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
-            )
-            try {
-                val code = connection.responseCode
-                check(code in 200..299) { "Apple download HTTP $code" }
-                val buffer = ByteArray(16 * 1024)
-                connection.inputStream.use { input ->
-                    while (received < remainingBytes && nowMs() < deadlineMs) {
-                        val count = input.read(buffer, 0,
-                            minOf(buffer.size.toLong(), remainingBytes - received).toInt())
-                        if (count < 0) break
+                warmupResult
+            },
+            fetch = { remainingMs, _ ->
+                try {
+                    if (session == null) session = openSession(minOf(remainingMs, CONFIG_TIMEOUT_MS))
+                    val active = session!!
+                    active.connection.readTimeout = remainingMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
+                    val sampleStarted = nowMs()
+                    var received = 0L
+                    val buffer = ByteArray(32 * 1024)
+                    while (nowMs() - sampleStarted < remainingMs) {
+                        val count = active.input.read(buffer)
+                        if (count < 0) {
+                            active.close()
+                            session = null
+                            break
+                        }
                         if (count > 0) received += count
                     }
+                    ChunkResult(received)
+                } catch (failure: SocketTimeoutException) {
+                    ChunkResult(0L)
+                } catch (failure: Exception) {
+                    val failed = session
+                    session = null
+                    failed?.close()
+                    ChunkResult(0L, incomplete = true, error = errorText(failure),
+                        errorType = failure.javaClass.simpleName)
                 }
-                return ChunkResult(received)
-            } catch (failure: Exception) {
-                if (received > 0L) return ChunkResult(received, incomplete = true,
-                    error = errorText(failure), errorType = failure.javaClass.simpleName)
-                throw failure
-            } finally {
-                deadlineTask.cancel(false)
-            }
-        } finally {
-            connection.disconnect()
-        }
+            },
+            targetHost = URL(resolved).host,
+            finalUrl = resolved,
+            configRetryCount = configRetryCount,
+            nowMs = nowMs
+        )
+        session?.close()
+        return result.copy(
+            warmup = warmupResult,
+            finalUrl = session?.finalUrl ?: resolved
+        )
     }
 
     private fun errorText(failure: Throwable): String =
         failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
 
-    private val DEADLINE_EXECUTOR = Executors.newScheduledThreadPool(10,
+    private val DEADLINE_EXECUTOR = Executors.newScheduledThreadPool(4,
         ThreadFactory { runnable -> Thread(runnable, "prefilter-deadline").apply { isDaemon = true } }
     )
 }
