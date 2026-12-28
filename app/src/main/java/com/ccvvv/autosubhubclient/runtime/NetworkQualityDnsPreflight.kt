@@ -64,6 +64,12 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("http_read_ms", httpReadMs)
         .put("total_preflight_ms", totalPreflightMs)
         .put("phase_events", phaseEvents)
+        .put("preflight_dns_protocol", "RFC8484_DNS_MESSAGE")
+        .put("preflight_doh_endpoint", "8.8.8.8:443")
+        .put("preflight_doh_tls_server_name", "dns.google")
+        .put("preflight_transport", "SOCKS5_LOOPBACK")
+        .put("preflight_socks_target", "8.8.8.8:443")
+        .put("preflight_outbound_binding_status", "loopback_inbound_only; tested_outbound_identity_not_runtime_verified")
 }
 
 internal class NetworkQualityDnsPreflightException(
@@ -155,8 +161,9 @@ internal object NetworkQualityDnsPreflight {
                 else NetworkQualityDnsFailureStage.DNS_RESOLUTION
             throw failure(stage, "DNS status=${e.dnsStatus ?: "invalid"}: ${e.message}", started, timings)
         } catch (e: Exception) {
-            throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_IO,
-                "${e.javaClass.simpleName}: ${e.message}", started, timings)
+            val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+                else NetworkQualityDnsFailureStage.PREFLIGHT_IO
+            throw failure(stage, "${e.javaClass.simpleName}: ${e.message}", started, timings)
         }
     }
 
@@ -360,9 +367,9 @@ internal object NetworkQualityDnsPreflight {
 
             val dnsQuery = buildWireDnsQuery(name)
             val requestBody = dnsQuery.packet
-            val requestHeader = "POST /dns-query HTTP/1.1\\r\\nHost: $DOH_HOST\\r\\n" +
-                "Accept: application/dns-message\\r\\nContent-Type: application/dns-message\\r\\n" +
-                "Content-Length: ${requestBody.size}\\r\\nConnection: close\\r\\n\\r\\n"
+            val requestHeader = "POST /dns-query HTTP/1.1\r\\nHost: $DOH_HOST\r\\n" +
+                "Accept: application/dns-message\r\\nContent-Type: application/dns-message\r\\n" +
+                "Content-Length: ${requestBody.size}\r\\nConnection: close\r\\n\r\\n"
             val request = requestHeader.toByteArray(Charsets.US_ASCII) + requestBody
             val requestSocket = secure!!
             val requestStart = System.nanoTime()
@@ -548,7 +555,10 @@ internal object NetworkQualityDnsPreflight {
 
         try {
             val now = System.nanoTime()
-            val effectiveDeadline = minOf(phaseDeadline, totalDeadline)
+            val totalRemainingNanos = totalDeadline - now
+            val cleanupReserveNanos = minOf(TimeUnit.MILLISECONDS.toNanos(150L), totalRemainingNanos.coerceAtLeast(0L) / 4L)
+            val operationDeadline = if (phaseDeadline >= totalDeadline) totalDeadline - cleanupReserveNanos else phaseDeadline
+            val effectiveDeadline = minOf(operationDeadline, totalDeadline)
             val remainingNanos = effectiveDeadline - now
             if (remainingNanos <= 0L) {
                 throw SocketTimeoutException(
@@ -562,15 +572,16 @@ internal object NetworkQualityDnsPreflight {
             }
         } catch (e: TimeoutException) {
             val now = System.nanoTime()
-            val totalExpired = now >= totalDeadline
+            val totalExpired = now >= totalDeadline || phaseDeadline >= totalDeadline
             val exited = cancelCloseAndJoin()
-            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
-            val deadlineName = if (totalExpired) "total preflight deadline exceeded" else "$phaseName phase deadline exceeded"
+            val cleanup = if (exited) "helper thread exited within total deadline" else "helper thread cleanup not confirmed within total deadline"
+            val deadlineName = if (totalExpired) "total preflight deadline exceeded (cleanup reserve)" else "$phaseName phase deadline exceeded"
             throw SocketTimeoutException("$deadlineName; $cleanup")
         } catch (e: SocketTimeoutException) {
             val exited = cancelCloseAndJoin()
-            val cleanup = if (exited) "helper thread exited" else "helper thread cleanup failed after 150ms"
-            throw SocketTimeoutException("$phaseName socket operation timed out: ${e.message}; $cleanup")
+            val cleanup = if (exited) "helper thread exited within total deadline" else "helper thread cleanup not confirmed within total deadline"
+            val deadlineName = if (System.nanoTime() >= totalDeadline) "total preflight deadline exceeded" else "$phaseName socket operation timed out"
+            throw SocketTimeoutException("$deadlineName: ${e.message}; $cleanup")
         } catch (e: ExecutionException) {
             val cause = e.cause
             if (cause is SocketTimeoutException) {
