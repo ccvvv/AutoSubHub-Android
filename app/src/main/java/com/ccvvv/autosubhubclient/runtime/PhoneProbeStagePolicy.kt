@@ -117,15 +117,15 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
         val status = result.optString("status", "unknown")
+        val reason = result.optString("early_stop_reason").ifBlank { result.optString("native_error") }
         if (status != "measured") {
             return when (status) {
                 "preflight_failed" -> "DNS 预检失败，原生测速未启动；速度、延迟和 RPM 均未测量"
-                "native_start_failed" -> "原生 Network Quality 启动失败；速度、延迟和 RPM 均未测量"
-                "measurement_incomplete" -> "原生 Network Quality 未完成有效测量；速度、延迟和 RPM 均未测量"
-                else -> "Network Quality 状态为 $status；未产生可用于判定的完整测量数据"
+                "native_start_failed" -> "原生 Network Quality 启动失败；原因：${reason.ifBlank { "无" }}；速度、延迟和 RPM 均未测量"
+                "measurement_incomplete" -> "原生 Network Quality 未完成有效测量；原因：${reason.ifBlank { "无" }}；速度、延迟和 RPM 均未测量"
+                else -> "Network Quality 状态为 $status；原因：${reason.ifBlank { "无" }}；未产生可用于判定的完整测量数据"
             }
         }
-        val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
         val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
         val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 60)
