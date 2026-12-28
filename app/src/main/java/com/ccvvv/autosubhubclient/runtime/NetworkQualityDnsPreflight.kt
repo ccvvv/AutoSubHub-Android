@@ -191,11 +191,16 @@ internal object NetworkQualityDnsPreflight {
             // Perform SOCKS5 negotiation explicitly so proxy setup and target CONNECT
             // have separate budgets, timing records and failure stages.
             val socksNegotiationStart = System.nanoTime()
+            val socksNegotiationDeadline = minOf(deadline,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SOCKS_CONNECT_BUDGET_MS.toLong()))
             try {
-                raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
-                raw.getOutputStream().write(byteArrayOf(5, 1, 0))
-                raw.getOutputStream().flush()
-                val greeting = readExact(raw, 2)
+                runSocketOperationWithTimeout(raw,
+                    phaseTimeout(socksNegotiationDeadline, SOCKS_CONNECT_BUDGET_MS, deadline),
+                    "SOCKS5 greeting write") {
+                    raw.getOutputStream().write(byteArrayOf(5, 1, 0))
+                    raw.getOutputStream().flush()
+                }
+                val greeting = readExact(raw, 2, socksNegotiationDeadline, deadline)
                 check(greeting[0].toInt() == 5 && greeting[1].toInt() == 0) {
                     "SOCKS5 proxy rejected no-auth negotiation"
                 }
@@ -340,9 +345,6 @@ internal object NetworkQualityDnsPreflight {
             throw IOException("$phaseName interrupted", e)
         }
     }
-
-    private fun readExact(socket: Socket, count: Int): ByteArray =
-        readExact(socket, count, Long.MAX_VALUE, Long.MAX_VALUE)
 
     private fun readExact(socket: Socket, count: Int, phaseDeadline: Long, totalDeadline: Long): ByteArray {
         val result = ByteArray(count)
