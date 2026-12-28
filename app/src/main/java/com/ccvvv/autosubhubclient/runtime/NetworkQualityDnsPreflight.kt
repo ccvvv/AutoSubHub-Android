@@ -316,13 +316,11 @@ internal object NetworkQualityDnsPreflight {
         totalDeadline: Long,
         onTiming: (phase: String, phaseStartedNanos: Long, durationMs: Long, responseStatus: Int?) -> Unit = { _, _, _, _ -> }
     ): Socks5ConnectExchange {
-        // The original 900ms SOCKS exchange budget is shared by greeting and
-        // CONNECT; splitting phases must not multiply the end-to-end budget.
-        val socksExchangeStart = System.nanoTime()
-        val socksExchangeDeadline = minOf(totalDeadline,
-            socksExchangeStart + TimeUnit.MILLISECONDS.toNanos(TARGET_CONNECT_BUDGET_MS.toLong()))
+        // Preserve the existing 700ms SOCKS greeting budget. The subsequent
+        // CONNECT request/write + reply header + address share one 900ms deadline.
         val negotiationStart = System.nanoTime()
-        val negotiationDeadline = socksExchangeDeadline
+        val negotiationDeadline = minOf(totalDeadline,
+            negotiationStart + TimeUnit.MILLISECONDS.toNanos(SOCKS_CONNECT_BUDGET_MS.toLong()))
         try {
             runSocketOperationWithDeadline(socket, negotiationDeadline, totalDeadline, "SOCKS5 greeting write") {
                 socket.getOutputStream().write(byteArrayOf(5, 1, 0))
@@ -339,7 +337,8 @@ internal object NetworkQualityDnsPreflight {
         }
 
         val connectStart = System.nanoTime()
-        val connectDeadline = socksExchangeDeadline
+        val connectDeadline = minOf(totalDeadline,
+            connectStart + TimeUnit.MILLISECONDS.toNanos(TARGET_CONNECT_BUDGET_MS.toLong()))
         var responseStatus: Int? = null
         try {
             val writeStart = System.nanoTime()
