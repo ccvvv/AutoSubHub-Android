@@ -94,3 +94,5 @@ replace_once(cli,
 
 print("Applied sing-box v1.14.11 skip-idle-latency patch.")
 PY
+
+gofmt -w "$SOURCE/common/networkquality/networkquality.go" "$SOURCE/cmd/sing-box/cmd_tools_networkquality.go"
