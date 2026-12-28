@@ -362,7 +362,7 @@ internal object NetworkQualityDnsPreflight {
                     tlsSocket.startHandshake()
                 }
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e, deadline)
             } finally { t.tls += elapsedMs(tlsStart); t.record("tls_handshake", tlsStart, overallStarted) }
 
             val dnsQuery = buildWireDnsQuery(name)
@@ -381,19 +381,19 @@ internal object NetworkQualityDnsPreflight {
                     requestSocket.outputStream.flush()
                 }
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e, deadline)
             } finally { t.request += elapsedMs(requestStart); t.record("http_request", requestStart, overallStarted) }
 
             val readStart = System.nanoTime()
             val decoded = try {
                 readHttpResponseBody(secure!!, deadline, expectedContentType = "application/dns-message")
             } catch (e: HttpStatusException) {
-                throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS, e, deadline)
             } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
+                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e, deadline)
             } finally { t.read += elapsedMs(readStart); t.record("http_read", readStart, overallStarted) }
             return try { parseWireDnsAnswer(decoded, dnsQuery.id) }
-            catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e) }
+            catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e, deadline) }
         } finally {
             runCatching { secure?.close() }
             runCatching { raw.close() }
@@ -405,9 +405,8 @@ internal object NetworkQualityDnsPreflight {
         error: Exception,
         totalDeadline: Long
     ): NetworkQualityDnsFailureStage =
-        if (error is SocketTimeoutException &&
-            (System.nanoTime() >= totalDeadline ||
-                error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
+        if (System.nanoTime() >= totalDeadline ||
+            (error is SocketTimeoutException && error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
             NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
         } else requestedStage
 
@@ -733,9 +732,9 @@ internal object NetworkQualityDnsPreflight {
         return output.toByteArray()
     }
 
-    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception): StageFailure {
-        val resolvedStage = if (error is SocketTimeoutException &&
-            error.message.orEmpty().contains("total preflight deadline", ignoreCase = true)) {
+    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception, totalDeadline: Long): StageFailure {
+        val resolvedStage = if (System.nanoTime() >= totalDeadline ||
+            (error is SocketTimeoutException && error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
             NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
         } else stage
         return StageFailure(resolvedStage, error)
