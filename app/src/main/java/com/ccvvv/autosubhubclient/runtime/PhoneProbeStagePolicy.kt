@@ -187,16 +187,17 @@ object PhoneProbeStagePolicy {
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
+        if (!result.has("download_rpm") || result.optInt("download_rpm", -1) < 0) return Gate.FAILED
         val meanBps = result.optLong("download_capacity_mean_bps",
             result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
-        if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
-        // A measured node must meet the normal 5 Mbps threshold.
-        // Prefer the final two-second steady window; only legacy measured
-        // payloads without that field may fall back to the whole-window mean.
-        val comparisonBps = if (result.has("download_capacity_last_2s_bps")) steadyBps else meanBps
-        if (comparisonBps < 5_000_000L) return Gate.FAILED
+        if (meanBps <= 0L || steadyBps <= 0L) return Gate.FAILED
+        // A normal pass requires a complete trailing two-second window with
+        // at least three effective samples spanning the full window.
+        if (result.optInt("download_last_2s_sample_count", 0) < 3) return Gate.FAILED
+        if (result.optLong("download_last_2s_sample_span_ms", 0L) < 2_000L) return Gate.FAILED
+        if (result.optLong("download_last_2s_window_ms", 0L) < 2_000L) return Gate.FAILED
+        if (steadyBps < 5_000_000L) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
