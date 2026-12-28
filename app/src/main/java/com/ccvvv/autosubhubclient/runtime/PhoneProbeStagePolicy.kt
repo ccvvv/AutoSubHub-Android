@@ -173,7 +173,8 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
-        if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
+        if (result.optLong("idle_latency_ms", 0L) <= 0L &&
+            !result.optBoolean("idle_latency_skipped", false)) return Gate.FAILED
         val meanBps = result.optLong("download_capacity_mean_bps",
             result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
