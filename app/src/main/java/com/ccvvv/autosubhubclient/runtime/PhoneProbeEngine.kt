@@ -1079,7 +1079,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val decisionReason = PhoneProbeStagePolicy.networkQualityDecisionReason(
                             probeResult, NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
-                        val uploadSummary = if (probeResult.optBoolean("skip_upload", false)) {
+                        val uploadSummary = if (!measured) {
+                            "上传速度：未测量"
+                        } else if (probeResult.optBoolean("skip_upload", false)) {
                             "上传测速：未执行（仅下载模式）"
                         } else if (earlyStopped) {
                             "上传测速：未执行（下载速度稳定后提前结束）"
