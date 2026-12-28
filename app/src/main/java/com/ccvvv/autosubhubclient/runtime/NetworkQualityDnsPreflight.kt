@@ -619,4 +619,30 @@ internal object NetworkQualityDnsPreflight {
         return output.toByteArray()
     }
 
+
+internal object NetworkQualityPreflightExecution {
+    fun execute(
+        preflightResult: Result<NetworkQualityDnsPreflightResult>,
+        timeoutMs: Int,
+        onPreflightFailure: (failureStage: String, reason: String, timings: JSONObject) -> Unit = { _, _, _ -> },
+        startNative: (NetworkQualityDnsPreflightResult) -> JSONObject
+    ): JSONObject = preflightResult.fold(
+        onSuccess = startNative,
+        onFailure = { error ->
+            val preflightError = error as? NetworkQualityDnsPreflightException
+            val failureStage = preflightError?.failureStage?.name ?: "PREFLIGHT_IO"
+            val timings = preflightError?.timings?.toJson() ?: JSONObject()
+            val reason = error.message.orEmpty().take(500)
+            onPreflightFailure(failureStage, reason, timings)
+            JSONObject()
+                .put("status", "preflight_failed")
+                .put("dns_preflight", "failed")
+                .put("dns_preflight_failure_stage", failureStage)
+                .put("dns_preflight_timeout_ms", timeoutMs)
+                .put("dns_preflight_error", reason)
+                .put("dns_preflight_timings", timings)
+        }
+    )
+}
+
 }
