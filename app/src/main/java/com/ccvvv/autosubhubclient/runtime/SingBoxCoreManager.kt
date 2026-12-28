@@ -304,7 +304,11 @@ class SingBoxCoreManager(
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
                 return result
+                    .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
+                    .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
                     .put("download_capacity_mean_bps", metrics.meanBps)
                     .put("download_capacity_mean", if (metrics.meanBps > 0L) formatProgressBitrate(metrics.meanBps) else "not_measured")
                     .put("download_capacity_peak_bps", metrics.peakBps)
