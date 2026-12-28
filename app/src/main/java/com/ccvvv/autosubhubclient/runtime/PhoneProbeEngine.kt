@@ -1024,7 +1024,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             val timings = preflightError?.timings?.toJson() ?: JSONObject()
                             val reason = error?.message.orEmpty().take(500)
                             onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
-                            JSONObject().put("status", "dns_error")
+                            JSONObject().put("status", "preflight_failed")
                                 .put("dns_preflight", "failed")
                                 .put("dns_preflight_failure_stage", failureStage)
                                 .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
@@ -1038,9 +1038,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         row.put("network_quality_check", probeResult)
                             .put("network_quality_gate", JSONObject()
                                 .put("status", if (passed) "passed" else "failed"))
-                        val dnsError = probeResult.optString("status") == "dns_error"
-                        row.put("status", if (dnsError) "dns_error" else if (passed) "passed" else "failed")
-                        if (!passed) row.put("failure_stage", if (dnsError) "network_quality_dns" else "network_quality")
+                        val preflightFailed = probeResult.optString("status") == "preflight_failed"
+                        row.put("status", if (preflightFailed) "failed" else if (passed) "passed" else "failed")
+                        if (!passed) {
+                            val preflightStage = probeResult.optString("dns_preflight_failure_stage", "PREFLIGHT_IO")
+                            row.put("failure_stage", if (preflightFailed) {
+                                "network_quality_dns_${preflightStage.lowercase()}"
+                            } else "network_quality")
+                        }
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
