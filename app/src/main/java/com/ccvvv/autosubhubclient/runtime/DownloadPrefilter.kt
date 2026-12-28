@@ -119,13 +119,13 @@ internal object DownloadPrefilter {
             requestCount++
             val after = nowMs()
             val sampleElapsed = (after - before).coerceAtLeast(1L)
+            samples.add(Sample(chunk.bytes.coerceAtLeast(0L), sampleElapsed))
             if (chunk.bytes > 0L) {
                 total += chunk.bytes
-                samples.add(Sample(chunk.bytes, sampleElapsed))
                 consecutiveFailures = 0
-            } else {
+            } else if (chunk.error != null || chunk.errorType != null) {
                 consecutiveFailures++
-                if (chunk.error != null || chunk.errorType != null) downloadRetryCount++
+                downloadRetryCount++
             }
             incomplete = incomplete || chunk.incomplete
             error = chunk.error ?: error
@@ -142,13 +142,16 @@ internal object DownloadPrefilter {
                 }
             }
             if (consecutiveFailures >= 2) break
-            if (chunk.bytes == 0L && chunk.error == null && chunk.errorType == null) break
         }
 
         val elapsed = (nowMs() - started).coerceAtLeast(1L).coerceAtMost(WINDOW_MS)
         val average = total * 1000.0 / elapsed
-        val initialSamples = samples.takeWhileIndexed { index, _ ->
-            samples.take(index + 1).sumOf { it.elapsedMs } <= OBSERVE_ONLY_MS
+        val initialSamples = ArrayList<Sample>()
+        var initialElapsedMs = 0L
+        for (sample in samples) {
+            if (initialElapsedMs + sample.elapsedMs > OBSERVE_ONLY_MS) break
+            initialSamples.add(sample)
+            initialElapsedMs += sample.elapsedMs
         }
         val initialSpeed = if (initialSamples.isNotEmpty()) {
             initialSamples.sumOf { it.bytes } * 1000.0 /
