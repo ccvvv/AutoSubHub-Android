@@ -993,32 +993,43 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         check(workerIndex >= 0) { "Network Quality 找不到当前 worker selector：$selector" }
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val dnsResult = runCatching {
-                            NetworkQualityDnsPreflight.resolve(
+                            NetworkQualityDnsPreflight.resolveWithDiagnostics(
                                 builtConfig!!.inboundPorts[workerIndex],
                                 qualityRuntimeConfig.dnsPreflightTimeoutMs
                             )
                         }
                         val probeResult = if (dnsResult.isSuccess) {
-                            val ips = dnsResult.getOrThrow()
+                            val preflight = dnsResult.getOrThrow()
+                            val ips = preflight.addresses
                             val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
-                            onProgress("【Network Quality】节点：$name；DNS 预检：mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath")
+                            val timingJson = preflight.timings.toJson()
+                            onProgress("【Network Quality】节点：$name；DNS 预检通过；mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=$timingJson")
                             try {
                                 singBoxCore!!.networkQuality(
                                     builtConfig!!.config!!.toString(),
                                     outboundTag,
                                     qualityRuntimeConfig
                                 ) { line -> onProgress("【Network Quality】节点：$name；$line") }
+                                    .put("dns_preflight", "passed")
+                                    .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
+                                    .put("dns_preflight_timings", timingJson)
                             } catch (error: Exception) {
                                 onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
                                 throw error
                             }
                         } else {
-                            val reason = dnsResult.exceptionOrNull()?.message.orEmpty().take(500)
-                            onProgress("【Network Quality】节点：$name；DNS 预检失败：mensura.cdn-apple.com；$reason")
+                            val error = dnsResult.exceptionOrNull()
+                            val preflightError = error as? NetworkQualityDnsPreflightException
+                            val failureStage = preflightError?.failureStage?.name ?: "PREFLIGHT_IO"
+                            val timings = preflightError?.timings?.toJson() ?: JSONObject()
+                            val reason = error?.message.orEmpty().take(500)
+                            onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
                             JSONObject().put("status", "dns_error")
                                 .put("dns_preflight", "failed")
+                                .put("dns_preflight_failure_stage", failureStage)
                                 .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
                                 .put("dns_preflight_error", reason)
+                                .put("dns_preflight_timings", timings)
                         }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
