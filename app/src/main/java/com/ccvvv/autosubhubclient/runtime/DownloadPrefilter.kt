@@ -169,24 +169,31 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val code = connection.responseCode
-            check(code in 200..299) { "Apple config HTTP $code" }
-            val bytes = connection.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(4096)
-                while (out.size() <= 128 * 1024) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    out.write(buffer, 0, count)
+            val deadlineTask = DEADLINE_EXECUTOR.schedule(
+                { connection.disconnect() }, connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS
+            )
+            try {
+                val code = connection.responseCode
+                check(code in 200..299) { "Apple config HTTP $code" }
+                val bytes = connection.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(4096)
+                    while (out.size() <= 128 * 1024) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        out.write(buffer, 0, count)
+                    }
+                    check(out.size() <= 128 * 1024) { "Apple config 响应超过 128 KiB" }
+                    out.toByteArray()
                 }
-                check(out.size() <= 128 * 1024) { "Apple config 响应超过 128 KiB" }
-                out.toByteArray()
+                val urls = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("urls")
+                    ?: error("Apple config 缺少 urls")
+                return urls.optString("large_https_download_url")
+                    .takeIf { it.startsWith("https://") }
+                    ?: error("Apple config 缺少有效 large_https_download_url")
+            } finally {
+                deadlineTask.cancel(false)
             }
-            val urls = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("urls")
-                ?: error("Apple config 缺少 urls")
-            return urls.optString("large_https_download_url")
-                .takeIf { it.startsWith("https://") }
-                ?: error("Apple config 缺少有效 large_https_download_url")
         } finally {
             connection.disconnect()
         }
