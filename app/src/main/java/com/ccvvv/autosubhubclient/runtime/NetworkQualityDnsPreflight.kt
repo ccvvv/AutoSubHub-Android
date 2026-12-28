@@ -155,7 +155,7 @@ internal object NetworkQualityDnsPreflight {
                 "preflight socket operation timed out: ${e.message}", started, timings)
         } catch (e: JSONException) {
             throw failure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
-                "invalid DoH JSON: ${e.message}", started, timings)
+                "invalid DNS wire response: ${e.message}", started, timings)
         } catch (e: DnsAnswerException) {
             val stage = if (System.nanoTime() >= deadline) NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
                 else NetworkQualityDnsFailureStage.DNS_RESOLUTION
