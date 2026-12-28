@@ -274,6 +274,7 @@ class SingBoxCoreManager(
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
             val processStartedAt = System.nanoTime()
+            onProgress("Network Quality 60s 总硬超时计时起点=原生进程启动后；覆盖进程初始化、原生 fetch config、Idle Latency、下载阶段；不包含节点选择、DNS 预检、配置准备和结果解析")
             val lines = java.util.concurrent.LinkedBlockingQueue<String>()
             val captured = java.util.Collections.synchronizedList(mutableListOf<String>())
             val readerFinished = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -426,6 +427,7 @@ class SingBoxCoreManager(
                             phase = "下载阶段"
                             if (downloadPhaseAt == 0L) {
                                 downloadPhaseAt = System.nanoTime()
+                                onProgress("Network Quality downloadPhaseAt=${TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt)}ms（相对单调时钟 epoch）；相对进程启动=${TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt - processStartedAt)}ms")
                                 downloadConfirmation = NetworkQualityDownloadConfirmation(
                                     phaseStartedAtMs = TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt),
                                     minimumSpeedBps = runtimeConfig.downloadMinimumValidSpeedBps.toDouble(),
@@ -584,7 +586,10 @@ class SingBoxCoreManager(
             }
 
             if (earlyResult != null) {
+                val applicationTerminatedAt = System.nanoTime()
                 if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
+                val nativeExitedAt = if (!started.isAlive) System.nanoTime() else 0L
+                onProgress("Network Quality 终止时序：应用层终止=${TimeUnit.NANOSECONDS.toMillis(applicationTerminatedAt - processStartedAt)}ms；原生实际退出=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt) else -1L}ms；退出相对偏移=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - applicationTerminatedAt) else -1L}ms")
                 readerThread?.join(1000)
                 earlyResult.put("engine", actualVersion + "-tools-networkquality")
                     .put("engine_binary_sha256", binaryDigest)
@@ -604,6 +609,15 @@ class SingBoxCoreManager(
                     .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
                     .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                     .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                    .put("process_started_elapsed_origin", "ProcessBuilder.start_completed")
+                    .put("process_started_at_nano_time", processStartedAt)
+                    .put("download_phase_at_nano_time", downloadPhaseAt)
+                    .put("application_terminated_at_nano_time", applicationTerminatedAt)
+                    .put("native_process_exited_at_nano_time", if (nativeExitedAt > 0L) nativeExitedAt else JSONObject.NULL)
+                    .put("application_termination_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(applicationTerminatedAt - processStartedAt))
+                    .put("native_exit_elapsed_ms", if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt) else -1L)
+                    .put("native_exit_after_application_termination_ms", if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - applicationTerminatedAt) else -1L)
+                    .put("hard_timeout_scope", "process initialization + native fetch config + Idle Latency + download; excludes selector, DNS preflight, config preparation, result parsing")
                 return earlyResult
             }
 
@@ -611,6 +625,8 @@ class SingBoxCoreManager(
                 stopProcess(started)
                 throw IllegalStateException("sing-box Network Quality 进程未正常结束")
             }
+            val nativeExitedAt = System.nanoTime()
+            onProgress("Network Quality 原生进程实际退出=${TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt)}ms；downloadPhaseAt相对进程启动=${if (downloadPhaseAt > 0L) TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt - processStartedAt) else -1L}ms")
             readerThread?.join(1500)
             val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
@@ -639,6 +655,11 @@ class SingBoxCoreManager(
                 .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
                 .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                 .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                .put("process_started_at_nano_time", processStartedAt)
+                .put("download_phase_at_nano_time", downloadPhaseAt)
+                .put("native_process_exited_at_nano_time", nativeExitedAt)
+                .put("native_exit_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt))
+                .put("hard_timeout_scope", "process initialization + native fetch config + Idle Latency + download; excludes selector, DNS preflight, config preparation, result parsing")
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             readerThread?.join(500)
