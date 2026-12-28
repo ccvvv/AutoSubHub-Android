@@ -15,7 +15,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Apple CDN prefilter. Config discovery is independent from the 3-second throughput window. */
 internal object DownloadPrefilter {
@@ -177,7 +176,7 @@ internal object DownloadPrefilter {
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
             val code = connection.responseCode
-            if (code !in 200..299) throw HttpStatusException(code)
+            check(code in 200..299) { "Apple config HTTP $code" }
             val bytes = connection.inputStream.use { input ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
@@ -256,16 +255,12 @@ internal object DownloadPrefilter {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("Cache-Control", "no-cache")
             connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val deadlineDisconnectTriggered = AtomicBoolean(false)
             val deadlineTask = DEADLINE_EXECUTOR.schedule(
-                {
-                    deadlineDisconnectTriggered.set(true)
-                    connection.disconnect()
-                }, timeout.toLong(), TimeUnit.MILLISECONDS
+                { connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS
             )
             try {
                 val code = connection.responseCode
-                if (code !in 200..299) throw HttpStatusException(code)
+                check(code in 200..299) { "Apple download HTTP $code" }
                 val buffer = ByteArray(16 * 1024)
                 try {
                     connection.inputStream.use { input ->
@@ -282,12 +277,6 @@ internal object DownloadPrefilter {
                     if (received == 0L) throw readError
                 }
                 return received
-            } catch (failure: IOException) {
-                // The timer deliberately disconnects at the end of the measurement window.
-                // Preserve bytes already received; do not misclassify our own deadline as a
-                // remote Socket closed failure and trigger a misleading retry.
-                if (isWindowDeadlineDisconnect(deadlineDisconnectTriggered.get(), nowMs(), deadlineMs)) return received
-                throw failure
             } finally {
                 deadlineTask.cancel(false)
             }
