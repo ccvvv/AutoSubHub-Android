@@ -57,7 +57,7 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("socks_connect_request_write_ms", socksConnectRequestWriteMs)
         .put("socks_connect_response_header_ms", socksConnectResponseHeaderMs)
         .put("socks_connect_response_address_ms", socksConnectResponseAddressMs)
-        .put("socks_connect_response_status", socksConnectResponseStatus)
+        .put("socks_connect_response_status", socksConnectResponseStatus ?: JSONObject.NULL)
         .put("tls_handshake_ms", tlsHandshakeMs)
         .put("http_request_ms", httpRequestMs)
         .put("http_read_ms", httpReadMs)
