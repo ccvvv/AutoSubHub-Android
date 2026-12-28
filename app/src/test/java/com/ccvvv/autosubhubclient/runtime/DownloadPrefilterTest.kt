@@ -89,6 +89,22 @@ class DownloadPrefilterTest {
             assertEquals("speed at $rate Mbps", expected.avgSpeedMbps, actual.avgSpeedMbps, 0.0001)
         }
     }
+    @Test fun currentMeasureMatchesPreMergeReferenceWhenAChunkFailsAfterPartialProgress() {
+        fun execute(legacy: Boolean): DownloadPrefilter.Result {
+            var now = 0L; var calls = 0
+            val fetch: (Long, Long) -> Long = { _, bytes ->
+                calls++
+                if (calls == 1) { now += 1_500L; bytes } else throw SocketException("Socket closed")
+            }
+            return if (legacy) legacyReferenceMeasure(fetch) { now } else DownloadPrefilter.measure(fetch, { now })
+        }
+        val expected = execute(true); val actual = execute(false)
+        assertEquals(expected.status, actual.status)
+        assertEquals(expected.totalBytes, actual.totalBytes)
+        assertEquals(expected.elapsedMs, actual.elapsedMs)
+        assertEquals(expected.requestCount, actual.requestCount)
+        assertEquals(expected.error, actual.error)
+    }
     private fun runAtRate(mbps: Double): DownloadPrefilter.Result {
         var now = 0L
         return DownloadPrefilter.measure(
