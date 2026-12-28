@@ -1,0 +1,41 @@
+package com.ccvvv.autosubhubclient.runtime
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NetworkQualityPreflightStatusPolicyTest {
+    @Test fun preflightFailureIsFailedAndNeverReportedAsZeroSpeed() {
+        val result = JSONObject()
+            .put("status", "preflight_failed")
+            .put("dns_preflight_failure_stage", "SOCKS_CONNECT_RESPONSE_HEADER")
+            .put("dns_preflight_error", "SocketTimeoutException: timed out")
+            .put("dns_preflight_timings", JSONObject().put("total_preflight_ms", 900))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
+        assertTrue(reason.contains("未测量"))
+        assertTrue(!reason.contains("0.00 Mbps"))
+    }
+
+    @Test fun nativeStartFailureAndIncompleteMeasurementAreRejected() {
+        listOf("native_start_failed", "measurement_incomplete").forEach { status ->
+            val result = JSONObject().put("status", status)
+            assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+            assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("未测量"))
+        }
+    }
+
+    @Test fun measuredResultMustMeetFiveMbpsSteadyWindow() {
+        val base = JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 40)
+            .put("download_capacity_mean_bps", 9_000_000L)
+            .put("download_capacity_last_2s_bps", 4_999_999L)
+            .put("download_rpm", 0)
+            .put("skip_upload", true)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(base))
+        base.put("download_capacity_last_2s_bps", 5_000_000L)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(base))
+    }
+}
