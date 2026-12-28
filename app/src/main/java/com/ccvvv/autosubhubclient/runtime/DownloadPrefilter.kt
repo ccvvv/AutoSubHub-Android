@@ -37,7 +37,8 @@ internal object DownloadPrefilter {
         val error: String? = null,
         val errorType: String? = null,
         val incomplete: Boolean = false,
-        val unreachable: Boolean = false
+        val unreachable: Boolean = false,
+        val sameResponseStream: Boolean = false
     )
 
     data class Result(
@@ -136,7 +137,7 @@ internal object DownloadPrefilter {
                 val lastTwo = samples.takeLast(2)
                 val steady = lastTwo.sumOf { it.bytes } * 1000.0 /
                     lastTwo.sumOf { it.elapsedMs }.coerceAtLeast(1L)
-                if (steady >= MIN_SPEED_BYTES_PER_SEC) {
+                if (!incomplete && steady >= MIN_SPEED_BYTES_PER_SEC) {
                     passedEarly = true
                     break
                 }
@@ -242,15 +243,20 @@ internal object DownloadPrefilter {
         var warmupResult = WarmupResult()
         fun openSession(timeoutMs: Long): DownloadSession {
             val connection = URL(resolved).openConnection(proxy) as HttpURLConnection
-            val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
-            connection.connectTimeout = minOf(timeout, CONFIG_TIMEOUT_MS.toInt())
-            connection.readTimeout = timeout
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Cache-Control", "no-cache")
-            connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val code = connection.responseCode
-            check(code in 200..299) { "Apple download HTTP $code" }
-            return DownloadSession(connection, connection.inputStream, connection.url.toString())
+            try {
+                val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
+                connection.connectTimeout = minOf(timeout, CONFIG_TIMEOUT_MS.toInt())
+                connection.readTimeout = timeout
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("Cache-Control", "no-cache")
+                connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
+                val code = connection.responseCode
+                check(code in 200..299) { "Apple download HTTP $code" }
+                return DownloadSession(connection, connection.inputStream, connection.url.toString())
+            } catch (failure: Exception) {
+                connection.disconnect()
+                throw failure
+            }
         }
 
         val result = measure(
@@ -270,7 +276,7 @@ internal object DownloadPrefilter {
                         if (count > 0) received += count
                     }
                     active.connection.readTimeout = SAMPLE_INTERVAL_MS.toInt()
-                    warmupResult = WarmupResult(received, (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS))
+                    warmupResult = WarmupResult(received, (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS), sameResponseStream = true)
                 } catch (failure: Exception) {
                     session?.close()
                     session = null
