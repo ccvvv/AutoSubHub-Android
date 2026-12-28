@@ -540,6 +540,9 @@ internal object NetworkQualityDnsPreflight {
         phaseName: String,
         operation: () -> Unit
     ) {
+        val initialNow = System.nanoTime()
+        if (initialNow >= totalDeadline) throw SocketTimeoutException("total preflight deadline exceeded before $phaseName")
+        if (initialNow >= phaseDeadline) throw SocketTimeoutException("$phaseName phase deadline exceeded before worker start")
         val task = FutureTask<Unit> { operation(); Unit }
         val worker = Thread(task, "network-quality-preflight-$phaseName").apply {
             isDaemon = true
