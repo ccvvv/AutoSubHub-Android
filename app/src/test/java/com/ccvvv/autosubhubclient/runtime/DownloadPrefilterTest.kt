@@ -56,6 +56,23 @@ class DownloadPrefilterTest {
         assertEquals(2_500_000.0, result.steadySpeedBytesPerSec, 0.01)
     }
 
+    @Test fun interruptedResponseCannotPassEvenWhenTheLaterTailIsFast() {
+        var now = 0L
+        var sample = 0
+        val result = DownloadPrefilter.measure(
+            fetch = { _, _ ->
+                sample++
+                now += 1_000L
+                if (sample == 4) DownloadPrefilter.ChunkResult(
+                    4_000_000L, incomplete = true, error = "read interrupted", errorType = "IOException"
+                ) else DownloadPrefilter.ChunkResult(4_000_000L)
+            },
+            nowMs = { now }
+        )
+        assertEquals("prefilter_failed", result.status)
+        assertTrue(result.incomplete)
+    }
+
     @Test fun twoPointFiveMegabytesPerSecondRunsFullTenSecondsAndFails() {
         var now = 0L
         val result = DownloadPrefilter.measure(
