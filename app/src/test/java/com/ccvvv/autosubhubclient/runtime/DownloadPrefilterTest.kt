@@ -31,28 +31,64 @@ class DownloadPrefilterTest {
         }
     }
 
-    @Test fun socketClosedAfterFirstChunkIsReportedAsDownloadError() {
+    @Test fun socketClosedAfterACompletedChunkKeepsPartialWindowBytes() {
         var now = 0L
         var calls = 0
         val result = DownloadPrefilter.measure(
             fetch = { _, bytes ->
                 calls++
-                if (calls % 2 == 0) throw SocketException("Socket closed")
-                now += 1_500L
-                bytes
+                if (calls == 1) { now += 1_500L; bytes }
+                else throw SocketException("Socket closed")
             },
-            nowMs = { now },
-            sleep = { now += it }
+            nowMs = { now }
         )
         logResult("second chunk closed; calls=$calls", result)
-        assertEquals(4, calls)
-        assertEquals("prefilter_error", result.status)
-        assertEquals("download_failed", result.failureCategory)
+        assertEquals(2, calls)
+        assertEquals("prefilter_failed", result.status)
+        assertEquals(null, result.failureCategory)
         assertEquals(2, result.downloadStats.attempts)
-        assertEquals(1, result.downloadStats.retryFailed)
-        assertEquals(0L, result.totalBytes)
+        assertEquals(0, result.downloadStats.retryFailed)
+        assertEquals(5_000_000L, result.totalBytes)
+        assertTrue(result.error!!.contains("Socket closed"))
     }
 
+    private fun legacyReferenceMeasure(fetch: (Long, Long) -> Long, nowMs: () -> Long): DownloadPrefilter.Result {
+        val started = nowMs(); val deadline = started + DownloadPrefilter.WINDOW_MS
+        var total = 0L; var requestCount = 0; var error: String? = null
+        while (true) {
+            val remainingMs = (deadline - nowMs()).coerceAtLeast(0L); if (remainingMs <= 0L) break
+            val received = try { fetch(remainingMs, DownloadPrefilter.BYTE_LIMIT) }
+            catch (failure: Exception) { error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400); 0L }
+            requestCount++; if (received <= 0L) break; total += received
+            val elapsedSoFar = (nowMs() - started).coerceAtLeast(1L)
+            val speedSoFar = total * 8.0 / elapsedSoFar / 1000.0
+            if (total >= DownloadPrefilter.BYTE_LIMIT && elapsedSoFar >= DownloadPrefilter.MIN_EARLY_STOP_ELAPSED_MS && speedSoFar >= DownloadPrefilter.MIN_SPEED_MBPS) break
+        }
+        val elapsed = (nowMs() - started).coerceAtLeast(1L); val speed = total * 8.0 / elapsed / 1000.0
+        val status = when { total == 0L -> "prefilter_error"; speed >= DownloadPrefilter.MIN_SPEED_MBPS -> "prefilter_passed"; else -> "prefilter_failed" }
+        return DownloadPrefilter.Result(status, total, elapsed, speed, requestCount, error)
+    }
+
+    @Test fun currentMeasureMatchesPreMergeReferenceAtSpeedBoundaries() {
+        for (rate in listOf(20.0, 38.0, 40.0, 80.0)) {
+            fun execute(legacy: Boolean): DownloadPrefilter.Result {
+                var now = 0L
+                val fetch: (Long, Long) -> Long = { remainingMs, remainingBytes ->
+                    val maxBytes = (rate * 1_000_000.0 / 8.0 * remainingMs / 1000.0).toLong()
+                    val bytes = minOf(remainingBytes, maxBytes)
+                    val elapsed = if (bytes >= remainingBytes) kotlin.math.ceil(remainingBytes * 8.0 / rate / 1_000.0).toLong() else remainingMs
+                    now += elapsed.coerceAtLeast(1L); bytes
+                }
+                return if (legacy) legacyReferenceMeasure(fetch) { now } else DownloadPrefilter.measure(fetch, { now })
+            }
+            val expected = execute(true); val actual = execute(false)
+            assertEquals("status at $rate Mbps", expected.status, actual.status)
+            assertEquals("bytes at $rate Mbps", expected.totalBytes, actual.totalBytes)
+            assertEquals("elapsed at $rate Mbps", expected.elapsedMs, actual.elapsedMs)
+            assertEquals("requests at $rate Mbps", expected.requestCount, actual.requestCount)
+            assertEquals("speed at $rate Mbps", expected.avgSpeedMbps, actual.avgSpeedMbps, 0.0001)
+        }
+    }
     private fun runAtRate(mbps: Double): DownloadPrefilter.Result {
         var now = 0L
         return DownloadPrefilter.measure(
@@ -167,27 +203,21 @@ class DownloadPrefilterTest {
         assertTrue(DownloadPrefilter.isRetryable(DownloadPrefilter.HttpStatusException(503)))
     }
 
-    @Test fun downloadSocketClosedRetriesAndCanPass() {
-        var now = 0L
+    @Test fun downloadSocketClosedWithoutAnyBytesIsAnErrorAndIsNotRetried() {
         var calls = 0
         val result = DownloadPrefilter.measure(
-            fetch = { _, remainingBytes ->
-                calls++
-                if (calls == 1) throw SocketException("Socket closed")
-                now += 1_000L
-                remainingBytes
-            },
-            nowMs = { now },
-            sleep = { now += it }
+            fetch = { _, _ -> calls++; throw SocketException("Socket closed") },
+            nowMs = { 100L }
         )
-        logResult("socket_closed_then_pass", result)
-        assertEquals("prefilter_passed", result.status)
-        assertEquals(2, calls)
-        assertEquals(1, result.downloadStats.retrySucceeded)
+        logResult("socket_closed_without_bytes", result)
+        assertEquals("prefilter_error", result.status)
+        assertEquals("download_failed", result.failureCategory)
+        assertEquals(1, calls)
+        assertEquals(1, result.downloadStats.attempts)
         assertEquals(0, result.downloadStats.retryFailed)
     }
 
-    @Test fun retryStartsFreshThreeSecondWindowAndDiscardsFailedWindowBytes() {
+    @Test fun multipleChunksShareOneContinuousThreeSecondWindow() {
         var now = 0L
         var calls = 0
         val suppliedWindows = mutableListOf<Long>()
@@ -195,25 +225,19 @@ class DownloadPrefilterTest {
             fetch = { remainingMs, remainingBytes ->
                 calls++
                 suppliedWindows += remainingMs
-                if (calls == 1) {
-                    now += 1_200L
-                    throw SocketException("Socket closed after partial response")
-                }
-                now += 1_000L
-                remainingBytes
+                if (calls == 1) { now += 1_200L; remainingBytes }
+                else throw SocketException("Socket closed after next chunk")
             },
-            nowMs = { now },
-            sleep = { now += it }
+            nowMs = { now }
         )
-        logResult("retry_fresh_three_second_window", result)
-        println("PREFILTER_RETRY_WINDOWS suppliedMs=${suppliedWindows}")
-        assertEquals("prefilter_passed", result.status)
-        assertEquals(listOf(3_000L, 3_000L), suppliedWindows)
+        assertEquals(2, calls)
+        assertEquals(listOf(3_000L, 1_800L), suppliedWindows)
         assertEquals(5_000_000L, result.totalBytes)
-        assertEquals(1_000L, result.elapsedMs)
-        assertEquals(40.0, result.avgSpeedMbps, 0.01)
+        assertEquals(1_200L, result.elapsedMs)
+        assertEquals(33.333, result.avgSpeedMbps, 0.01)
+        assertEquals("prefilter_failed", result.status)
         assertEquals(2, result.downloadStats.attempts)
-        assertEquals(1, result.downloadStats.retrySucceeded)
+        assertEquals(0, result.downloadStats.retrySucceeded)
         assertEquals(0, result.downloadStats.retryFailed)
     }
 
@@ -239,18 +263,18 @@ class DownloadPrefilterTest {
         assertTrue(calls >= 2)
     }
 
-    @Test fun repeatedSocketClosedIsErrorNotLowSpeedRejection() {
+    @Test fun socketClosedBeforeAnyBytesIsAnErrorNotALowSpeedRejection() {
         var calls = 0
         val result = DownloadPrefilter.measure(
             fetch = { _, _ -> calls++; throw SocketException("Socket closed") },
-            nowMs = { 100L },
-            sleep = {}
+            nowMs = { 100L }
         )
-        logResult("repeated_socket_closed_is_error", result)
+        logResult("socket_closed_is_error", result)
         assertEquals("prefilter_error", result.status)
         assertEquals("download_failed", result.failureCategory)
-        assertEquals(2, calls)
-        assertEquals(1, result.downloadStats.retryFailed)
+        assertEquals(1, calls)
+        assertEquals(1, result.downloadStats.attempts)
+        assertEquals(0, result.downloadStats.retryFailed)
     }
 
     @Test fun fortyMbpsNodePassesAtFiveMegabytesAndOneSecond() {
