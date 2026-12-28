@@ -378,6 +378,7 @@ class SingBoxCoreManager(
                 rangePct: Double
             ): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
                 return attachDownloadMetrics(JSONObject()
                     .put("status", "measured").put("early_stop", true)
                     .put("early_stop_reason", reason).put("idle_latency_ms", idleLatencyMs)
@@ -396,6 +397,9 @@ class SingBoxCoreManager(
                     .put("download_stability_tolerance_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_stability_observation_ms", stableWindowSpan)
                     .put("download_stability_window_samples", stableWindowCount)
+                    .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
+                    .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
                     .put("download_stability_range_pct", rangePct)
                     .put("download_variation_pct", coefficientOfVariationPct(samples))
                     .put("download_variation_status", if (coefficientOfVariationPct(samples) > runtimeConfig.downloadStableThreshold) "high" else "normal")
@@ -494,7 +498,8 @@ class SingBoxCoreManager(
                                 stablePct <= runtimeConfig.downloadStableThreshold
                             val rangePct = if (sampleMean > 0.0) (stableWindow.maxOrNull()!! - stableWindow.minOrNull()!!) / sampleMean * 100.0 else 0.0
                             val stillRising = NetworkQualitySamplingPolicy.isStillRising(samples)
-                            if (runtimeConfig.skipUpload && samples.size == 6 && stableNow) {
+                            val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
+                            if (runtimeConfig.skipUpload && samples.size == 6 && stableNow && finalSteadyWindow.isComplete) {
                                 if (stillRising) {
                                     val recent3 = samples.takeLast(3).average()
                                     val previous3 = samples.takeLast(6).take(3).average()
@@ -508,10 +513,17 @@ class SingBoxCoreManager(
                                 }
                             }
                             if (runtimeConfig.skipUpload && samples.size >= NetworkQualitySamplingPolicy.MAX_SAMPLES) {
-                                onProgress("仅下载模式：达到 10/10 采样上限；停止继续采样，输出均值、峰值和最近2秒稳态均值")
-                                earlyResult = measuredDownloadResult(
-                                    "download_max_samples_reached", stablePct, stableWindowSpan, stableWindowCount, rangePct
-                                )
+                                val finalWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
+                                if (idleLatencyMs > 0L && lastDownloadRpm >= 0 && finalWindow.isComplete) {
+                                    onProgress("仅下载模式：达到 10/10 采样上限；最近2秒完整窗口=${finalWindow.sampleCount}个样本/${finalWindow.spanMs}ms")
+                                    earlyResult = measuredDownloadResult(
+                                        "download_max_samples_reached", stablePct, stableWindowSpan, stableWindowCount, rangePct
+                                    )
+                                } else {
+                                    onProgress("仅下载模式：达到 10/10 采样上限，但最近2秒窗口不完整或 Idle Latency/RPM 无效；按未完成处理")
+                                    earlyResult = partial("incomplete", "download_max_samples_without_complete_steady_window",
+                                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - processStartedAt))
+                                }
                                 break
                             }
                         }
@@ -536,8 +548,7 @@ class SingBoxCoreManager(
                         downloadPhaseAt > 0L &&
                             downloadElapsed >= runtimeConfig.downloadMaxRuntimeSeconds * 1000L -> {
                             val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
-                            if (idleLatencyMs > 0L && lastDownloadRpm >= 0 &&
-                                window.isComplete && window.meanBps >= runtimeConfig.downloadDiagnosticThresholdBps) {
+                            if (idleLatencyMs > 0L && lastDownloadRpm >= 0L && window.isComplete) {
                                 val windowSamples = samples.takeLast(window.sampleCount)
                                 val stablePct = coefficientOfVariationPct(windowSamples)
                                 val sampleMean = windowSamples.average()
