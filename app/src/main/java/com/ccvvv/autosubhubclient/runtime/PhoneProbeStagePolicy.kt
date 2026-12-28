@@ -121,7 +121,7 @@ object PhoneProbeStagePolicy {
         val downloadBps = result.optLong("download_capacity_bps", 0L)
         val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
         val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 60)
-        val idleTimeoutSeconds = result.optInt("idle_latency_timeout_seconds", 30)
+        val idleTimeoutSeconds = result.optInt("startup_timeout_seconds", result.optInt("idle_latency_timeout_seconds", 30))
         val downloadMaxRuntimeSeconds = result.optInt("download_max_runtime_seconds", 30)
         val noDownloadSeconds = result.optInt("no_download_seconds", 3)
         val validSpeedBps = result.optLong("download_minimum_valid_speed_bps", 100_000L)
