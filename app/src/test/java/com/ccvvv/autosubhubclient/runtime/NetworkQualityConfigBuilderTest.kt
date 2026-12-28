@@ -73,6 +73,7 @@ class NetworkQualityConfigBuilderTest {
         assertEquals("223.5.5.5:443", diagnostics.getString("native_dns_direct_server"))
         assertEquals("network-quality-direct-doh", diagnostics.getString("native_dns_final"))
         assertEquals("node-target", diagnostics.getString("native_route_final_outbound"))
+        assertEquals("aaplimg.com", diagnostics.getJSONArray("native_dns_cname_direct_suffixes").getString(0))
         assertTrue(diagnostics.getString("diagnostic_scope").contains("runtime outbound binding not proven"))
     }
 
