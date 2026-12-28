@@ -190,7 +190,7 @@ internal object NetworkQualityDnsPreflight {
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
             val exchange = try {
-                establishSocks5Tunnel(raw, deadline) { phase, duration, reply ->
+                establishSocks5Tunnel(raw, deadline) { phase, phaseStarted, duration, reply ->
                     when (phase) {
                         "negotiation" -> t.socksNegotiation += duration
                         "connect_write" -> t.connectWrite += duration
@@ -200,11 +200,13 @@ internal object NetworkQualityDnsPreflight {
                         }
                         "connect_address" -> t.connectAddress += duration
                     }
-                    t.record("socks5_$phase", System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(duration), overallStarted)
+                    t.record("socks5_$phase", phaseStarted, overallStarted)
                 }
             } catch (e: Socks5ConnectFailure) {
+                t.connectStatus = e.responseStatus
                 throw StageFailure(e.failureStage, e)
             }
+            t.connectStatus = exchange.responseStatus
             t.tcp += exchange.connectElapsedMs
             t.record("tcp_connect", System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(exchange.connectElapsedMs), overallStarted)
 
@@ -274,7 +276,7 @@ internal object NetworkQualityDnsPreflight {
     internal fun establishSocks5Tunnel(
         socket: Socket,
         totalDeadline: Long,
-        onTiming: (phase: String, durationMs: Long, responseStatus: Int?) -> Unit = { _, _, _ -> }
+        onTiming: (phase: String, phaseStartedNanos: Long, durationMs: Long, responseStatus: Int?) -> Unit = { _, _, _, _ -> }
     ): Socks5ConnectExchange {
         val negotiationStart = System.nanoTime()
         val negotiationDeadline = minOf(totalDeadline,
@@ -291,7 +293,7 @@ internal object NetworkQualityDnsPreflight {
         } catch (e: Exception) {
             throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, null, e)
         } finally {
-            onTiming("negotiation", elapsedMs(negotiationStart), null)
+            onTiming("negotiation", negotiationStart, elapsedMs(negotiationStart), null)
         }
 
         val connectStart = System.nanoTime()
@@ -308,7 +310,7 @@ internal object NetworkQualityDnsPreflight {
             } catch (e: Exception) {
                 throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, null, e)
             } finally {
-                onTiming("connect_write", elapsedMs(writeStart), null)
+                onTiming("connect_write", writeStart, elapsedMs(writeStart), null)
             }
 
             val headerStart = System.nanoTime()
@@ -317,7 +319,7 @@ internal object NetworkQualityDnsPreflight {
             } catch (e: Exception) {
                 throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, null, e)
             } finally {
-                onTiming("connect_header", elapsedMs(headerStart), responseStatus)
+                onTiming("connect_header", headerStart, elapsedMs(headerStart), responseStatus)
             }
             val version = header[0].toInt() and 0xff
             responseStatus = header[1].toInt() and 0xff
@@ -346,7 +348,7 @@ internal object NetworkQualityDnsPreflight {
                 throw Socks5ConnectFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS,
                     responseStatus, e)
             } finally {
-                onTiming("connect_address", elapsedMs(addressStart), responseStatus)
+                onTiming("connect_address", addressStart, elapsedMs(addressStart), responseStatus)
             }
             return Socks5ConnectExchange(elapsedMs(connectStart), responseStatus)
         } catch (e: Socks5ConnectFailure) {
