@@ -272,10 +272,12 @@ class PhoneProbeStagePolicyTest {
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
     }
 
-    @Test fun streamingWorkersNeverExceedTwenty() {
-        assertEquals(20, PhoneProbeStagePolicy.streamingWorkers(200, 80))
+    @Test fun lightweightStagesSupportFortyWorkersWithoutChangingPrefilterConcurrency() {
+        assertEquals(40, PhoneProbeStagePolicy.LIGHTWEIGHT_STAGE_WORKERS)
+        assertEquals(40, PhoneProbeStagePolicy.streamingWorkers(200, 80))
         assertEquals(7, PhoneProbeStagePolicy.streamingWorkers(7, 80))
-        assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(30, 3))
-        assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(30, 0))
+        assertEquals(3, PhoneProbeStagePolicy.streamingWorkers(40, 3))
+        assertEquals(0, PhoneProbeStagePolicy.streamingWorkers(40, 0))
+        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
     }
 }
