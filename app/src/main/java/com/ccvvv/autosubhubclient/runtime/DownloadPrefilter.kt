@@ -320,7 +320,7 @@ internal object DownloadPrefilter {
                     val failed = session
                     session = null
                     failed?.close()
-                    ChunkResult(0L, incomplete = true, error = errorText(failure),
+                    ChunkResult(received, incomplete = true, error = errorText(failure),
                         errorType = failure.javaClass.simpleName)
                 }
             },
