@@ -25,8 +25,14 @@ internal object NetworkQualitySamplingPolicy {
     }
 
     /**
-     * A complete trailing window requires at least three samples spanning
-     * the entire requested duration; a short tail is not treated as steady.
+     * A complete trailing observation requires at least three samples spanning
+     * at least the requested duration. Build the suffix backwards from the
+     * newest sample until both conditions are met.
+     *
+     * Do not restrict selection to timestamps inside exactly the last 2,000 ms:
+     * that would make "at least 3 samples spanning at least 2,000 ms" effectively
+     * require timestamps to land on the exact boundary, which is not reliable
+     * with native output scheduling and sample-acceptance jitter.
      */
     fun lastWindowMetrics(
         samplesBps: List<Double>,
@@ -40,15 +46,23 @@ internal object NetworkQualitySamplingPolicy {
         require(sampleTimesNanos.zipWithNext().all { (a, b) -> b >= a }) {
             "Network Quality sample timestamps must be monotonic"
         }
-        val lastAt = sampleTimesNanos.lastOrNull()
-            ?: return SteadyWindowMetrics(0L, 0, 0L, windowMs)
-        val cutoffNanos = lastAt - windowMs * 1_000_000L
-        val selected = samplesBps.indices.filter { sampleTimesNanos[it] >= cutoffNanos }
-        val values = selected.map { samplesBps[it] }
+        val lastIndex = sampleTimesNanos.lastIndex
+        if (lastIndex < 0) return SteadyWindowMetrics(0L, 0, 0L, windowMs)
+
+        var firstIndex = lastIndex
+        while (firstIndex > 0) {
+            val count = lastIndex - firstIndex + 1
+            val spanMs = (sampleTimesNanos[lastIndex] - sampleTimesNanos[firstIndex]) / 1_000_000L
+            if (count >= 3 && spanMs >= windowMs) break
+            firstIndex--
+        }
+
+        val selected = (firstIndex..lastIndex).toList()
         val spanMs = if (selected.size >= 2) {
-            (sampleTimesNanos[selected.last()] - sampleTimesNanos[selected.first()]) / 1_000_000L
+            (sampleTimesNanos[lastIndex] - sampleTimesNanos[firstIndex]) / 1_000_000L
         } else 0L
-        val mean = values.average().takeIf { it.isFinite() }?.roundToLong()?.coerceAtLeast(0L) ?: 0L
+        val mean = selected.map { samplesBps[it] }.average()
+            .takeIf { it.isFinite() }?.roundToLong()?.coerceAtLeast(0L) ?: 0L
         return SteadyWindowMetrics(mean, selected.size, spanMs, windowMs)
     }
 
