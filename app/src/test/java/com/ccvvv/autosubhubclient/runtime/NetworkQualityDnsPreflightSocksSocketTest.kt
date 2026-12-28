@@ -188,6 +188,26 @@ class NetworkQualityDnsPreflightSocksSocketTest {
         }
     }
 
+    @Test fun futureTaskCancellationClosesSocketAndConfirmsWorkerExit() {
+        ServerSocket(0).use { listener ->
+            val serverThread = Thread {
+                listener.accept().use { Thread.sleep(550) }
+            }.apply { isDaemon = true; start() }
+            Socket("127.0.0.1", listener.localPort).use { socket ->
+                try {
+                    NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
+                        socket, deadline(120), deadline(120), "blocked socket read"
+                    ) { socket.getInputStream().read() }
+                    throw AssertionError("blocked socket read unexpectedly succeeded")
+                } catch (expected: SocketTimeoutException) {
+                    assertTrue(expected.message.orEmpty().contains("helper thread exited"))
+                }
+            }
+            serverThread.join(1200)
+            assertTrue("cancellation test server did not exit", !serverThread.isAlive)
+        }
+    }
+
     private fun httpDnsJson(json: String): JSONObject {
         val body = json.toByteArray(Charsets.UTF_8)
         val response = "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray() + body
