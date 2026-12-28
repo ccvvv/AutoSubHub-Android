@@ -25,7 +25,7 @@ object PhoneProbeStagePolicy {
                 (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
-    /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
+    /** Uses the prefilter's own final two-second stable Mbps measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
         var belowOne = 0; var oneToThree = 0; var threeToFive = 0
         var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
@@ -34,7 +34,7 @@ object PhoneProbeStagePolicy {
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
             val status = detail.optString("status")
             val bytes = detail.optLong("total_bytes", 0L)
-            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
+            val speed = detail.optDouble("steady_speed_mbps", detail.optDouble("avg_speed_mbps", Double.NaN))
             if (status == "prefilter_error" && bytes == 0L) {
                 noDataErrors++
                 otherFailures++
@@ -220,7 +220,7 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(10, eligibleNodes)
+        return minOf(4, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
