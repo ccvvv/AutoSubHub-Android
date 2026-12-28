@@ -72,7 +72,7 @@ class NetworkQualityDnsPreflightHttpSocketTest {
 
     @Test fun expectedDnsMessageContentTypeIsEnforced() {
         val body = byteArrayOf(0, 1, 2, 3)
-        val response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/dns-message; charset=binary\\r\\nContent-Length: 4\\r\\n\\r\\n".toByteArray() + body
+        val response = "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message; charset=binary\r\nContent-Length: 4\r\n\r\n".toByteArray() + body
         withServer(
             response = { it.getOutputStream().apply { write(response); flush() } },
             client = { socket ->
@@ -86,7 +86,7 @@ class NetworkQualityDnsPreflightHttpSocketTest {
 
     @Test fun unexpectedDnsMessageContentTypeIsRejected() {
         val body = "{}".toByteArray()
-        val response = "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: 2\\r\\n\\r\\n".toByteArray() + body
+        val response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n".toByteArray() + body
         withServer(
             response = { it.getOutputStream().apply { write(response); flush() } },
             client = { socket ->
