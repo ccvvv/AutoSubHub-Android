@@ -100,7 +100,7 @@ class NetworkQualityDnsPreflightHttpSocketTest {
     }
 
     @Test fun contentLengthBodyReadHonorsAbsoluteDeadline() {
-        val response = "HTTP/1.1 200 OK\\r\\nContent-Length: 10\\r\\n\\r\\nabc"
+        val response = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
         withServer(
             response = { socket ->
                 socket.getOutputStream().apply { write(response.toByteArray()); flush() }
@@ -119,7 +119,7 @@ class NetworkQualityDnsPreflightHttpSocketTest {
 
     @Test fun eofDelimitedBodyIsUsedOnlyWithoutFramingHeaders() {
         val body = "{\\\"Status\\\":0,\\\"Answer\\\":[]}"
-        val response = "HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n$body"
+        val response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$body"
         withServer(
             response = { it.getOutputStream().apply { write(response.toByteArray()); flush() } },
             client = { socket ->
@@ -131,8 +131,8 @@ class NetworkQualityDnsPreflightHttpSocketTest {
 
     @Test fun malformedChunkTerminatorFails() {
         val body = "{\\\"Status\\\":0}"
-        val response = "HTTP/1.1 200 OK\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n" +
-            body.toByteArray().size.toString(16) + "\\r\\n${body}XX0\\r\\n\\r\\n"
+        val response = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+            body.toByteArray().size.toString(16) + "\r\n${body}XX0\r\n\r\n"
         withServer(
             response = { it.getOutputStream().apply { write(response.toByteArray()); flush() } },
             client = { socket ->
