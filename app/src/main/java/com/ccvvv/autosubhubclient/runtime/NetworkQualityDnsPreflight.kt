@@ -327,7 +327,7 @@ internal object NetworkQualityDnsPreflight {
                 throw IOException("SOCKS5 proxy rejected no-auth negotiation; version=${greeting[0].toInt() and 0xff}, method=${greeting[1].toInt() and 0xff}")
             }
         } catch (e: Exception) {
-            throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e), null, e)
+            throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e), null, cause = e)
         } finally {
             onTiming("negotiation", negotiationStart, elapsedMs(negotiationStart), null)
         }
