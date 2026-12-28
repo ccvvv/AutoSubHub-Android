@@ -34,6 +34,11 @@ data class NetworkQualityRuntimeConfig(
     val downloadDiagnosticThresholdBps: Long = 5_000_000L
 )
 
+internal class NetworkQualityExecutionException(
+    val nativeProcessStarted: Boolean,
+    cause: Exception
+) : java.io.IOException(cause.message ?: "Network Quality execution failed", cause)
+
 class SingBoxCoreManager(
     context: Context,
     sessionId: String = UUID.randomUUID().toString()
@@ -274,6 +279,7 @@ class SingBoxCoreManager(
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
             val processStartedAt = System.nanoTime()
+            onProgress("Network Quality 60s 总硬超时计时起点=原生进程启动后；覆盖进程初始化、原生 fetch config、Idle Latency、下载阶段；不包含节点选择、DNS 预检、配置准备和结果解析")
             val lines = java.util.concurrent.LinkedBlockingQueue<String>()
             val captured = java.util.Collections.synchronizedList(mutableListOf<String>())
             val readerFinished = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -298,7 +304,15 @@ class SingBoxCoreManager(
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
                 return result
+                    .put("download_steady_window_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_steady_window_observation_ms", finalSteadyWindow.spanMs)
+                    .put("download_steady_window_minimum_ms", finalSteadyWindow.windowMs)
+                    // Retain legacy receipt keys for compatibility; values describe the minimum-duration suffix.
+                    .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
+                    .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
                     .put("download_capacity_mean_bps", metrics.meanBps)
                     .put("download_capacity_mean", if (metrics.meanBps > 0L) formatProgressBitrate(metrics.meanBps) else "not_measured")
                     .put("download_capacity_peak_bps", metrics.peakBps)
@@ -372,6 +386,7 @@ class SingBoxCoreManager(
                 rangePct: Double
             ): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
                 return attachDownloadMetrics(JSONObject()
                     .put("status", "measured").put("early_stop", true)
                     .put("early_stop_reason", reason).put("idle_latency_ms", idleLatencyMs)
@@ -390,6 +405,12 @@ class SingBoxCoreManager(
                     .put("download_stability_tolerance_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_stability_observation_ms", stableWindowSpan)
                     .put("download_stability_window_samples", stableWindowCount)
+                    .put("download_steady_window_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_steady_window_observation_ms", finalSteadyWindow.spanMs)
+                    .put("download_steady_window_minimum_ms", finalSteadyWindow.windowMs)
+                    .put("download_last_2s_sample_count", finalSteadyWindow.sampleCount)
+                    .put("download_last_2s_sample_span_ms", finalSteadyWindow.spanMs)
+                    .put("download_last_2s_window_ms", finalSteadyWindow.windowMs)
                     .put("download_stability_range_pct", rangePct)
                     .put("download_variation_pct", coefficientOfVariationPct(samples))
                     .put("download_variation_status", if (coefficientOfVariationPct(samples) > runtimeConfig.downloadStableThreshold) "high" else "normal")
@@ -426,6 +447,7 @@ class SingBoxCoreManager(
                             phase = "下载阶段"
                             if (downloadPhaseAt == 0L) {
                                 downloadPhaseAt = System.nanoTime()
+                                onProgress("Network Quality downloadPhaseAt=${TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt)}ms（相对单调时钟 epoch）；相对进程启动=${TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt - processStartedAt)}ms")
                                 downloadConfirmation = NetworkQualityDownloadConfirmation(
                                     phaseStartedAtMs = TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt),
                                     minimumSpeedBps = runtimeConfig.downloadMinimumValidSpeedBps.toDouble(),
@@ -487,7 +509,8 @@ class SingBoxCoreManager(
                                 stablePct <= runtimeConfig.downloadStableThreshold
                             val rangePct = if (sampleMean > 0.0) (stableWindow.maxOrNull()!! - stableWindow.minOrNull()!!) / sampleMean * 100.0 else 0.0
                             val stillRising = NetworkQualitySamplingPolicy.isStillRising(samples)
-                            if (runtimeConfig.skipUpload && samples.size == 6 && stableNow) {
+                            val finalSteadyWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
+                            if (runtimeConfig.skipUpload && samples.size == 6 && stableNow && finalSteadyWindow.isComplete) {
                                 if (stillRising) {
                                     val recent3 = samples.takeLast(3).average()
                                     val previous3 = samples.takeLast(6).take(3).average()
@@ -501,10 +524,17 @@ class SingBoxCoreManager(
                                 }
                             }
                             if (runtimeConfig.skipUpload && samples.size >= NetworkQualitySamplingPolicy.MAX_SAMPLES) {
-                                onProgress("仅下载模式：达到 10/10 采样上限；停止继续采样，输出均值、峰值和最近2秒稳态均值")
-                                earlyResult = measuredDownloadResult(
-                                    "download_max_samples_reached", stablePct, stableWindowSpan, stableWindowCount, rangePct
-                                )
+                                val finalWindow = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
+                                if (idleLatencyMs > 0L && lastDownloadRpm >= 0 && finalWindow.isComplete) {
+                                    onProgress("仅下载模式：达到 10/10 采样上限；最近2秒完整窗口=${finalWindow.sampleCount}个样本/${finalWindow.spanMs}ms")
+                                    earlyResult = measuredDownloadResult(
+                                        "download_max_samples_reached", stablePct, stableWindowSpan, stableWindowCount, rangePct
+                                    )
+                                } else {
+                                    onProgress("仅下载模式：达到 10/10 采样上限，但最近2秒窗口不完整或 Idle Latency/RPM 无效；按未完成处理")
+                                    earlyResult = partial("incomplete", "download_max_samples_without_complete_steady_window",
+                                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - processStartedAt))
+                                }
                                 break
                             }
                         }
@@ -529,15 +559,14 @@ class SingBoxCoreManager(
                         downloadPhaseAt > 0L &&
                             downloadElapsed >= runtimeConfig.downloadMaxRuntimeSeconds * 1000L -> {
                             val window = NetworkQualitySamplingPolicy.lastWindowMetrics(samples, sampleTimes)
-                            if (idleLatencyMs > 0L && lastDownloadRpm >= 0 &&
-                                window.isComplete && window.meanBps >= runtimeConfig.downloadDiagnosticThresholdBps) {
+                            if (idleLatencyMs > 0L && lastDownloadRpm >= 0L && window.isComplete) {
                                 val windowSamples = samples.takeLast(window.sampleCount)
                                 val stablePct = coefficientOfVariationPct(windowSamples)
                                 val sampleMean = windowSamples.average()
                                 val rangePct = if (sampleMean > 0.0) {
                                     (windowSamples.maxOrNull()!! - windowSamples.minOrNull()!!) / sampleMean * 100.0
                                 } else 0.0
-                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算；最近2秒完整窗口${window.sampleCount}个采样、稳态${String.format(java.util.Locale.US, "%.2f", window.meanBps / 1_000_000.0)} Mbps，作为正常测量结果")
+                                onProgress("下载阶段达到${runtimeConfig.downloadMaxRuntimeSeconds}s预算；最近至少2秒完整观测窗口${window.sampleCount}个采样、稳态${String.format(java.util.Locale.US, "%.2f", window.meanBps / 1_000_000.0)} Mbps，作为正常测量结果")
                                 earlyResult = measuredDownloadResult(
                                     "download_window_complete_at_deadline",
                                     stablePct,
@@ -584,7 +613,12 @@ class SingBoxCoreManager(
             }
 
             if (earlyResult != null) {
+                val applicationTerminatedAt = System.nanoTime()
                 if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
+                if (started.isAlive) stopProcess(started)
+                check(!started.isAlive) { "Network Quality 原生进程终止后仍存活" }
+                val nativeExitedAt = System.nanoTime()
+                onProgress("Network Quality 终止时序：应用层终止=${TimeUnit.NANOSECONDS.toMillis(applicationTerminatedAt - processStartedAt)}ms；原生实际退出=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt) else -1L}ms；退出相对偏移=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - applicationTerminatedAt) else -1L}ms")
                 readerThread?.join(1000)
                 earlyResult.put("engine", actualVersion + "-tools-networkquality")
                     .put("engine_binary_sha256", binaryDigest)
@@ -604,6 +638,15 @@ class SingBoxCoreManager(
                     .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
                     .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                     .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                    .put("process_started_elapsed_origin", "ProcessBuilder.start_completed")
+                    .put("process_started_at_nano_time", processStartedAt)
+                    .put("download_phase_at_nano_time", downloadPhaseAt)
+                    .put("application_terminated_at_nano_time", applicationTerminatedAt)
+                    .put("native_process_exited_at_nano_time", if (nativeExitedAt > 0L) nativeExitedAt else JSONObject.NULL)
+                    .put("application_termination_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(applicationTerminatedAt - processStartedAt))
+                    .put("native_exit_elapsed_ms", if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt) else -1L)
+                    .put("native_exit_after_application_termination_ms", if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - applicationTerminatedAt) else -1L)
+                    .put("hard_timeout_scope", "process initialization + native fetch config + Idle Latency + download; excludes selector, DNS preflight, config preparation, result parsing")
                 return earlyResult
             }
 
@@ -611,6 +654,8 @@ class SingBoxCoreManager(
                 stopProcess(started)
                 throw IllegalStateException("sing-box Network Quality 进程未正常结束")
             }
+            val nativeExitedAt = System.nanoTime()
+            onProgress("Network Quality 原生进程实际退出=${TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt)}ms；downloadPhaseAt相对进程启动=${if (downloadPhaseAt > 0L) TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt - processStartedAt) else -1L}ms")
             readerThread?.join(1500)
             val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
@@ -639,6 +684,13 @@ class SingBoxCoreManager(
                 .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
                 .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                 .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                .put("process_started_at_nano_time", processStartedAt)
+                .put("download_phase_at_nano_time", downloadPhaseAt)
+                .put("native_process_exited_at_nano_time", nativeExitedAt)
+                .put("native_exit_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt))
+                .put("hard_timeout_scope", "process initialization + native fetch config + Idle Latency + download; excludes selector, DNS preflight, config preparation, result parsing")
+        } catch (error: Exception) {
+            throw NetworkQualityExecutionException(qualityProcess != null, error)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             readerThread?.join(500)
