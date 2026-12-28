@@ -396,7 +396,7 @@ internal object NetworkQualityDnsPreflight {
         runSocketOperationWithDeadline(socket, operationDeadline, operationDeadline, phaseName, operation)
     }
 
-    private fun runSocketOperationWithDeadline(
+    internal fun runSocketOperationWithDeadline(
         socket: Socket,
         phaseDeadline: Long,
         totalDeadline: Long,
