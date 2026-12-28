@@ -108,8 +108,7 @@ internal object DownloadPrefilter {
     /** Legacy contract: one continuous three-second window; partial bytes remain usable. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
-        nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
-        sleep: (Long) -> Unit = { Thread.sleep(it) }
+        nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     ): Result {
         val started = nowMs()
         val deadline = started + WINDOW_MS
@@ -156,16 +155,11 @@ internal object DownloadPrefilter {
         )
     }
 
-    /** Resolve Apple's per-session URL through this node's outbound, with one transient-error retry. */
-    fun resolveDownloadUrl(
-        proxy: Proxy,
-        connectTimeoutMs: Long = WINDOW_MS,
-        readTimeoutMs: Long = connectTimeoutMs
-    ): String = resolveDownloadUrlOnce(
-        proxy,
-        connectTimeoutMs.coerceIn(1L, WINDOW_MS),
-        readTimeoutMs.coerceIn(1L, WINDOW_MS)
-    )
+    /** Resolve Apple's per-session large-download URL through this node's own outbound. */
+    fun resolveDownloadUrl(proxy: Proxy, timeoutMs: Long): String {
+        val timeout = timeoutMs.coerceIn(1L, WINDOW_MS)
+        return resolveDownloadUrlOnce(proxy, timeout, timeout)
+    }
 
     private fun resolveDownloadUrlOnce(proxy: Proxy, connectTimeoutMs: Long, readTimeoutMs: Long): String {
         val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
@@ -206,7 +200,7 @@ internal object DownloadPrefilter {
         val target = try {
             // Preserve the pre-#138 contract: config discovery has its own bounded
             // timeout, but does not retry or consume the download measurement window.
-            resolveDownloadUrl(proxy, WINDOW_MS, WINDOW_MS)
+            resolveDownloadUrl(proxy, WINDOW_MS)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             if (failure is InterruptedException) {
