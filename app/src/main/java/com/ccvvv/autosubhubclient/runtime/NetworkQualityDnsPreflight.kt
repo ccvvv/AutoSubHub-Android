@@ -221,7 +221,7 @@ internal object NetworkQualityDnsPreflight {
                 try {
                     runSocketOperationWithDeadline(raw, connectDeadline, deadline,
                         "SOCKS CONNECT request write") {
-                        raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187))
+                        raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187.toByte()))
                         raw.getOutputStream().flush()
                     }
                 } catch (e: Exception) {
