@@ -1034,7 +1034,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
                             meanDownloadBps in 1 until 3_000_000L
                         val highVariation = probeResult.optString("download_variation_status") == "high"
-                        val highLatencyOrLowResponse = probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
+                        val highLatencyOrLowResponse = (!probeResult.optBoolean("idle_latency_skipped", false) &&
+                            probeResult.optLong("idle_latency_ms", 0L) > 1500L) ||
                             probeResult.optInt("download_rpm", -1) == 0
                         val verdictTags = buildList {
                             if (meanLowSpeedPass) add("低速通过")
@@ -1062,7 +1063,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         onProgress(
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
-                                "空闲延迟：${probeResult.optLong("idle_latency_ms", 0L)} ms\n" +
+                                "空闲延迟：${if (probeResult.optBoolean("idle_latency_skipped", false)) "已跳过" else "${probeResult.optLong("idle_latency_ms", 0L)} ms"}\n" +
                                 "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
