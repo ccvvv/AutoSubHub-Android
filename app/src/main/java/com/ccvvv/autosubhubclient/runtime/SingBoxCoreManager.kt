@@ -34,6 +34,11 @@ data class NetworkQualityRuntimeConfig(
     val downloadDiagnosticThresholdBps: Long = 5_000_000L
 )
 
+internal class NetworkQualityExecutionException(
+    val nativeProcessStarted: Boolean,
+    cause: Exception
+) : java.io.IOException(cause.message ?: "Network Quality execution failed", cause)
+
 class SingBoxCoreManager(
     context: Context,
     sessionId: String = UUID.randomUUID().toString()
@@ -662,6 +667,8 @@ class SingBoxCoreManager(
                 .put("native_process_exited_at_nano_time", nativeExitedAt)
                 .put("native_exit_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt))
                 .put("hard_timeout_scope", "process initialization + native fetch config + Idle Latency + download; excludes selector, DNS preflight, config preparation, result parsing")
+        } catch (error: Exception) {
+            throw NetworkQualityExecutionException(qualityProcess != null, error)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             readerThread?.join(500)
