@@ -195,6 +195,20 @@ class NetworkQualityDnsPreflightSocksSocketTest {
         }
     }
 
+    @Test fun expiredTotalDeadlineDoesNotStartHelperWorker() {
+        val started = AtomicInteger(0)
+        val expired = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1)
+        try {
+            NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
+                Socket(), expired, expired, "already expired"
+            ) { started.incrementAndGet() }
+            throw AssertionError("expired deadline unexpectedly started")
+        } catch (expected: SocketTimeoutException) {
+            assertTrue(expected.message.orEmpty().contains("total preflight deadline"))
+        }
+        assertEquals(0, started.get())
+    }
+
     @Test fun futureTaskCancellationClosesSocketAndConfirmsWorkerExit() {
         ServerSocket(0).use { listener ->
             val serverThread = Thread {
