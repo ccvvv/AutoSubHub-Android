@@ -43,12 +43,9 @@ class NetworkQualityDnsPreflightHttpSocketTest {
     }
 
     @Test fun chunkedResponseConsumesTerminalChunkAndTrailers() {
+        val body = "{\"Status\":0,\"Answer\":[]}"
         val response = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
-            "7\r\n{\"Status\r\n" +
-            "7\r\n\":0,\"An\r\n" +
-            "6\r\nswer\":\r\n" +
-            "2\r\n[]\r\n" +
-            "0\r\nX-Test: done\r\n\r\n"
+            body.toByteArray(Charsets.UTF_8).size.toString(16) + "\r\n$body\r\n0\r\nX-Test: done\r\n\r\n"
         withServer(
             response = { it.getOutputStream().apply { write(response.toByteArray()); flush() } },
             client = { socket ->
