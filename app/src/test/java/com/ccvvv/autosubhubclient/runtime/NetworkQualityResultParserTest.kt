@@ -31,6 +31,14 @@ class NetworkQualityResultParserTest {
         assertEquals("Low", result.getString("upload_rpm_accuracy"))
     }
 
+    @Test fun parsesExplicitlySkippedIdleLatencyWithoutInventingZeroMsMeasurement() {
+        val skipped = output.replace("Idle Latency:            24 ms", "Idle Latency:            skipped")
+        val result = parse(skipped)
+        assertEquals(0L, result.getLong("idle_latency_ms"))
+        assertTrue(result.getBoolean("idle_latency_skipped"))
+        assertEquals(18_400_000L, result.getLong("download_capacity_bps"))
+    }
+
     @Test fun rejectsMissingMetricsInsteadOfPassingAnIncompleteTest() {
         val error = runCatching {
             parse("Idle Latency: 24 ms")
