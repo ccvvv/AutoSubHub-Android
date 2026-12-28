@@ -21,7 +21,6 @@ internal object DownloadPrefilter {
     const val WARMUP_ENABLED = true
     const val WARMUP_TIMEOUT_MS = 2_000L
     const val WARMUP_BYTES = 524_288L
-    const val BYTE_LIMIT = Long.MAX_VALUE // No fixed byte cap; the 10-second deadline is authoritative.
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class ChunkResult(
