@@ -258,8 +258,13 @@ internal object NetworkQualityDnsPreflight {
         return minOf(remaining, phaseBudgetMs).coerceAtLeast(1)
     }
 
-    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception) =
-        StageFailure(stage, error)
+    private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception): StageFailure {
+        val resolvedStage = if (error is SocketTimeoutException &&
+            error.message.orEmpty().contains("total preflight deadline", ignoreCase = true)) {
+            NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
+        } else stage
+        return StageFailure(resolvedStage, error)
+    }
 
     private class StageFailure(val stage: NetworkQualityDnsFailureStage, cause: Exception) : IOException(cause)
 
