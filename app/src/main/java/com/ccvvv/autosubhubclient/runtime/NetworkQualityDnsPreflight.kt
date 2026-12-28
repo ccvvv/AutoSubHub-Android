@@ -281,7 +281,7 @@ internal object NetworkQualityDnsPreflight {
             if (end > packet.size) throw DnsAnswerException("Truncated DNS RDATA")
             if (clazz == 1) when (type) {
                 1 -> if (length == 4) addresses.add((0 until 4).joinToString(".") { (packet[data + it].toInt() and 255).toString() })
-                28 -> if (length == 16) addresses.add(java.net.InetAddress.getByAddress(packet.copyOfRange(data, end)).hostAddress)
+                28 -> if (length == 16) addresses.add(java.net.InetAddress.getByAddress(packet.copyOfRange(data, end)).hostAddress ?: throw DnsAnswerException("Invalid AAAA address"))
                 5 -> {
                     val (target, consumed) = decodeName(data)
                     if (consumed > end) throw DnsAnswerException("CNAME exceeds RDATA length")
