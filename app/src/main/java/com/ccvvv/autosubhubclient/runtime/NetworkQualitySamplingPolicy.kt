@@ -14,6 +14,44 @@ internal object NetworkQualitySamplingPolicy {
         val last2sAverageBps: Long
     )
 
+    data class SteadyWindowMetrics(
+        val meanBps: Long,
+        val sampleCount: Int,
+        val spanMs: Long,
+        val windowMs: Long
+    ) {
+        val isComplete: Boolean
+            get() = sampleCount >= 3 && spanMs >= windowMs
+    }
+
+    /**
+     * A complete trailing window requires at least three samples spanning
+     * the entire requested duration; a short tail is not treated as steady.
+     */
+    fun lastWindowMetrics(
+        samplesBps: List<Double>,
+        sampleTimesNanos: List<Long>,
+        windowMs: Long = DEFAULT_STEADY_WINDOW_MS
+    ): SteadyWindowMetrics {
+        require(samplesBps.size == sampleTimesNanos.size) {
+            "Network Quality sample values and timestamps must have the same size"
+        }
+        require(windowMs > 0L)
+        require(sampleTimesNanos.zipWithNext().all { (a, b) -> b >= a }) {
+            "Network Quality sample timestamps must be monotonic"
+        }
+        val lastAt = sampleTimesNanos.lastOrNull()
+            ?: return SteadyWindowMetrics(0L, 0, 0L, windowMs)
+        val cutoffNanos = lastAt - windowMs * 1_000_000L
+        val selected = samplesBps.indices.filter { sampleTimesNanos[it] >= cutoffNanos }
+        val values = selected.map { samplesBps[it] }
+        val spanMs = if (selected.size >= 2) {
+            (sampleTimesNanos[selected.last()] - sampleTimesNanos[selected.first()]) / 1_000_000L
+        } else 0L
+        val mean = values.average().takeIf { it.isFinite() }?.roundToLong()?.coerceAtLeast(0L) ?: 0L
+        return SteadyWindowMetrics(mean, selected.size, spanMs, windowMs)
+    }
+
     /**
      * Compare the latest three samples with the three immediately before them.
      * A rise greater than 10% means the throughput is still ramping up.
