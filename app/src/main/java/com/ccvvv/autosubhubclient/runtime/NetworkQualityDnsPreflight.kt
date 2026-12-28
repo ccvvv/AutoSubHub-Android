@@ -7,7 +7,10 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -207,7 +210,9 @@ internal object NetworkQualityDnsPreflight {
                 parameters.serverNames = listOf(SNIHostName(DOH_HOST))
                 parameters.endpointIdentificationAlgorithm = "HTTPS"
                 tlsSocket.sslParameters = parameters
-                tlsSocket.startHandshake()
+                runSocketOperationWithTimeout(tlsSocket, phaseTimeout(deadline, TLS_BUDGET_MS), "TLS handshake") {
+                    tlsSocket.startHandshake()
+                }
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
             } finally { t.tls += elapsedMs(tlsStart); t.record("tls_handshake", tlsStart, overallStarted) }
@@ -216,9 +221,10 @@ internal object NetworkQualityDnsPreflight {
             val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
             val requestStart = System.nanoTime()
             try {
-                secure!!.soTimeout = phaseTimeout(deadline, HTTP_BUDGET_MS)
-                secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
-                secure.outputStream.flush()
+                runSocketOperationWithTimeout(secure!!, phaseTimeout(deadline, HTTP_BUDGET_MS), "HTTP request") {
+                    secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+                    secure.outputStream.flush()
+                }
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
             } finally { t.request += elapsedMs(requestStart); t.record("http_request", requestStart, overallStarted) }
@@ -259,6 +265,30 @@ internal object NetworkQualityDnsPreflight {
         } finally {
             runCatching { secure?.close() }
             runCatching { raw.close() }
+        }
+    }
+
+    private fun runSocketOperationWithTimeout(
+        socket: Socket,
+        timeoutMs: Int,
+        phaseName: String,
+        operation: () -> Unit
+    ) {
+        val task = FutureTask<Unit> { operation(); Unit }
+        Thread(task, "network-quality-preflight-$phaseName").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            task.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            runCatching { socket.close() }
+            task.cancel(true)
+            throw SocketTimeoutException("$phaseName timed out after ${timeoutMs}ms")
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is Exception) throw cause
+            throw IOException("$phaseName failed", cause)
         }
     }
 
