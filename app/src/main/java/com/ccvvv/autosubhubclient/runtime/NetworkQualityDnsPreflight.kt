@@ -150,7 +150,7 @@ internal object NetworkQualityDnsPreflight {
                 raw.connect(InetSocketAddress(InetAddress.getByName("::1"), port),
                     phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS))
                 raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
-            } catch (e: SocketTimeoutException) {
+            } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
             } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
