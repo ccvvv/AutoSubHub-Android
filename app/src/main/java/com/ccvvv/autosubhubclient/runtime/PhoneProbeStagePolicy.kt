@@ -8,66 +8,45 @@ import org.json.JSONObject
  * stage, with a sing-box Network Quality verification always last. sing-box delay API is not used.
  */
 object PhoneProbeStagePolicy {
-    /** One rollback point: set to 20 if the device/network shows connection pressure. */
-    const val LIGHTWEIGHT_STAGE_WORKERS = 40
-    const val DOWNLOAD_PREFILTER_WORKERS = 5
-    const val NETWORK_QUALITY_WORKERS = 1
-
     enum class Stage { TCP, SINGBOX_PROXY, APPLICATIONS, STREAMING, DOWNLOAD_PREFILTER, NETWORK_QUALITY, COMPLETE }
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
     data class DownloadPrefilterSummary(
-        val belowThree: Int, val threeToFive: Int, val fiveToTen: Int,
-        val tenToTwenty: Int, val twentyOrMore: Int, val noDataErrors: Int,
-        val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int,
-        val configFailures: Int, val downloadFailures: Int,
-        val configRetrySucceeded: Int, val configRetryFailed: Int,
-        val downloadRetrySucceeded: Int, val downloadRetryFailed: Int
+        val belowOne: Int, val oneToThree: Int, val threeToFive: Int,
+        val fiveToTen: Int, val tenOrMore: Int, val noDataErrors: Int,
+        val passed: Int, val lowSpeedRejected: Int, val otherFailures: Int
     ) {
-        val classified: Int get() = belowThree + threeToFive + fiveToTen + tenToTwenty + twentyOrMore
-        val total: Int get() = classified + configFailures + downloadFailures + otherFailures
+        val classified: Int get() = belowOne + oneToThree + threeToFive + fiveToTen + tenOrMore
+        val total: Int get() = classified + noDataErrors
         fun logLines(timestamp: String): String =
-            "[$timestamp] 预筛速度区间分布（MB/s）：<3: $belowThree | 3-5: $threeToFive | 5-10: $fiveToTen | 10-20: $tenToTwenty | >=20: $twentyOrMore" +
-                "\n[$timestamp] 预筛结果：通过 $passed，低速淘汰 $lowSpeedRejected，配置失败 $configFailures，下载失败 $downloadFailures" +
-                "\n[$timestamp] 其他错误 $otherFailures（无数据 $noDataErrors）" +
-                "\n[$timestamp] 重试统计：配置成功 $configRetrySucceeded / 失败 $configRetryFailed；下载成功 $downloadRetrySucceeded / 失败 $downloadRetryFailed"
+            "[$timestamp] 预筛速度区间分布：<1 Mbps: $belowOne | 1-3 Mbps: $oneToThree | 3-5 Mbps: $threeToFive | 5-10 Mbps: $fiveToTen | >=10 Mbps: $tenOrMore" +
+                "\n[$timestamp] 预筛完成：通过 $passed/$total，淘汰 ${lowSpeedRejected + otherFailures}（低速 $lowSpeedRejected + 失败 $otherFailures）" +
+                (if (noDataErrors > 0) "；无有效速度错误 $noDataErrors" else "")
     }
 
     /** Uses prefilter's own three-second Mbps measurements; never reads Network Quality fields. */
     fun downloadPrefilterSummary(rows: List<JSONObject>): DownloadPrefilterSummary {
-        var belowThree = 0; var threeToFive = 0; var fiveToTen = 0
-        var tenToTwenty = 0; var twentyOrMore = 0; var noDataErrors = 0
+        var belowOne = 0; var oneToThree = 0; var threeToFive = 0
+        var fiveToTen = 0; var tenOrMore = 0; var noDataErrors = 0
         var passed = 0; var lowSpeedRejected = 0; var otherFailures = 0
-        var configFailures = 0; var downloadFailures = 0
-        var configRetrySucceeded = 0; var configRetryFailed = 0
-        var downloadRetrySucceeded = 0; var downloadRetryFailed = 0
         rows.forEach { row ->
             val detail = row.optJSONObject("download_prefilter") ?: return@forEach
             val status = detail.optString("status")
             val bytes = detail.optLong("total_bytes", 0L)
-            val category = detail.optString("failure_category")
-            configRetrySucceeded += detail.optInt("config_retry_succeeded", 0)
-            configRetryFailed += detail.optInt("config_retry_failed", 0)
-            downloadRetrySucceeded += detail.optInt("download_retry_succeeded", 0)
-            downloadRetryFailed += detail.optInt("download_retry_failed", 0)
-            if (status == "prefilter_error") {
-                if (bytes == 0L) noDataErrors++
-                when (category) {
-                    "config_failed" -> configFailures++
-                    "download_failed" -> downloadFailures++
-                    else -> otherFailures++
-                }
+            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
+            if (status == "prefilter_error" && bytes == 0L) {
+                noDataErrors++
+                otherFailures++
                 return@forEach
             }
-            val speed = detail.optDouble("avg_speed_mbps", Double.NaN)
             if (speed.isFinite()) {
                 when {
-                    speed < 24.0 -> belowThree++
-                    speed < 40.0 -> threeToFive++
-                    speed < 80.0 -> fiveToTen++
-                    speed < 160.0 -> tenToTwenty++
-                    else -> twentyOrMore++
+                    speed < 1.0 -> belowOne++
+                    speed < 3.0 -> oneToThree++
+                    speed < 5.0 -> threeToFive++
+                    speed < 10.0 -> fiveToTen++
+                    else -> tenOrMore++
                 }
             }
             when {
@@ -77,10 +56,8 @@ object PhoneProbeStagePolicy {
             }
         }
         return DownloadPrefilterSummary(
-            belowThree, threeToFive, fiveToTen, tenToTwenty, twentyOrMore,
-            noDataErrors, passed, lowSpeedRejected, otherFailures,
-            configFailures, downloadFailures, configRetrySucceeded, configRetryFailed,
-            downloadRetrySucceeded, downloadRetryFailed
+            belowOne, oneToThree, threeToFive, fiveToTen, tenOrMore,
+            noDataErrors, passed, lowSpeedRejected, otherFailures
         )
     }
 
@@ -134,7 +111,7 @@ object PhoneProbeStagePolicy {
         return confirmedUnlocks < requiredYes
     }
 
-    fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String {
+    fun networkQualityDecisionReason(result: JSONObject, referenceThresholdBps: Long = 5_000_000L): String {
         val status = result.optString("status", "unknown")
         val reason = result.optString("early_stop_reason")
         val downloadBps = result.optLong("download_capacity_bps", 0L)
@@ -146,36 +123,35 @@ object PhoneProbeStagePolicy {
         val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
         val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
         val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
-        val downloadMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
-        val downloadMBps = String.format(java.util.Locale.US, "%.2f", meanBps / 8_000_000.0)
+        val downloadMbps = String.format(java.util.Locale.US, "%.2f", downloadBps / 1_000_000.0)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
+        val steadyBps = if (result.has("download_capacity_last_2s_bps")) {
+            result.optLong("download_capacity_last_2s_bps", 0L)
+        } else meanBps
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
-        val peakMBps = String.format(java.util.Locale.US, "%.2f", peakBps / 8_000_000.0)
         val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
-        val steadyMBps = String.format(java.util.Locale.US, "%.2f", steadyBps / 8_000_000.0)
         val measuredSummary = if (peakBps > 0L || steadyBps > 0L) {
-            "；均值 $downloadMBps MB/s（$downloadMbps Mbps）、峰值 $peakMBps MB/s（$peakMbps Mbps）、最近2秒稳态均值 $steadyMBps MB/s（$steadyMbps Mbps）"
+            "；均值 $downloadMbps Mbps、峰值 $peakMbps Mbps、最近2秒稳态均值 $steadyMbps Mbps"
         } else ""
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
-        val comparisonBps = steadyBps
+        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
         val comparisonMbps = String.format(java.util.Locale.US, "%.2f", comparisonBps / 1_000_000.0)
         val comparison = if (comparisonBps < referenceThresholdBps) {
             "稳态下载 $comparisonMbps Mbps < 参考阈值 $thresholdMbps Mbps"
         } else {
             "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
-        val lowSpeedPassNote = if (status == "measured" && comparisonBps > 0L && comparisonBps < referenceThresholdBps) {
-            "；低于 5 MB/s（40 Mbps）门槛，低速失败"
+        val lowSpeedPassNote = if (downloadBps in 1 until 3_000_000L && comparisonBps < referenceThresholdBps) {
+            "；整窗均值低于 3 Mbps，标记为低速通过，便于后续过滤"
         } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
-        val variationKnown = variationPct.isFinite() && result.optString("download_variation_status") != "insufficient"
+        val variationStatus = result.optString("download_variation_status")
         val variationSummary = when {
-            variationKnown && variationPct > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT ->
-                "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；超过20%）"
-            variationKnown ->
-                "稳态波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（不超过20%）"
-            else -> "稳态波动率样本不足，暂不评级"
+            variationStatus == "high" || (variationPct.isFinite() && variationPct > result.optDouble("download_variation_threshold_pct", 5.0)) ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（高波动；当前策略不因波动单独判失败）"
+            variationStatus == "normal" && variationPct.isFinite() ->
+                "下载波动率 ${String.format(java.util.Locale.US, "%.2f", variationPct)}%（正常）"
+            else -> "下载波动率样本不足，暂不评级"
         }
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
@@ -189,54 +165,25 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        val finalRpm = result.optInt("download_rpm_final", 0)
-        val failureReason = networkQualityFailureReason(result, referenceThresholdBps)
-        val rpmSummary = "最终稳态下载 RPM：$finalRpm（最低要求 ${NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM}）"
-        val failureSummary = failureReason?.let { "；失败原因：$it" }.orEmpty()
-        return "$cause；$comparison$measuredSummary；$rpmSummary$failureSummary；$variationSummary"
-    }
-
-    const val NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT = 20.0
-    const val NETWORK_QUALITY_MAX_IDLE_LATENCY_MS = 1200L
-
-    /** RPM >= 50 is a hard acceptance condition, alongside steady download throughput. */
-    fun networkQualityVerdict(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String {
-        val status = result.optString("status", "unknown")
-        if (status != "measured") {
-            return when {
-                status == "dns_error" -> "不通过（连接错误：DNS）"
-                status == "test_error" || status == "error" -> "不通过（连接错误）"
-                result.optString("early_stop_reason").contains("timeout", true) ||
-                    result.optString("early_stop_reason").contains("exceeded", true) -> "不通过（超时错误）"
-                else -> "不通过（连接/测速错误：$status）"
-            }
-        }
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (steadyBps < referenceThresholdBps) return "不通过（速度不足）"
-        val rpm = result.optInt("download_rpm_final", 0)
-        if (rpm <= 0) return "不通过（rpm_zero）"
-        if (rpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM) return "不通过（low_rpm）"
-
-        val variation = result.optDouble("download_variation_pct", Double.NaN)
-        val variationKnown = variation.isFinite() && result.optString("download_variation_status") != "insufficient"
-        val highVariation = variationKnown && variation > NETWORK_QUALITY_HIGH_VARIATION_THRESHOLD_PCT
-        return when {
-            highVariation -> "通过（高波动）"
-            !variationKnown -> "通过（体验数据不足）"
-            else -> "优质通过"
-        }
+        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
+        if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
+        val meanBps = result.optLong("download_capacity_mean_bps",
+            result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (steadyBps < 40_000_000L) return Gate.FAILED
-
-        // Only the final RPM captured in the download steady window is authoritative.
-        // Missing data is normalized to zero by the runtime and must never pass.
-        val finalRpm = result.optInt("download_rpm_final", 0)
-        if (finalRpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM) return Gate.FAILED
-
+        if (meanBps <= 0L && steadyBps <= 0L) return Gate.FAILED
+        if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
+        // Prefer the last-two-second steady throughput. Preserve very-low mean
+        // measurements as a labeled pass so users can filter them downstream.
+        // Older/parser-only results may not contain the two-second steady
+        // metric. Fall back to the whole-window mean only when steady data is absent.
+        val comparisonBps = if (steadyBps > 0L) steadyBps else meanBps
+        val speedPassed = comparisonBps >= 5_000_000L ||
+            (meanBps in 1 until 3_000_000L)
+        if (!speedPassed) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
@@ -252,29 +199,6 @@ object PhoneProbeStagePolicy {
         if (accuracyKeys.any { result.optString(it) !in validAccuracy }) return Gate.FAILED
         return Gate.PASSED
     }
-
-    fun networkQualityFailureReason(result: JSONObject, referenceThresholdBps: Long = 40_000_000L): String? {
-        val status = result.optString("status", "unknown")
-        if (status != "measured") {
-            return when {
-                status == "dns_error" -> "dns_error"
-                status == "test_error" || status == "error" -> "test_error"
-                result.optString("early_stop_reason").contains("timeout", true) ||
-                    result.optString("early_stop_reason").contains("exceeded", true) -> "timeout"
-                else -> "connection_error"
-            }
-        }
-        val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
-        if (steadyBps < referenceThresholdBps) return "low_speed"
-        val rpm = result.optInt("download_rpm_final", 0)
-        return when {
-            rpm <= 0 -> "rpm_zero"
-            rpm < NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM -> "low_rpm"
-            else -> null
-        }
-    }
-
-    const val NETWORK_QUALITY_MINIMUM_DOWNLOAD_RPM = 50
 
     /** Classifies only explicit endpoint-connect failures as definitive node failures. */
     fun classifyTcpFailure(errorType: String?, message: String?): String {
@@ -296,38 +220,12 @@ object PhoneProbeStagePolicy {
 
     fun downloadPrefilterWorkers(eligibleNodes: Int): Int {
         require(eligibleNodes >= 0)
-        return minOf(5, eligibleNodes)
+        return minOf(10, eligibleNodes)
     }
 
     fun streamingWorkers(requestedWorkers: Int, eligibleNodes: Int): Int {
         require(requestedWorkers >= 1)
         require(eligibleNodes >= 0)
-        return minOf(LIGHTWEIGHT_STAGE_WORKERS, requestedWorkers, eligibleNodes)
-    }
-
-    /** Separates ordinary service/unlock rejection from transport pressure and test faults. */
-    fun classifyProbeFailure(status: String?, errorType: String? = null, message: String? = null): String {
-        val state = status.orEmpty().lowercase()
-        val type = errorType.orEmpty()
-        val detail = message.orEmpty()
-        val combined = "$state $type $detail".lowercase()
-        return when {
-            state == "passed" || state == "yes" -> "passed"
-            state in setOf("service_restricted", "http_rejected", "no") ||
-                Regex("""http\s+[45]\d{2}""").containsMatchIn(combined) -> "unlock_failed"
-            listOf("too many open files", "too many connections", "connection limit",
-                "max connections", "emfile", "enfile", "连接数过多", "连接数量过多")
-                .any { combined.contains(it) } -> "connection_limit"
-            state == "timeout" || type.contains("SocketTimeoutException", true) ||
-                combined.contains("timed out") || combined.contains("timeout") -> "timeout"
-            state in setOf("connection_failed", "connection_error", "dns_failed", "dns_error", "tls_failed") ||
-                type.contains("ConnectException", true) || type.contains("SocketException", true) ||
-                combined.contains("socketexception") || combined.contains("unknownhostexception") ||
-                combined.contains("sslException".lowercase()) || combined.contains("handshake") ||
-                combined.contains("no such host") || combined.contains("connection reset") ||
-                combined.contains("connection refused") || combined.contains("broken pipe") -> "connection_error"
-            state in setOf("test_error", "failed", "error", "unknown") -> "test_error"
-            else -> "unlock_failed"
-        }
+        return minOf(20, requestedWorkers, eligibleNodes)
     }
 }

@@ -14,21 +14,6 @@ internal object NetworkQualitySamplingPolicy {
         val last2sAverageBps: Long
     )
 
-    data class RpmObservation(val timestampNanos: Long, val rpm: Int)
-
-    /** Last valid RPM observation inside the final steady window; missing means zero. */
-    fun lastRpmInWindow(
-        observations: List<RpmObservation>,
-        windowEndNanos: Long,
-        windowMs: Long = DEFAULT_STEADY_WINDOW_MS
-    ): Int {
-        require(windowMs > 0L)
-        val windowStartNanos = windowEndNanos - windowMs * 1_000_000L
-        return observations.lastOrNull {
-            it.timestampNanos in windowStartNanos..windowEndNanos && it.rpm >= 0
-        }?.rpm ?: 0
-    }
-
     /**
      * Compare the latest three samples with the three immediately before them.
      * A rise greater than 10% means the throughput is still ramping up.

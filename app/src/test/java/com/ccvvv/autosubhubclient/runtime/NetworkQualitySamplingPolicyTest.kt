@@ -34,25 +34,6 @@ class NetworkQualitySamplingPolicyTest {
         assertEquals(10_000_000L, metrics.last2sAverageBps)
     }
 
-    @Test fun finalRpmUsesOnlyLastTwoSecondsAndIgnoresStartupSamples() {
-        val observations = listOf(
-            NetworkQualitySamplingPolicy.RpmObservation(1_000_000_000L, 400),
-            NetworkQualitySamplingPolicy.RpmObservation(8_000_000_000L, 75),
-            NetworkQualitySamplingPolicy.RpmObservation(9_500_000_000L, 42)
-        )
-        assertEquals(42, NetworkQualitySamplingPolicy.lastRpmInWindow(observations, 10_000_000_000L))
-        assertEquals(0, NetworkQualitySamplingPolicy.lastRpmInWindow(observations, 12_000_000_000L))
-    }
-
-    @Test fun zeroIsAValidFinalRpmObservationAndMissingIsZero() {
-        val observations = listOf(
-            NetworkQualitySamplingPolicy.RpmObservation(9_000_000_000L, 80),
-            NetworkQualitySamplingPolicy.RpmObservation(10_000_000_000L, 0)
-        )
-        assertEquals(0, NetworkQualitySamplingPolicy.lastRpmInWindow(observations, 10_000_000_000L))
-        assertEquals(0, NetworkQualitySamplingPolicy.lastRpmInWindow(emptyList(), 10_000_000_000L))
-    }
-
     @Test fun sampleLimitIsTen() {
         assertEquals(10, NetworkQualitySamplingPolicy.MAX_SAMPLES)
     }
