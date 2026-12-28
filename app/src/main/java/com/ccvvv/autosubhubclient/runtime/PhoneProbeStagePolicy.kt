@@ -154,9 +154,6 @@ object PhoneProbeStagePolicy {
         } else {
             "稳态下载 $comparisonMbps Mbps ≥ 参考阈值 $thresholdMbps Mbps"
         }
-        val lowSpeedPassNote = if (downloadBps in 1 until 3_000_000L && comparisonBps < referenceThresholdBps) {
-            "；整窗均值低于 3 Mbps，标记为低速通过，便于后续过滤"
-        } else ""
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
         val variationStatus = result.optString("download_variation_status")
         val variationSummary = when {
@@ -181,7 +178,7 @@ object PhoneProbeStagePolicy {
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
-        return "$cause；$comparison$measuredSummary$lowSpeedPassNote；$variationSummary（速度通过规则不因波动率单独改变）"
+        return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
     fun networkQualityGate(result: JSONObject): Gate {
