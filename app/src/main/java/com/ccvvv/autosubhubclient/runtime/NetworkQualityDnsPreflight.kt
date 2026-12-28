@@ -22,6 +22,9 @@ internal enum class NetworkQualityDnsFailureStage {
     SOCKS_PROXY_CONNECT,
     SOCKS_NEGOTIATION,
     TARGET_TCP_CONNECT,
+    SOCKS_CONNECT_REQUEST_WRITE,
+    SOCKS_CONNECT_RESPONSE_HEADER,
+    SOCKS_CONNECT_RESPONSE_ADDRESS,
     TLS_HANDSHAKE,
     HTTP_REQUEST,
     HTTP_READ,
@@ -36,6 +39,10 @@ internal data class NetworkQualityDnsPreflightTimings(
     val socksConnectMs: Long = 0,
     val socksNegotiationMs: Long = 0,
     val tcpConnectMs: Long = 0,
+    val socksConnectRequestWriteMs: Long = 0,
+    val socksConnectResponseHeaderMs: Long = 0,
+    val socksConnectResponseAddressMs: Long = 0,
+    val socksConnectResponseStatus: Int? = null,
     val tlsHandshakeMs: Long = 0,
     val httpRequestMs: Long = 0,
     val httpReadMs: Long = 0,
@@ -46,6 +53,10 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("socks_connect_ms", socksConnectMs)
         .put("socks_negotiation_ms", socksNegotiationMs)
         .put("tcp_connect_ms", tcpConnectMs)
+        .put("socks_connect_request_write_ms", socksConnectRequestWriteMs)
+        .put("socks_connect_response_header_ms", socksConnectResponseHeaderMs)
+        .put("socks_connect_response_address_ms", socksConnectResponseAddressMs)
+        .put("socks_connect_response_status", socksConnectResponseStatus)
         .put("tls_handshake_ms", tlsHandshakeMs)
         .put("http_request_ms", httpRequestMs)
         .put("http_read_ms", httpReadMs)
@@ -79,6 +90,10 @@ internal object NetworkQualityDnsPreflight {
         var socks = 0L
         var socksNegotiation = 0L
         var tcp = 0L
+        var connectWrite = 0L
+        var connectHeader = 0L
+        var connectAddress = 0L
+        var connectStatus: Int? = null
         var tls = 0L
         var request = 0L
         var read = 0L
@@ -91,7 +106,20 @@ internal object NetworkQualityDnsPreflight {
                 .put("ended_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - overallStarted))
                 .put("duration_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - phaseStarted)))
         }
-        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, socksNegotiation, tcp, tls, request, read, total, JSONArray(events.toString()))
+        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(
+            socksConnectMs = socks,
+            socksNegotiationMs = socksNegotiation,
+            tcpConnectMs = tcp,
+            socksConnectRequestWriteMs = connectWrite,
+            socksConnectResponseHeaderMs = connectHeader,
+            socksConnectResponseAddressMs = connectAddress,
+            socksConnectResponseStatus = connectStatus,
+            tlsHandshakeMs = tls,
+            httpRequestMs = request,
+            httpReadMs = read,
+            totalPreflightMs = total,
+            phaseEvents = JSONArray(events.toString())
+        )
     }
 
     fun resolve(loopbackPort: Int, timeoutMs: Int): List<String> =
@@ -178,26 +206,59 @@ internal object NetworkQualityDnsPreflight {
                 t.record("socks_negotiation", socksNegotiationStart, overallStarted)
             }
 
+            // The three SOCKS5 CONNECT sub-operations share one absolute 900ms
+            // stage deadline; partial reads cannot renew the budget.
+            val connectDeadline = minOf(deadline,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TARGET_CONNECT_BUDGET_MS.toLong()))
             val tcpStart = System.nanoTime()
             try {
-                raw.soTimeout = phaseTimeout(deadline, TARGET_CONNECT_BUDGET_MS)
-                raw.getOutputStream().write(byteArrayOf(5.toByte(), 1.toByte(), 0.toByte(), 1.toByte(), 8.toByte(), 8.toByte(), 8.toByte(), 8.toByte(), 1.toByte(), 187.toByte()))
-                raw.getOutputStream().flush()
-                val head = readExact(raw, 4)
-                check(head[0].toInt() == 5 && head[1].toInt() == 0) {
-                    "SOCKS5 target CONNECT rejected, reply=${head[1].toInt() and 0xff}"
+                val writeStart = System.nanoTime()
+                try {
+                    runSocketOperationWithTimeout(raw, phaseTimeout(connectDeadline, Int.MAX_VALUE, deadline),
+                        "SOCKS CONNECT request write") {
+                        raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187))
+                        raw.getOutputStream().flush()
+                    }
+                } catch (e: Exception) {
+                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e)
+                } finally {
+                    t.connectWrite += elapsedMs(writeStart)
+                    t.record("socks_connect_request_write", writeStart, overallStarted)
                 }
-                val addressLength = when (head[3].toInt() and 0xff) {
-                    1 -> 4
-                    4 -> 16
-                    3 -> readExact(raw, 1)[0].toInt() and 0xff
-                    else -> error("Invalid SOCKS5 address type")
+
+                val headerStart = System.nanoTime()
+                val head = try {
+                    readExact(raw, 4, connectDeadline, deadline)
+                } catch (e: Exception) {
+                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e)
+                } finally {
+                    t.connectHeader += elapsedMs(headerStart)
+                    t.record("socks_connect_response_header", headerStart, overallStarted)
                 }
-                readExact(raw, addressLength + 2)
-            } catch (e: SocketTimeoutException) {
-                throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
-            } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
+                val reply = head[1].toInt() and 0xff
+                t.connectStatus = reply
+                if (head[0].toInt() != 5 || reply != 0) {
+                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER,
+                        IOException("SOCKS5 CONNECT rejected, reply=$reply"))
+                }
+
+                val addressStart = System.nanoTime()
+                try {
+                    val addressLength = when (head[3].toInt() and 0xff) {
+                        1 -> 4
+                        4 -> 16
+                        3 -> readExact(raw, 1, connectDeadline, deadline)[0].toInt() and 0xff
+                        else -> throw IOException("Invalid SOCKS5 address type")
+                    }
+                    readExact(raw, addressLength + 2, connectDeadline, deadline)
+                } catch (e: Exception) {
+                    throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS, e)
+                } finally {
+                    t.connectAddress += elapsedMs(addressStart)
+                    t.record("socks_connect_response_address", addressStart, overallStarted)
+                }
+            } catch (e: StageFailure) {
+                throw e
             } finally { t.tcp += elapsedMs(tcpStart); t.record("tcp_connect", tcpStart, overallStarted) }
 
             val tlsStart = System.nanoTime()
@@ -231,36 +292,13 @@ internal object NetworkQualityDnsPreflight {
             } finally { t.request += elapsedMs(requestStart); t.record("http_request", requestStart, overallStarted) }
 
             val readStart = System.nanoTime()
-            val response = try {
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(4096)
-                while (true) {
-                    secure!!.soTimeout = phaseTimeout(deadline, HTTP_BUDGET_MS)
-                    val count = secure.inputStream.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    if (output.size() > MAX_RESPONSE_BYTES) error("DoH response exceeds size limit")
-                }
-                output.toByteArray()
-            } catch (e: SocketTimeoutException) {
-                throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
+            val decoded = try {
+                readHttpResponseBody(secure!!, deadline)
+            } catch (e: HttpStatusException) {
+                throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS, e)
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
             } finally { t.read += elapsedMs(readStart); t.record("http_read", readStart, overallStarted) }
-
-            val headerEnd = indexOf(response, byteArrayOf(13, 10, 13, 10))
-            if (headerEnd < 0) throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
-                IOException("Incomplete HTTP response headers"))
-            val headers = response.copyOfRange(0, headerEnd).toString(Charsets.US_ASCII)
-            val statusLine = headers.lineSequence().firstOrNull().orEmpty()
-            if (!statusLine.contains(" 200 ")) throw stageFailure(NetworkQualityDnsFailureStage.DOH_HTTP_STATUS,
-                IOException("DoH HTTP status: $statusLine"))
-            val body = response.copyOfRange(headerEnd + 4, response.size)
-            val decoded = try {
-                if (headers.contains("transfer-encoding: chunked", true)) decodeChunked(body) else body
-            } catch (e: Exception) {
-                throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e)
-            }
             return try { JSONObject(decoded.toString(Charsets.UTF_8)) }
             catch (e: Exception) { throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE, e) }
         } finally {
@@ -276,27 +314,41 @@ internal object NetworkQualityDnsPreflight {
         operation: () -> Unit
     ) {
         val task = FutureTask<Unit> { operation(); Unit }
-        Thread(task, "network-quality-preflight-$phaseName").apply {
+        val worker = Thread(task, "network-quality-preflight-$phaseName").apply {
             isDaemon = true
             start()
         }
         try {
-            task.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            task.get(timeoutMs.toLong().coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            worker.join(100L)
         } catch (e: TimeoutException) {
             runCatching { socket.close() }
             task.cancel(true)
-            throw SocketTimeoutException("$phaseName timed out after ${timeoutMs}ms")
+            worker.join(150L)
+            val cleanup = if (worker.isAlive) "；辅助线程在150ms有界清理后仍未退出" else "；辅助线程已退出"
+            throw SocketTimeoutException("$phaseName timed out after ${timeoutMs}ms$cleanup")
         } catch (e: ExecutionException) {
+            worker.join(100L)
             val cause = e.cause
             if (cause is Exception) throw cause
             throw IOException("$phaseName failed", cause)
+        } catch (e: InterruptedException) {
+            runCatching { socket.close() }
+            task.cancel(true)
+            worker.join(150L)
+            Thread.currentThread().interrupt()
+            throw IOException("$phaseName interrupted", e)
         }
     }
 
-    private fun readExact(socket: Socket, count: Int): ByteArray {
+    private fun readExact(socket: Socket, count: Int): ByteArray =
+        readExact(socket, count, Long.MAX_VALUE, Long.MAX_VALUE)
+
+    private fun readExact(socket: Socket, count: Int, phaseDeadline: Long, totalDeadline: Long): ByteArray {
         val result = ByteArray(count)
         var offset = 0
         while (offset < count) {
+            socket.soTimeout = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
             val read = socket.getInputStream().read(result, offset, count - offset)
             if (read < 0) throw IOException("Unexpected EOF during SOCKS5 handshake")
             offset += read
@@ -304,10 +356,114 @@ internal object NetworkQualityDnsPreflight {
         return result
     }
 
-    private fun phaseTimeout(deadline: Long, phaseBudgetMs: Int): Int {
-        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).toInt()
-        if (remaining <= 0) throw SocketTimeoutException("total preflight deadline exceeded")
-        return minOf(remaining, phaseBudgetMs).coerceAtLeast(1)
+    private fun phaseTimeout(deadline: Long, phaseBudgetMs: Int): Int =
+        phaseTimeout(deadline, phaseBudgetMs, deadline)
+
+    private fun phaseTimeout(phaseDeadline: Long, phaseBudgetMs: Int, totalDeadline: Long): Int {
+        val now = System.nanoTime()
+        val phaseRemaining = TimeUnit.NANOSECONDS.toMillis(phaseDeadline - now)
+        val totalRemaining = TimeUnit.NANOSECONDS.toMillis(totalDeadline - now)
+        val remaining = minOf(phaseRemaining, totalRemaining, phaseBudgetMs.toLong())
+        if (remaining <= 0L) throw SocketTimeoutException(
+            if (totalRemaining <= 0L) "total preflight deadline exceeded" else "SOCKS5 phase deadline exceeded")
+        return remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+    }
+
+    private class HttpStatusException(val statusCode: Int, message: String) : IOException(message)
+
+    private fun readHttpResponseBody(socket: SSLSocket, totalDeadline: Long): ByteArray {
+        val phaseDeadline = minOf(totalDeadline,
+            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HTTP_BUDGET_MS.toLong()))
+        var consumed = 0
+        fun readByte(): Int {
+            socket.soTimeout = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
+            val value = socket.inputStream.read()
+            if (value >= 0 && ++consumed > MAX_RESPONSE_BYTES) throw IOException("DoH response exceeds size limit")
+            return value
+        }
+        fun readLine(): String {
+            val bytes = ByteArrayOutputStream()
+            while (true) {
+                val b = readByte()
+                if (b < 0) throw IOException("Unexpected EOF in HTTP line")
+                if (b == 10) {
+                    val raw = bytes.toByteArray()
+                    if (raw.isEmpty() || raw.last() != 13.toByte()) throw IOException("Invalid HTTP line ending")
+                    return raw.copyOf(raw.size - 1).toString(Charsets.US_ASCII)
+                }
+                bytes.write(b)
+                if (bytes.size() > 8192) throw IOException("HTTP line exceeds size limit")
+            }
+        }
+        fun readExactBody(length: Int): ByteArray {
+            if (length < 0 || length > MAX_RESPONSE_BYTES) throw IOException("Invalid HTTP body length")
+            val output = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                socket.soTimeout = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
+                val count = socket.inputStream.read(output, offset, length - offset)
+                if (count < 0) throw IOException("Incomplete HTTP body: expected $length bytes, received $offset")
+                offset += count
+                consumed += count
+                if (consumed > MAX_RESPONSE_BYTES) throw IOException("DoH response exceeds size limit")
+            }
+            return output
+        }
+
+        val statusLine = readLine()
+        val status = Regex("^HTTP/1\\.[01]\\s+(\\d{3})(?:\\s|$)").find(statusLine)
+            ?.groupValues?.get(1)?.toIntOrNull() ?: throw IOException("Invalid HTTP status line: $statusLine")
+        val headers = linkedMapOf<String, String>()
+        while (true) {
+            val line = readLine()
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon <= 0) throw IOException("Malformed HTTP response header")
+            val key = line.substring(0, colon).trim().lowercase()
+            val value = line.substring(colon + 1).trim()
+            headers[key] = if (headers.containsKey(key)) headers.getValue(key) + ", " + value else value
+        }
+        if (status != 200) throw HttpStatusException(status, "DoH HTTP status=$status")
+        val transferEncoding = headers["transfer-encoding"].orEmpty()
+        if (transferEncoding.split(',').any { it.trim().equals("chunked", true) }) {
+            val output = ByteArrayOutputStream()
+            while (true) {
+                val line = readLine()
+                val sizeText = line.substringBefore(';').trim()
+                val size = sizeText.toLongOrNull(16) ?: throw IOException("Invalid HTTP chunk length")
+                if (size < 0 || size > MAX_RESPONSE_BYTES || output.size().toLong() + size > MAX_RESPONSE_BYTES) {
+                    throw IOException("HTTP chunk exceeds size limit")
+                }
+                if (size == 0L) {
+                    // A zero chunk is followed by zero or more trailer fields and an empty line.
+                    while (true) {
+                        val trailer = readLine()
+                        if (trailer.isEmpty()) break
+                        if (trailer.indexOf(':') <= 0) throw IOException("Malformed HTTP trailer")
+                    }
+                    break
+                }
+                output.write(readExactBody(size.toInt()))
+                if (readByte() != 13 || readByte() != 10) throw IOException("Invalid HTTP chunk terminator")
+            }
+            return output.toByteArray()
+        }
+        val contentLength = headers["content-length"]
+        if (contentLength != null) {
+            val length = contentLength.toLongOrNull() ?: throw IOException("Invalid Content-Length")
+            if (length < 0 || length > MAX_RESPONSE_BYTES) throw IOException("Content-Length exceeds size limit")
+            return readExactBody(length.toInt())
+        }
+        val output = ByteArrayOutputStream()
+        while (true) {
+            socket.soTimeout = phaseTimeout(phaseDeadline, Int.MAX_VALUE, totalDeadline)
+            val b = socket.inputStream.read()
+            if (b < 0) break
+            output.write(b)
+            consumed++
+            if (consumed > MAX_RESPONSE_BYTES) throw IOException("DoH response exceeds size limit")
+        }
+        return output.toByteArray()
     }
 
     private fun stageFailure(stage: NetworkQualityDnsFailureStage, error: Exception): StageFailure {
