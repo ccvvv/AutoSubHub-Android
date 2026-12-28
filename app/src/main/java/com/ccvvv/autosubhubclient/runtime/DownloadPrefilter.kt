@@ -1,6 +1,5 @@
 package com.ccvvv.autosubhubclient.runtime
 
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.SocketTimeoutException
@@ -21,7 +20,7 @@ internal object DownloadPrefilter {
     const val WARMUP_ENABLED = true
     const val WARMUP_TIMEOUT_MS = 2_000L
     const val WARMUP_BYTES = 524_288L
-    const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
+    const val GCORE_DOWNLOAD_URL = "https://hk2-speedtest.tools.gcore.com/speedtest-backend/garbage.php?ckSize=100"
 
     data class ChunkResult(
         val bytes: Long,
@@ -179,67 +178,14 @@ internal object DownloadPrefilter {
         )
     }
 
-    fun resolveDownloadUrl(proxy: Proxy, timeoutMs: Long = CONFIG_TIMEOUT_MS): String {
-        val connection = URL(CONFIG_URL).openConnection(proxy) as HttpURLConnection
-        try {
-            val timeout = timeoutMs.coerceIn(1L, CONFIG_TIMEOUT_MS).toInt()
-            connection.connectTimeout = timeout
-            connection.readTimeout = timeout
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Cache-Control", "no-cache")
-            connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
-            val deadlineTask = DEADLINE_EXECUTOR.schedule({ connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS)
-            try {
-                val code = connection.responseCode
-                check(code in 200..299) { "Apple config HTTP $code" }
-                val bytes = connection.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(4096)
-                    while (out.size() <= 128 * 1024) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        out.write(buffer, 0, count)
-                    }
-                    check(out.size() <= 128 * 1024) { "Apple config 响应超过 128 KiB" }
-                    out.toByteArray()
-                }
-                val urls = JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("urls")
-                    ?: error("Apple config 缺少 urls")
-                val parsed = URL(urls.optString("large_https_download_url"))
-                check(parsed.protocol == "https" && parsed.host.isNotBlank()) {
-                    "Apple config 缺少有效 large_https_download_url"
-                }
-                return parsed.toString()
-            } finally { deadlineTask.cancel(false) }
-        } finally { connection.disconnect() }
-    }
-
     fun probe(
         proxy: Proxy,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     ): Result {
-        var configRetryCount = 0
-        var target: String? = null
-        var configFailure: Exception? = null
-        for (attempt in 0..1) {
-            try {
-                target = resolveDownloadUrl(proxy, CONFIG_TIMEOUT_MS)
-                break
-            } catch (failure: Exception) {
-                configFailure = failure
-                if (attempt == 0) configRetryCount++
-            }
-        }
-        val resolved = target
-        if (resolved == null) {
-            val failure = configFailure ?: IllegalStateException("Apple config URL resolution failed")
-            return Result("prefilter_error", 0L, 0L, 0.0, 0,
-                error = errorText(failure), errorType = failure.javaClass.simpleName,
-                configRetryCount = configRetryCount)
-        }
-
+        val resolved = GCORE_DOWNLOAD_URL
         var session: DownloadSession? = null
         var warmupResult = WarmupResult()
+
         fun openSession(timeoutMs: Long): DownloadSession {
             val connection = URL(resolved).openConnection(proxy) as HttpURLConnection
             val timeout = timeoutMs.coerceIn(1L, WINDOW_MS).toInt()
@@ -250,10 +196,12 @@ internal object DownloadPrefilter {
                 connection.connectTimeout = minOf(timeout, CONFIG_TIMEOUT_MS.toInt())
                 connection.readTimeout = timeout
                 connection.instanceFollowRedirects = true
-                connection.setRequestProperty("Cache-Control", "no-cache")
+                connection.setRequestProperty("Cache-Control", "no-cache, no-store")
+                connection.setRequestProperty("Accept-Encoding", "identity")
                 connection.setRequestProperty("User-Agent", "AutoSubHub-Download-Prefilter/1.0")
                 val code = connection.responseCode
-                check(code in 200..299) { "Apple download HTTP $code" }
+                check(code in 200..299) { "Gcore download HTTP $code" }
+                check(connection.url.protocol == "https") { "Gcore download redirected away from HTTPS" }
                 val input = connection.inputStream
                 openDeadline.cancel(false)
                 return DownloadSession(connection, input, connection.url.toString())
@@ -281,7 +229,9 @@ internal object DownloadPrefilter {
                         if (count > 0) received += count
                     }
                     active.connection.readTimeout = SAMPLE_INTERVAL_MS.toInt()
-                    warmupResult = WarmupResult(received, (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS), sameResponseStream = true)
+                    warmupResult = WarmupResult(received,
+                        (nowMs() - started).coerceAtMost(WARMUP_TIMEOUT_MS),
+                        sameResponseStream = true)
                 } catch (failure: Exception) {
                     session?.close()
                     session = null
@@ -327,14 +277,11 @@ internal object DownloadPrefilter {
             },
             targetHost = URL(resolved).host,
             finalUrl = resolved,
-            configRetryCount = configRetryCount,
             nowMs = nowMs
         )
+        val actualFinalUrl = session?.finalUrl ?: resolved
         session?.close()
-        return result.copy(
-            warmup = warmupResult,
-            finalUrl = session?.finalUrl ?: resolved
-        )
+        return result.copy(warmup = warmupResult, finalUrl = actualFinalUrl)
     }
 
     private fun errorText(failure: Throwable): String =
