@@ -83,7 +83,7 @@ internal data class NetworkQualityDnsPreflightResult(
     val timings: NetworkQualityDnsPreflightTimings
 )
 
-/** Resolves the Network Quality host only through the already-selected local sing-box SOCKS outbound. */
+/** Resolves the Network Quality host through the local sing-box SOCKS inbound; its runtime outbound binding is not proven here. */
 internal object NetworkQualityDnsPreflight {
     private const val DOH_IP = "8.8.8.8"
     private const val DOH_HOST = "dns.google"
