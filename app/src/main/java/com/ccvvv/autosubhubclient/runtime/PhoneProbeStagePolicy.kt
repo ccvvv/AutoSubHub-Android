@@ -181,6 +181,20 @@ object PhoneProbeStagePolicy {
         return "$cause；$comparison$measuredSummary；$variationSummary（速度通过规则不因波动率单独改变）"
     }
 
+    fun normalizedNetworkQualityStatus(result: JSONObject): String {
+        val status = result.optString("status", "unknown")
+        if (status == "preflight_failed" || status == "native_start_failed" ||
+            status == "measurement_incomplete") return status
+        if (status != "measured") return "measurement_incomplete"
+        val hasValidMeasurement = result.optLong("idle_latency_ms", 0L) > 0L &&
+            result.has("download_rpm") && result.optInt("download_rpm", -1) >= 0 &&
+            result.optLong("download_capacity_last_2s_bps", 0L) > 0L &&
+            result.optInt("download_last_2s_sample_count", 0) >= 3 &&
+            result.optLong("download_last_2s_sample_span_ms", 0L) >= 2_000L &&
+            result.optLong("download_last_2s_window_ms", 0L) >= 2_000L
+        return if (hasValidMeasurement) "measured" else "measurement_incomplete"
+    }
+
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
         if (result.optLong("idle_latency_ms", 0L) <= 0L) return Gate.FAILED
