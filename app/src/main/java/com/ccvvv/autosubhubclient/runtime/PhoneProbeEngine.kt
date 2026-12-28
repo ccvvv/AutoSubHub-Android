@@ -420,7 +420,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("device", "android").put("workers", workers)
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
                     .put("network_quality_max_runtime_seconds", NETWORK_QUALITY_MAX_RUNTIME_SECONDS)
-                .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS)
                 .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                 .put("network_quality_minimum_valid_speed_bps", NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS)
                 .put("network_quality_minimum_valid_duration_seconds", NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS)
@@ -429,7 +428,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 .put("network_quality_stable_seconds", NETWORK_QUALITY_STABLE_SECONDS)
                 .put("network_quality_stable_threshold", NETWORK_QUALITY_STABLE_THRESHOLD)
                 .put("network_quality_diagnostic_threshold_bps", NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS)
-                    .put("network_quality_idle_timeout_seconds", NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS)
                     .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
                     .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
                     .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
@@ -960,7 +958,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；原生测试最长运行 ${NETWORK_QUALITY_MAX_RUNTIME_SECONDS} 秒")
                         val qualityRuntimeConfig = NetworkQualityRuntimeConfig(
                             maxRuntimeSeconds = NETWORK_QUALITY_MAX_RUNTIME_SECONDS,
-                            idleLatencyTimeoutSeconds = NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS,
                             noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
                             lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
                             lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
@@ -1602,7 +1599,6 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val DOWNLOAD_PREFILTER_WORKERS = 4
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
-        private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
         private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
