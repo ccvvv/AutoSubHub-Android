@@ -219,11 +219,12 @@ internal object NetworkQualityDnsPreflight {
 
             val path = "/resolve?name=" + URLEncoder.encode(name, "UTF-8") + "&type=A"
             val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
+            val requestSocket = secure!!
             val requestStart = System.nanoTime()
             try {
-                runSocketOperationWithTimeout(secure!!, phaseTimeout(deadline, HTTP_BUDGET_MS), "HTTP request") {
-                    secure.outputStream.write(request.toByteArray(Charsets.US_ASCII))
-                    secure.outputStream.flush()
+                runSocketOperationWithTimeout(requestSocket, phaseTimeout(deadline, HTTP_BUDGET_MS), "HTTP request") {
+                    requestSocket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+                    requestSocket.outputStream.flush()
                 }
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
