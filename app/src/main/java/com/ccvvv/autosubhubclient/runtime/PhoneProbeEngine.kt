@@ -897,7 +897,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 .put("avg_speed_mbps", measured.avgSpeedMbps)
                                 .put("threshold_mbps", DownloadPrefilter.MIN_SPEED_MBPS)
                                 .put("window_ms", DownloadPrefilter.WINDOW_MS)
-                                .put("byte_limit", DownloadPrefilter.BYTE_LIMIT)
+                                .put("observe_only_ms", DownloadPrefilter.OBSERVE_ONLY_MS)
+                                .put("sample_interval_ms", DownloadPrefilter.SAMPLE_INTERVAL_MS)
+                                .put("stable_window_ms", DownloadPrefilter.STABLE_WINDOW_MS)
+                                .put("initial_speed_bytes_per_sec", measured.initialSpeedBytesPerSec)
+                                .put("steady_speed_bytes_per_sec", measured.steadySpeedBytesPerSec)
+                                .put("steady_speed_mbps", measured.steadySpeedBytesPerSec * 8.0 / 1_000_000.0)
+                                .put("window_extended", measured.windowExtended)
+                                .put("incomplete", measured.incomplete)
                                 .put("request_round_count", measured.requestCount)
                             measured.error?.let { detail.put("error", it) }
                             row.put("download_prefilter", detail)
@@ -1590,7 +1597,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     }
 
     companion object {
-        private const val DOWNLOAD_PREFILTER_WORKERS = 10
+        private const val DOWNLOAD_PREFILTER_WORKERS = 4
         private const val NETWORK_QUALITY_WORKERS = 1
         private const val NETWORK_QUALITY_MAX_RUNTIME_SECONDS = 20
         private const val NETWORK_QUALITY_IDLE_TIMEOUT_SECONDS = 12
