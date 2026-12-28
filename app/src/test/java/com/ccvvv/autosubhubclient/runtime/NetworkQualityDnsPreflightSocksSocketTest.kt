@@ -168,8 +168,8 @@ class NetworkQualityDnsPreflightSocksSocketTest {
                 listener.accept().use { Thread.sleep(600) }
             }.apply { isDaemon = true; start() }
             Socket("127.0.0.1", listener.localPort).use { raw ->
-                val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                    .createSocket(raw, "localhost", listener.localPort, true)
+                val tls = ((SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(raw, "localhost", listener.localPort, true) as javax.net.ssl.SSLSocket)
                 tls.soTimeout = 180
                 try {
                     NetworkQualityDnsPreflight.runSocketOperationWithDeadline(
