@@ -41,4 +41,17 @@ class NetworkQualityPreflightStatusPolicyTest {
         base.put("download_capacity_last_2s_bps", 5_000_000L)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(base))
     }
+    @Test fun measuredLabelWithoutCompleteTrailingWindowIsNormalizedToIncomplete() {
+        val partial = JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 20)
+            .put("download_rpm", 0)
+            .put("download_capacity_last_2s_bps", 7_000_000L)
+            .put("download_last_2s_sample_count", 2)
+            .put("download_last_2s_sample_span_ms", 1_000L)
+            .put("download_last_2s_window_ms", 2_000L)
+        assertEquals("measurement_incomplete", PhoneProbeStagePolicy.normalizedNetworkQualityStatus(partial))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(partial))
+    }
+
 }
