@@ -283,13 +283,13 @@ internal object DownloadPrefilter {
             },
             fetch = { remainingMs, _ ->
                 val fetchStarted = nowMs()
+                var received = 0L
                 try {
                     if (session == null) session = openSession(minOf(remainingMs, CONFIG_TIMEOUT_MS))
                     val active = session!!
                     val leftMs = (remainingMs - (nowMs() - fetchStarted)).coerceAtLeast(0L)
                     if (leftMs <= 0L) return@measure ChunkResult(0L)
                     active.connection.readTimeout = leftMs.coerceIn(1L, SAMPLE_INTERVAL_MS).toInt()
-                    var received = 0L
                     val buffer = ByteArray(32 * 1024)
                     while (nowMs() - fetchStarted < remainingMs) {
                         val count = active.input.read(buffer)
@@ -302,7 +302,7 @@ internal object DownloadPrefilter {
                     }
                     ChunkResult(received)
                 } catch (failure: SocketTimeoutException) {
-                    ChunkResult(0L)
+                    ChunkResult(received)
                 } catch (failure: Exception) {
                     val failed = session
                     session = null
