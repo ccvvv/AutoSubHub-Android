@@ -72,6 +72,8 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("preflight_doh_tls_server_name", "dns.google")
         .put("preflight_transport", "SOCKS5_LOOPBACK")
         .put("preflight_socks_target", "8.8.8.8:443")
+        .put("preflight_cname_followup_doh_endpoint", "8.8.8.8:443")
+        .put("preflight_native_cname_path_consistency", "initial_query_matches_proxy_doh; CNAME follow-ups stay on proxy DoH while native suffix rules use direct DoH")
         .put("preflight_outbound_binding_status", "loopback_inbound_only; tested_outbound_identity_not_runtime_verified")
 }
 
