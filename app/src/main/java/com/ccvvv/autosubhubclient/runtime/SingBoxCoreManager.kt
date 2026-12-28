@@ -588,7 +588,9 @@ class SingBoxCoreManager(
             if (earlyResult != null) {
                 val applicationTerminatedAt = System.nanoTime()
                 if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
-                val nativeExitedAt = if (!started.isAlive) System.nanoTime() else 0L
+                if (started.isAlive) stopProcess(started)
+                check(!started.isAlive) { "Network Quality 原生进程终止后仍存活" }
+                val nativeExitedAt = System.nanoTime()
                 onProgress("Network Quality 终止时序：应用层终止=${TimeUnit.NANOSECONDS.toMillis(applicationTerminatedAt - processStartedAt)}ms；原生实际退出=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - processStartedAt) else -1L}ms；退出相对偏移=${if (nativeExitedAt > 0L) TimeUnit.NANOSECONDS.toMillis(nativeExitedAt - applicationTerminatedAt) else -1L}ms")
                 readerThread?.join(1000)
                 earlyResult.put("engine", actualVersion + "-tools-networkquality")
