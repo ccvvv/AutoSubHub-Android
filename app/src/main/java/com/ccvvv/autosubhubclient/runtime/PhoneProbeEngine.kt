@@ -1067,14 +1067,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             .takeIf { it > 0L } ?: meanDownloadBps else 0L
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
+                        val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
                         val speedText = if (measured) "${speedFormat.format(downloadMBps)} MB/s" else "未测量"
                         val latencyText = if (measured && probeResult.has("idle_latency_ms")) "${probeResult.optLong("idle_latency_ms")} ms" else "未测量"
                         val rpmText = if (measured && probeResult.has("download_rpm")) "${probeResult.optInt("download_rpm")} RPM" else "未测量"
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
-                        val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
-                            meanDownloadBps in 1 until 3_000_000L
+                        val meanLowSpeedPass = false
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = measured && (probeResult.optLong("idle_latency_ms", 0L) > 1500L ||
                             probeResult.optInt("download_rpm", -1) == 0)
