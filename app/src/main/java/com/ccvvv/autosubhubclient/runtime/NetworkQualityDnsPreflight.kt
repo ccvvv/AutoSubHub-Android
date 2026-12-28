@@ -643,7 +643,7 @@ internal object NetworkQualityDnsPreflight {
         }
         return output.toByteArray()
     }
-
+}
 
 internal object NetworkQualityPreflightExecution {
     fun execute(
@@ -668,6 +668,4 @@ internal object NetworkQualityPreflightExecution {
                 .put("dns_preflight_timings", timings)
         }
     )
-}
-
 }
