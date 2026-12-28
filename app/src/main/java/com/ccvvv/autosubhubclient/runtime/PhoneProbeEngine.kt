@@ -998,47 +998,40 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 qualityRuntimeConfig.dnsPreflightTimeoutMs
                             )
                         }
-                        val probeResult = if (dnsResult.isSuccess) {
-                            val preflight = dnsResult.getOrThrow()
-                            val ips = preflight.addresses
-                            val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
-                            val timingJson = preflight.timings.toJson()
-                            onProgress("【Network Quality】节点：$name；DNS 预检通过；mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=$timingJson")
-                            try {
-                                singBoxCore!!.networkQuality(
-                                    builtConfig!!.config!!.toString(),
-                                    outboundTag,
-                                    qualityRuntimeConfig
-                                ) { line -> onProgress("【Network Quality】节点：$name；$line") }
-                                    .put("dns_preflight", "passed")
-                                    .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                    .put("dns_preflight_timings", timingJson)
-                            } catch (error: Exception) {
-                                val reason = "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500)
-                                onProgress("【Network Quality 启动失败】节点：$name；原因：$reason")
-                                val executionError = error as? NetworkQualityExecutionException
-                                JSONObject()
-                                    .put("status", if (executionError?.nativeProcessStarted == true) "measurement_incomplete" else "native_start_failed")
-                                    .put("native_process_started", executionError?.nativeProcessStarted == true)
-                                    .put("native_error", reason)
-                                    .put("dns_preflight", "passed")
-                                    .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                    .put("dns_preflight_timings", timingJson)
+                        val probeResult = NetworkQualityPreflightExecution.execute(
+                            preflightResult = dnsResult,
+                            timeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs,
+                            onPreflightFailure = { failureStage, reason, timings ->
+                                onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
+                            },
+                            startNative = { preflight ->
+                                val ips = preflight.addresses
+                                val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
+                                val timingJson = preflight.timings.toJson()
+                                onProgress("【Network Quality】节点：$name；DNS 预检通过；mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=$timingJson")
+                                try {
+                                    singBoxCore!!.networkQuality(
+                                        builtConfig!!.config!!.toString(),
+                                        outboundTag,
+                                        qualityRuntimeConfig
+                                    ) { line -> onProgress("【Network Quality】节点：$name；$line") }
+                                        .put("dns_preflight", "passed")
+                                        .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
+                                        .put("dns_preflight_timings", timingJson)
+                                } catch (error: Exception) {
+                                    val reason = "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500)
+                                    onProgress("【Network Quality 启动失败】节点：$name；原因：$reason")
+                                    val executionError = error as? NetworkQualityExecutionException
+                                    JSONObject()
+                                        .put("status", if (executionError?.nativeProcessStarted == true) "measurement_incomplete" else "native_start_failed")
+                                        .put("native_process_started", executionError?.nativeProcessStarted == true)
+                                        .put("native_error", reason)
+                                        .put("dns_preflight", "passed")
+                                        .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
+                                        .put("dns_preflight_timings", timingJson)
+                                }
                             }
-                        } else {
-                            val error = dnsResult.exceptionOrNull()
-                            val preflightError = error as? NetworkQualityDnsPreflightException
-                            val failureStage = preflightError?.failureStage?.name ?: "PREFLIGHT_IO"
-                            val timings = preflightError?.timings?.toJson() ?: JSONObject()
-                            val reason = error?.message.orEmpty().take(500)
-                            onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
-                            JSONObject().put("status", "preflight_failed")
-                                .put("dns_preflight", "failed")
-                                .put("dns_preflight_failure_stage", failureStage)
-                                .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                .put("dns_preflight_error", reason)
-                                .put("dns_preflight_timings", timings)
-                        }
+                        )
                         val nativeStatus = probeResult.optString("status", "unknown")
                         val normalizedStatus = PhoneProbeStagePolicy.normalizedNetworkQualityStatus(probeResult)
                         if (normalizedStatus != nativeStatus) {
