@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -34,7 +35,8 @@ internal data class NetworkQualityDnsPreflightTimings(
     val tlsHandshakeMs: Long = 0,
     val httpRequestMs: Long = 0,
     val httpReadMs: Long = 0,
-    val totalPreflightMs: Long = 0
+    val totalPreflightMs: Long = 0,
+    val phaseEvents: JSONArray = JSONArray()
 ) {
     fun toJson() = JSONObject()
         .put("socks_connect_ms", socksConnectMs)
@@ -43,6 +45,7 @@ internal data class NetworkQualityDnsPreflightTimings(
         .put("http_request_ms", httpRequestMs)
         .put("http_read_ms", httpReadMs)
         .put("total_preflight_ms", totalPreflightMs)
+        .put("phase_events", phaseEvents)
 }
 
 internal class NetworkQualityDnsPreflightException(
@@ -73,7 +76,16 @@ internal object NetworkQualityDnsPreflight {
         var tls = 0L
         var request = 0L
         var read = 0L
-        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, tcp, tls, request, read, total)
+        val events = JSONArray()
+        fun record(name: String, phaseStarted: Long, overallStarted: Long) {
+            val phaseEnded = System.nanoTime()
+            events.put(JSONObject()
+                .put("phase", name)
+                .put("started_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(phaseStarted - overallStarted))
+                .put("ended_elapsed_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - overallStarted))
+                .put("duration_ms", TimeUnit.NANOSECONDS.toMillis(phaseEnded - phaseStarted)))
+        }
+        fun snapshot(total: Long) = NetworkQualityDnsPreflightTimings(socks, tcp, tls, request, read, total, JSONArray(events.toString()))
     }
 
     fun resolve(loopbackPort: Int, timeoutMs: Int): List<String> =
@@ -89,7 +101,7 @@ internal object NetworkQualityDnsPreflight {
         try {
             var current = "mensura.cdn-apple.com"
             repeat(8) {
-                val json = query(current, loopbackPort, deadline, timings)
+                val json = query(current, loopbackPort, deadline, timings, started)
                 val status = json.optInt("Status", -1)
                 if (status != 0) {
                     throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
@@ -129,7 +141,7 @@ internal object NetworkQualityDnsPreflight {
         }
     }
 
-    private fun query(name: String, port: Int, deadline: Long, t: Timings): JSONObject {
+    private fun query(name: String, port: Int, deadline: Long, t: Timings, overallStarted: Long): JSONObject {
         val raw = Socket()
         var secure: SSLSocket? = null
         try {
@@ -140,7 +152,7 @@ internal object NetworkQualityDnsPreflight {
                 raw.soTimeout = phaseTimeout(deadline, SOCKS_CONNECT_BUDGET_MS)
             } catch (e: SocketTimeoutException) {
                 throw stageFailure(NetworkQualityDnsFailureStage.SOCKS_PROXY_CONNECT, e)
-            } finally { t.socks += elapsedMs(socksStart) }
+            } finally { t.socks += elapsedMs(socksStart); t.record("socks_connect", socksStart, overallStarted) }
 
             // Perform SOCKS5 negotiation explicitly so the local proxy TCP connect and
             // the requested DoH destination connect have distinct, diagnosable phases.
@@ -175,7 +187,7 @@ internal object NetworkQualityDnsPreflight {
                 throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.TARGET_TCP_CONNECT, e)
-            } finally { t.tcp += elapsedMs(tcpStart) }
+            } finally { t.tcp += elapsedMs(tcpStart); t.record("tcp_connect", tcpStart, overallStarted) }
 
             val tlsStart = System.nanoTime()
             try {
@@ -189,7 +201,7 @@ internal object NetworkQualityDnsPreflight {
                 secure.startHandshake()
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
-            } finally { t.tls += elapsedMs(tlsStart) }
+            } finally { t.tls += elapsedMs(tlsStart); t.record("tls_handshake", tlsStart, overallStarted) }
 
             val path = "/resolve?name=" + URLEncoder.encode(name, "UTF-8") + "&type=A"
             val request = "GET $path HTTP/1.1\r\nHost: $DOH_HOST\r\nAccept: application/dns-json\r\nConnection: close\r\n\r\n"
@@ -200,7 +212,7 @@ internal object NetworkQualityDnsPreflight {
                 secure.outputStream.flush()
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_REQUEST, e)
-            } finally { t.request += elapsedMs(requestStart) }
+            } finally { t.request += elapsedMs(requestStart); t.record("http_request", requestStart, overallStarted) }
 
             val readStart = System.nanoTime()
             val response = try {
@@ -218,7 +230,7 @@ internal object NetworkQualityDnsPreflight {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.HTTP_READ, e)
-            } finally { t.read += elapsedMs(readStart) }
+            } finally { t.read += elapsedMs(readStart); t.record("http_read", readStart, overallStarted) }
 
             val headerEnd = indexOf(response, byteArrayOf(13, 10, 13, 10))
             if (headerEnd < 0) throw stageFailure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
