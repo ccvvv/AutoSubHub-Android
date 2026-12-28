@@ -287,10 +287,12 @@ internal object NetworkQualityDnsPreflight {
 
     private fun resolveSocksFailureStage(
         requestedStage: NetworkQualityDnsFailureStage,
-        error: Exception
+        error: Exception,
+        totalDeadline: Long
     ): NetworkQualityDnsFailureStage =
         if (error is SocketTimeoutException &&
-            error.message.orEmpty().contains("total preflight deadline", ignoreCase = true)) {
+            (System.nanoTime() >= totalDeadline ||
+                error.message.orEmpty().contains("total preflight deadline", ignoreCase = true))) {
             NetworkQualityDnsFailureStage.PREFLIGHT_DEADLINE
         } else requestedStage
 
@@ -327,7 +329,7 @@ internal object NetworkQualityDnsPreflight {
                 throw IOException("SOCKS5 proxy rejected no-auth negotiation; version=${greeting[0].toInt() and 0xff}, method=${greeting[1].toInt() and 0xff}")
             }
         } catch (e: Exception) {
-            throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e), null, cause = e)
+            throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_NEGOTIATION, e, totalDeadline), null, cause = e)
         } finally {
             onTiming("negotiation", negotiationStart, elapsedMs(negotiationStart), null)
         }
@@ -344,7 +346,7 @@ internal object NetworkQualityDnsPreflight {
                     socket.getOutputStream().flush()
                 }
             } catch (e: Exception) {
-                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e),
+                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_REQUEST_WRITE, e, totalDeadline),
                     null, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_write", writeStart, elapsedMs(writeStart), null)
@@ -354,7 +356,7 @@ internal object NetworkQualityDnsPreflight {
             val header = try {
                 readExact(socket, 4, connectDeadline, totalDeadline)
             } catch (e: Exception) {
-                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e),
+                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_HEADER, e, totalDeadline),
                     null, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_header", headerStart, elapsedMs(headerStart), responseStatus)
@@ -385,7 +387,7 @@ internal object NetworkQualityDnsPreflight {
                 }
                 readExact(socket, addressLength + 2, connectDeadline, totalDeadline)
             } catch (e: Exception) {
-                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS, e),
+                throw Socks5ConnectFailure(resolveSocksFailureStage(NetworkQualityDnsFailureStage.SOCKS_CONNECT_RESPONSE_ADDRESS, e, totalDeadline),
                     responseStatus, connectStart, elapsedMs(connectStart), e)
             } finally {
                 onTiming("connect_address", addressStart, elapsedMs(addressStart), responseStatus)
