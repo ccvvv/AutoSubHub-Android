@@ -266,10 +266,29 @@ class PhoneProbeStagePolicyTest {
             "[12:34:56] 预筛速度区间分布：<1 Mbps: 1 | 1-3 Mbps: 1 | 3-5 Mbps: 1 | 5-10 Mbps: 1 | >=10 Mbps: 1"))
     }
 
-    @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
-        assertEquals(10, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
-        assertEquals(7, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+    @Test fun downloadPrefilterConcurrencyIsFixedAtFour() {
+        assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
+        assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
+        assertEquals(3, PhoneProbeStagePolicy.downloadPrefilterWorkers(3))
         assertEquals(0, PhoneProbeStagePolicy.downloadPrefilterWorkers(0))
+    }
+
+    @Test fun prefilterDistributionUsesStableTailSpeedWhenAvailable() {
+        val rows = listOf(
+            org.json.JSONObject().put("status", "prefilter_failed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_failed")
+                    .put("total_bytes", 50_000_000).put("avg_speed_mbps", 40.0)
+                    .put("steady_speed_mbps", 16.0)),
+            org.json.JSONObject().put("status", "prefilter_passed").put("download_prefilter",
+                org.json.JSONObject().put("status", "prefilter_passed")
+                    .put("total_bytes", 50_000_000).put("avg_speed_mbps", 16.0)
+                    .put("steady_speed_mbps", 32.0))
+        )
+        val summary = PhoneProbeStagePolicy.downloadPrefilterSummary(rows)
+        assertEquals(1, summary.oneToThree)
+        assertEquals(1, summary.threeToFive)
+        assertEquals(1, summary.passed)
+        assertEquals(1, summary.lowSpeedRejected)
     }
 
     @Test fun streamingWorkersNeverExceedTwenty() {
