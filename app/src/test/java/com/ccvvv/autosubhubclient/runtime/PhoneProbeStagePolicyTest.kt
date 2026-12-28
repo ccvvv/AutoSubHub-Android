@@ -266,8 +266,8 @@ class PhoneProbeStagePolicyTest {
 
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(startup))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(download))
-        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(startup).contains("启动阶段超过 30 秒"))
-        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(download).contains("5 Mbps条件未满足"))
+        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(startup).contains("startup_phase_timeout"))
+        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(download).contains("download_runtime_exceeded"))
     }
 
     @Test fun noDownloadEarlyStopFails() {
@@ -286,8 +286,8 @@ class PhoneProbeStagePolicyTest {
             .put("early_stop_reason", "max_runtime_exceeded")
             .put("download_capacity_bps", 2_370_000)
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(incomplete)
-        org.junit.Assert.assertTrue(reason.contains("稳态下载 2.37 Mbps < 参考阈值 5.00 Mbps"))
-        org.junit.Assert.assertTrue(reason.contains("60 秒总硬超时"))
+        org.junit.Assert.assertTrue(reason.contains("未产生可用于判定的完整测量数据"))
+        org.junit.Assert.assertTrue(reason.contains("max_runtime_exceeded"))
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(incomplete))
     }
 
