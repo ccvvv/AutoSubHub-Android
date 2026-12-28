@@ -134,32 +134,10 @@ internal object NetworkQualityDnsPreflight {
         val deadline = started + TimeUnit.MILLISECONDS.toNanos(budget.toLong())
         val timings = Timings()
         try {
-            var current = "mensura.cdn-apple.com"
-            repeat(8) {
-                val json = query(current, loopbackPort, deadline, timings, started)
-                val status = json.optInt("Status", -1)
-                if (status != 0) {
-                    throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
-                        "DoH DNS status=$status for $current", started, timings)
-                }
-                val answers = json.optJSONArray("Answer")
-                var cname: String? = null
-                val ips = mutableListOf<String>()
-                if (answers != null) for (i in 0 until answers.length()) {
-                    val answer = answers.optJSONObject(i) ?: continue
-                    when (answer.optInt("type")) {
-                        1, 28 -> answer.optString("data").takeIf { it.isNotBlank() }?.let(ips::add)
-                        5 -> answer.optString("data").trimEnd('.').takeIf { it.isNotBlank() }?.let { cname = it }
-                    }
-                }
-                if (ips.isNotEmpty()) return NetworkQualityDnsPreflightResult(
-                    ips.distinct(), timings.snapshot(elapsedMs(started))
-                )
-                current = cname ?: throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
-                    "DNS response contains no A/AAAA/CNAME record for $current", started, timings)
+            val addresses = resolveDnsChain("mensura.cdn-apple.com") { current ->
+                query(current, loopbackPort, deadline, timings, started)
             }
-            throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
-                "DNS CNAME chain exceeded 8 records", started, timings)
+            return NetworkQualityDnsPreflightResult(addresses, timings.snapshot(elapsedMs(started)))
         } catch (e: NetworkQualityDnsPreflightException) {
             throw e
         } catch (e: StageFailure) {
@@ -170,10 +148,52 @@ internal object NetworkQualityDnsPreflight {
         } catch (e: JSONException) {
             throw failure(NetworkQualityDnsFailureStage.DNS_RESPONSE_PARSE,
                 "invalid DoH JSON: ${e.message}", started, timings)
+        } catch (e: DnsAnswerException) {
+            throw failure(NetworkQualityDnsFailureStage.DNS_RESOLUTION,
+                "DNS status=${e.dnsStatus ?: "invalid"}: ${e.message}", started, timings)
         } catch (e: Exception) {
             throw failure(NetworkQualityDnsFailureStage.PREFLIGHT_IO,
                 "${e.javaClass.simpleName}: ${e.message}", started, timings)
         }
+    }
+
+    internal data class DnsAnswer(
+        val addresses: List<String>,
+        val cname: String?,
+        val status: Int
+    )
+
+    internal class DnsAnswerException(message: String, val dnsStatus: Int? = null) : IOException(message)
+
+    internal fun parseDnsAnswer(json: JSONObject): DnsAnswer {
+        val status = json.optInt("Status", -1)
+        if (status != 0) throw DnsAnswerException("DNS response status=$status", status)
+        val answers = json.optJSONArray("Answer")
+        var cname: String? = null
+        val addresses = mutableListOf<String>()
+        if (answers != null) for (index in 0 until answers.length()) {
+            val answer = answers.optJSONObject(index) ?: continue
+            when (answer.optInt("type")) {
+                1, 28 -> answer.optString("data").takeIf { it.isNotBlank() }?.let(addresses::add)
+                5 -> answer.optString("data").trimEnd('.').takeIf { it.isNotBlank() }?.let { cname = it }
+            }
+        }
+        return DnsAnswer(addresses.distinct(), cname, status)
+    }
+
+    internal fun resolveDnsChain(
+        initialName: String,
+        query: (String) -> JSONObject
+    ): List<String> {
+        var current = initialName
+        repeat(8) {
+            val answer = parseDnsAnswer(query(current))
+            if (answer.addresses.isNotEmpty()) return answer.addresses
+            current = answer.cname ?: throw DnsAnswerException(
+                "DNS response contains no A/AAAA/CNAME record for $current"
+            )
+        }
+        throw DnsAnswerException("DNS CNAME chain exceeded 8 records")
     }
 
     private fun query(name: String, port: Int, deadline: Long, t: Timings, overallStarted: Long): JSONObject {
