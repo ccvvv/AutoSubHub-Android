@@ -191,14 +191,15 @@ internal object NetworkQualityDnsPreflight {
 
             val tlsStart = System.nanoTime()
             try {
-                secure = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                val tlsSocket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(raw, DOH_HOST, 443, true) as SSLSocket
-                secure.soTimeout = phaseTimeout(deadline, TLS_BUDGET_MS)
-                val parameters = secure.sslParameters
+                secure = tlsSocket
+                tlsSocket.soTimeout = phaseTimeout(deadline, TLS_BUDGET_MS)
+                val parameters = tlsSocket.sslParameters
                 parameters.serverNames = listOf(SNIHostName(DOH_HOST))
                 parameters.endpointIdentificationAlgorithm = "HTTPS"
-                secure.sslParameters = parameters
-                secure.startHandshake()
+                tlsSocket.sslParameters = parameters
+                tlsSocket.startHandshake()
             } catch (e: Exception) {
                 throw stageFailure(NetworkQualityDnsFailureStage.TLS_HANDSHAKE, e)
             } finally { t.tls += elapsedMs(tlsStart); t.record("tls_handshake", tlsStart, overallStarted) }
