@@ -267,8 +267,7 @@ class DownloadPrefilterTest {
                 now += elapsed.coerceAtLeast(1L)
                 bytes
             },
-            nowMs = { now },
-            sleep = { now += it }
+            nowMs = { now }
         )
         logResult("completed_low_speed_not_retried", result)
         assertEquals("prefilter_failed", result.status)
