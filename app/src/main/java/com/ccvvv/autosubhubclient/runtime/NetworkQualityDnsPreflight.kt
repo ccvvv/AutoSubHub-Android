@@ -181,7 +181,7 @@ internal object NetworkQualityDnsPreflight {
             val tcpStart = System.nanoTime()
             try {
                 raw.soTimeout = phaseTimeout(deadline, TARGET_CONNECT_BUDGET_MS)
-                raw.getOutputStream().write(byteArrayOf(5, 1, 0, 1, 8, 8, 8, 8, 1, 187).map(Int::toByte).toByteArray())
+                raw.getOutputStream().write(byteArrayOf(5.toByte(), 1.toByte(), 0.toByte(), 1.toByte(), 8.toByte(), 8.toByte(), 8.toByte(), 8.toByte(), 1.toByte(), 187.toByte()))
                 raw.getOutputStream().flush()
                 val head = readExact(raw, 4)
                 check(head[0].toInt() == 5 && head[1].toInt() == 0) {
