@@ -1056,10 +1056,15 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
                         val meanDownloadBps = if (measured) probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L)) else 0L
-                        val steadyDownloadBps = if (measured) {
+                        val lastTwoSecondsDownloadBps: Long =
                             probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                                .takeIf { value: Long -> value > 0L } ?: meanDownloadBps
-                        } else 0L
+                        val steadyDownloadBps: Long = if (!measured) {
+                            0L
+                        } else if (lastTwoSecondsDownloadBps > 0L) {
+                            lastTwoSecondsDownloadBps
+                        } else {
+                            meanDownloadBps
+                        }
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
