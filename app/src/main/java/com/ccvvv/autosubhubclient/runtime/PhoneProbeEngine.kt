@@ -1002,12 +1002,14 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             preflightResult = dnsResult,
                             timeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs,
                             onPreflightFailure = { failureStage, reason, timings ->
+                                timings.put("native_dns_path_diagnostics", NetworkQualityConfigBuilder.dnsPathDiagnostics(outboundTag))
                                 onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
                             },
                             startNative = { preflight ->
                                 val ips = preflight.addresses
                                 val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
                                 val timingJson = preflight.timings.toJson()
+                                    .put("native_dns_path_diagnostics", NetworkQualityConfigBuilder.dnsPathDiagnostics(outboundTag))
                                 onProgress("【Network Quality】节点：$name；DNS 预检通过；mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=$timingJson")
                                 try {
                                     singBoxCore!!.networkQuality(
