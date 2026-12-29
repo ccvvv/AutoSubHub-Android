@@ -2,34 +2,24 @@
 set -euo pipefail
 
 VERSION="1.14.11"
+ARCHIVE="sing-box-${VERSION}-android-arm64.tar.gz"
+URL="https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/${ARCHIVE}"
+EXPECTED_SHA256="04aa5868820357d39117ae30ac895651338947fa8d4b1c200206ece192258406"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-SOURCE="$TMP/sing-box"
-
-git clone --quiet --depth 1 --branch "v$VERSION" https://github.com/SagerNet/sing-box.git "$SOURCE"
-bash "$ROOT/scripts/patch-sing-box-skip-idle.sh" "$SOURCE"
-
-cd "$SOURCE"
-go test ./common/networkquality
-
-go install -v ./cmd/internal/build
-export CC="aarch64-linux-android23-clang"
-export CXX="${CC}++"
-export BUILD_TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-export LDFLAGS_SHARED="$(cat release/LDFLAGS)"
-export BUILD_GOOS="android"
-export BUILD_GOARCH="arm64"
 
 mkdir -p "$ROOT/app/src/main/assets"
-GOOS="$BUILD_GOOS" GOARCH="$BUILD_GOARCH" build go build -v -trimpath \
-  -o "$ROOT/app/src/main/assets/sing-box-android-arm64" \
-  -tags "$BUILD_TAGS" \
-  -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=1.14.11-autosubhub-skip-idle' $LDFLAGS_SHARED -s -w -buildid=" \
-  ./cmd/sing-box
+curl --fail --location --retry 3 --retry-delay 2 "$URL" -o "$TMP/$ARCHIVE"
+ACTUAL_SHA256="$(sha256sum "$TMP/$ARCHIVE" | awk '{print $1}')"
+echo "Expected sing-box SHA-256: $EXPECTED_SHA256"
+echo "Actual sing-box SHA-256:   $ACTUAL_SHA256"
+test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
 
+tar -tzf "$TMP/$ARCHIVE" > "$TMP/archive.list"
+BINARY_PATH="$(grep -E '(^|/)sing-box$' "$TMP/archive.list" | head -n 1)"
+test -n "$BINARY_PATH"
+tar -xzf "$TMP/$ARCHIVE" -C "$TMP" "$BINARY_PATH"
+install -m 0755 "$TMP/$BINARY_PATH" "$ROOT/app/src/main/assets/sing-box-android-arm64"
 test -s "$ROOT/app/src/main/assets/sing-box-android-arm64"
-file "$ROOT/app/src/main/assets/sing-box-android-arm64"
-readelf -h "$ROOT/app/src/main/assets/sing-box-android-arm64" | grep -E "Machine:.*AArch64"
-sha256sum "$ROOT/app/src/main/assets/sing-box-android-arm64"
-echo "Built patched sing-box $VERSION Android ARM64 core with standalone Idle Latency probes disabled."
+echo "Installed verified sing-box $VERSION Android ARM64 binary."
