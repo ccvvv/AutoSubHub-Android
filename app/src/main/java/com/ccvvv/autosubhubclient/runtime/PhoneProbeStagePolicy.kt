@@ -15,6 +15,23 @@ object PhoneProbeStagePolicy {
 
     enum class Gate { PASSED, FAILED, NOT_APPLICABLE, INFRASTRUCTURE_ERROR }
 
+    /** Maximum number of fast-prefilter survivors sent to the final Network Quality stage. */
+    const val NETWORK_QUALITY_CANDIDATE_LIMIT = 50
+
+    /** Rank only successful prefilter results by their measured five-second throughput (stored in Mbps). */
+    fun rankDownloadPrefilterCandidates(rows: List<JSONObject>, limit: Int = NETWORK_QUALITY_CANDIDATE_LIMIT): List<JSONObject> {
+        require(limit >= 0)
+        return rows.withIndex()
+            .filter { (_, row) -> row.optString("status") in setOf("prefilter_passed", "passed") }
+            .sortedWith(compareByDescending<IndexedValue<JSONObject>> { (_, row) ->
+                val recorded = row.optDouble("avg_speed_mbps_prefilter", Double.NaN)
+                if (recorded.isFinite()) recorded
+                else row.optJSONObject("download_prefilter")?.optDouble("avg_speed_mbps", 0.0) ?: 0.0
+            }.thenBy { it.index })
+            .take(limit)
+            .map { it.value }
+    }
+
     data class DownloadPrefilterSummary(
         val belowOne: Int, val oneToThree: Int, val threeToFive: Int,
         val fiveToTen: Int, val tenOrMore: Int, val noDataErrors: Int,

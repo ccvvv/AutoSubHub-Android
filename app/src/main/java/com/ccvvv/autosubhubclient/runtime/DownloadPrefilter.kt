@@ -8,12 +8,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 
-/** Five-second, serial-request download gate (3 MB/s = 24 Mbps). Network Quality itself is not changed. */
+/** Five-second, serial-request download gate (1 MB/s = 8 Mbps). Network Quality itself is not changed. */
 internal object DownloadPrefilter {
     const val WINDOW_MS = 5_000L
     const val BYTE_LIMIT = 25_000_000L
-    const val MIN_SPEED_MBPS = 24.0
-    const val MIN_SPEED_MB_PER_SEC = 3.0
+    const val MIN_SPEED_MBPS = 8.0
+    const val MIN_SPEED_MB_PER_SEC = 1.0
     const val CONFIG_URL = "https://mensura.cdn-apple.com/api/v1/gm/config"
 
     data class Result(
@@ -25,7 +25,7 @@ internal object DownloadPrefilter {
         val error: String? = null
     )
 
-    /** Testable serial request loop. Stop at 25 MB only after the 3 MB/s (24 Mbps) gate is met. */
+    /** Testable serial request loop. Stop at 25 MB only after the 1 MB/s (8 Mbps) gate is met. */
     fun measure(
         fetch: (remainingMs: Long, remainingBytes: Long) -> Long,
         nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
@@ -40,7 +40,7 @@ internal object DownloadPrefilter {
             if (remainingMs <= 0L) break
             val received = try {
                 // Keep requests serial and cap cumulative payload at 25 MB.
-                // The throughput threshold is 3 MB/s (24 Mbps); slower nodes use the full 5-second window.
+                // The throughput threshold is 1 MB/s (8 Mbps); slower nodes use the full 5-second window.
                 fetch(remainingMs, (BYTE_LIMIT - total).coerceAtLeast(0L))
             } catch (failure: Exception) {
                 error = failure.javaClass.simpleName + ": " + failure.message.orEmpty().take(400)
