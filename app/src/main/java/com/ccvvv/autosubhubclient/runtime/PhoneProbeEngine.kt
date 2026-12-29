@@ -95,7 +95,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 runCatching { JSONObject(checkpointFile.readText()) }.getOrNull()
             } else null
             val reusableCheckpoint = existingCheckpoint != null &&
-                existingCheckpoint.optInt("checkpoint_version", -1) == 3 &&
+                existingCheckpoint.optInt("checkpoint_version", -1) == 4 &&
                 existingCheckpoint.optString("candidate_sha256") == originalHash &&
                 existingCheckpoint.optString("candidate_commit") == bundle.candidateCommit &&
                 existingCheckpoint.optInt("candidate_count", -1) == bundle.candidateCount &&
@@ -244,7 +244,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         onProgress("Network Quality 候选排序：快速筛选通过 ${eligibleStageIndexes.size} 个，按实测下载速度降序选取前 ${rankedIndexes.size} 个（上限 ${PhoneProbeStagePolicy.NETWORK_QUALITY_CANDIDATE_LIMIT}）。")
                         rankedRows.forEachIndexed { rank, row ->
                             val speedMbps = row.optDouble("avg_speed_mbps_prefilter", 0.0)
-                            onProgress("【Network Quality 候选排名】${rank + 1}/${rankedRows.size} ${row.optString("name", row.optString("node_id"))}：${String.format(java.util.Locale.US, "%.2f", speedMbps / 8.0)} MB/s")
+                            val nodeName = allNodes.nodeName(rankedIndexes[rank])
+                            onProgress("【Network Quality 候选排名】${rank + 1}/${rankedRows.size} $nodeName：${String.format(java.util.Locale.US, "%.2f", speedMbps / 8.0)} MB/s")
                         }
                         rankedIndexes
                     } else eligibleStageIndexes
