@@ -1,7 +1,7 @@
 diff --git a/common/networkquality/networkquality.go b/common/networkquality/networkquality.go
 --- a/common/networkquality/networkquality.go
 +++ b/common/networkquality/networkquality.go
-@@ -715,6 +715,8 @@
+@@ -715,25 +715,9 @@
  	report(Progress{
  		Phase:            PhaseUpload,
  		DownloadCapacity: download.capacity,
@@ -10,26 +10,37 @@ diff --git a/common/networkquality/networkquality.go b/common/networkquality/net
 +		DownloadRPMAccuracy:      download.rpmAccuracy,
  		IdleLatencyMs:    idleLatency,
  	})
-@@ -728,8 +730,10 @@
- 		report(Progress{
- 			Phase:            PhaseUpload,
- 			DownloadCapacity: download.capacity,
-+			DownloadCapacityAccuracy: download.capacityAccuracy,
-+			DownloadRPMAccuracy:      download.rpmAccuracy,
- 			UploadCapacity:   capacity,
- 			DownloadRPM:      download.rpm,
- 			UploadRPM:        rpm,
- 			IdleLatencyMs:    idleLatency,
- 		})
+-	upload, err := measureDirection(ctx, factory, directionPlan{
+-		dataURL:         resolved.uploadURL,
+-		probeURL:        resolved.smallURL,
+-		connectEndpoint: resolved.connectEndpoint,
+-		isUpload:        true,
+-	}, probeBytes, uploadRuntime, func(capacity int64, rpm int32) {
+-		report(Progress{
+-			Phase:            PhaseUpload,
+-			DownloadCapacity: download.capacity,
+-			UploadCapacity:   capacity,
+-			DownloadRPM:      download.rpm,
+-			UploadRPM:        rpm,
+-			IdleLatencyMs:    idleLatency,
+-		})
+-	})
+-	if err != nil {
+-		return nil, nil, E.Cause(err, "measure upload")
+-	}
+-	return download, upload, nil
++	return download, &directionMeasurement{}, nil
+ }
 diff --git a/cmd/sing-box/cmd_api_networkquality.go b/cmd/sing-box/cmd_api_networkquality.go
 --- a/cmd/sing-box/cmd_api_networkquality.go
 +++ b/cmd/sing-box/cmd_api_networkquality.go
-@@ -127,3 +127,8 @@
+@@ -127,3 +127,7 @@
  	case networkquality.PhaseUpload:
 +		if progress.GetDownloadCapacity() > 0 {
 +			writeStderrLine(fmt.Sprintf("AUTOSUBHUB_NQ_DOWNLOAD_RESULT DownloadCapacityBps: %d DownloadCapacityAccuracy: %s DownloadRPM: %d DownloadRPMAccuracy: %s",
 +				progress.GetDownloadCapacity(), networkquality.Accuracy(progress.GetDownloadCapacityAccuracy()),
 +				progress.GetDownloadRPM(), networkquality.Accuracy(progress.GetDownloadRPMAccuracy())))
 +		}
- 		writeProgress(fmt.Sprintf("Upload: %s  RPM: %d",
- 			networkquality.FormatBitrate(progress.GetUploadCapacity()), progress.GetUploadRPM()))
+-		writeProgress(fmt.Sprintf("Upload: %s  RPM: %d",
+-			networkquality.FormatBitrate(progress.GetUploadCapacity()), progress.GetUploadRPM()))
+ 	}
