@@ -1599,7 +1599,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
         private const val NETWORK_QUALITY_SKIP_UPLOAD = true
-        private const val NETWORK_QUALITY_STABLE_SECONDS = 2
+        private const val NETWORK_QUALITY_STABLE_SECONDS = 3
         private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
         private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 3000
         private const val NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS = 100_000L
