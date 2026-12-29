@@ -253,7 +253,7 @@ class SingBoxCoreManager(
                     started.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                         while (true) {
                             val raw = reader.readLine() ?: break
-                            val clean = raw.replace(Regex("\\u001B\\[[;\d]*[ -/]*[@-~]"), "").trim()
+                            val clean = raw.replace(Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]"), "").trim()
                             if (clean.isNotEmpty()) {
                                 captured.add(clean)
                                 lines.offer(clean)
