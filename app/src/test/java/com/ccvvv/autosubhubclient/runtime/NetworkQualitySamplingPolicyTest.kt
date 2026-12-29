@@ -23,6 +23,13 @@ class NetworkQualitySamplingPolicyTest {
         assertTrue(NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0).stable)
     }
 
+    @Test fun aTailStillRisingByMoreThanFivePercentDoesNotPassYet() {
+        val samples = listOf(18.0, 19.0, 20.0, 21.0).map { it * 1_000_000.0 }
+        val times = (0L..3L).map { it * 1_000_000_000L }
+        val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0)
+        assertFalse(stability.stable)
+        assertTrue(stability.rangePct > 5.0)
+    }
     @Test fun aTailWithMoreThanFivePercentDropDoesNotPass() {
         val samples = listOf(20.0, 20.1, 19.9, 18.0).map { it * 1_000_000.0 }
         val times = (0L..3L).map { it * 1_000_000_000L }
