@@ -31,6 +31,7 @@ internal object NetworkQualitySamplingPolicy {
         val observationMs: Long,
         val variationPct: Double,
         val dropFromPeakPct: Double,
+        val rangePct: Double,
         val stable: Boolean
     )
 
@@ -49,8 +50,9 @@ internal object NetworkQualitySamplingPolicy {
         val peak = window.maxOrNull() ?: 0.0
         val last = window.lastOrNull() ?: 0.0
         val drop = if (peak > 0.0) ((peak - last).coerceAtLeast(0.0) / peak) * 100.0 else Double.POSITIVE_INFINITY
+        val range = if (mean > 0.0 && window.isNotEmpty()) ((peak - (window.minOrNull() ?: peak)) / mean) * 100.0 else Double.POSITIVE_INFINITY
         val complete = count >= windowSeconds + 1 && spanMs >= windowSeconds * 1000L
-        return Stability(count, spanMs, variation, drop, complete && variation <= thresholdPct && drop <= thresholdPct)
+        return Stability(count, spanMs, variation, drop, range, complete && variation <= thresholdPct && range <= thresholdPct && drop <= thresholdPct)
     }
     /** The last-two-second mean uses samples whose timestamps fall in that window. */
     fun metrics(
