@@ -2,7 +2,7 @@
 set -euo pipefail
 
 VERSION="1.14.11"
-SOURCE_COMMIT="1914b7044e237153661c19205a4f9f9fc525354d"
+SOURCE_COMMIT="dd41fd809165ededc39f55d8017713cc7a223b30"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -20,7 +20,7 @@ cd "$SOURCE"
 export CGO_ENABLED=1
 export CC="aarch64-linux-android23-clang"
 export CXX="${CC}++"
-BUILD_TAGS="$(tr -d '\n' < release/DEFAULT_BUILD_TAGS)"
+BUILD_TAGS="$(tr -d '\n' < release/DEFAULT_BUILD_TAGS_OTHERS)"
 LDFLAGS_SHARED="$(tr -d '\n' < release/LDFLAGS)"
 
 go install -v ./cmd/internal/build
