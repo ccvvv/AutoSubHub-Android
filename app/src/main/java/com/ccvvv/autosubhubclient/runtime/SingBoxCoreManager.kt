@@ -13,7 +13,6 @@ import java.util.concurrent.TimeUnit
  * Each worker owns one manager/process, avoiding libbox's process-global SetupOptions.
  */
 data class NetworkQualityRuntimeConfig(
-    val maxRuntimeSeconds: Int = 20,
     val noDownloadSeconds: Int = 3,
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
@@ -228,7 +227,6 @@ class SingBoxCoreManager(
         onProgress: (String) -> Unit = {}
     ): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
-        require(runtimeConfig.maxRuntimeSeconds in 5..60)
         require(runtimeConfig.noDownloadSeconds in 1..10) { "下载无数据超时配置无效" }
         require(runtimeConfig.lowSpeedThresholdBps > 0L && runtimeConfig.lowSpeedDurationSeconds > 0)
         require(runtimeConfig.downloadStableSeconds in 1..10)
@@ -249,11 +247,11 @@ class SingBoxCoreManager(
         var readerThread: Thread? = null
         try {
             qualityConfigFile.writeText(qualityConfig.toString(2))
-            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；封装硬超时=${runtimeConfig.maxRuntimeSeconds}s")
+            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；使用 sing-box 默认运行时设置")
             val started = ProcessBuilder(
                 "/system/bin/linker64", executable.absolutePath, "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath, "tools", "--outbound", outboundTag,
-                "networkquality", "--serial", "--max-runtime", runtimeConfig.maxRuntimeSeconds.toString()
+                "networkquality", "--serial"
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
             val processStartedAt = System.nanoTime()
@@ -337,7 +335,7 @@ class SingBoxCoreManager(
                 val stableNow = stableWindowCount >= runtimeConfig.downloadStableSeconds + 1 &&
                     stableWindowSpan >= runtimeConfig.downloadStableSeconds * 1000L &&
                     stablePct <= runtimeConfig.downloadStableThreshold
-                val canJudge = idleLatencyMs > 0L && firstPositiveDownloadAt > 0L && samples.size >= 6 && stableNow &&
+                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stableNow &&
                     !NetworkQualitySamplingPolicy.isStillRising(samples) && average > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
@@ -396,14 +394,6 @@ class SingBoxCoreManager(
             while (started.isAlive || !readerFinished.get() || lines.isNotEmpty()) {
                 val now = System.nanoTime()
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(now - processStartedAt)
-                if (elapsedMs >= runtimeConfig.maxRuntimeSeconds * 1000L) {
-                    onProgress("硬超时：${elapsedMs}ms；强制终止原生进程，保留已采集数据")
-                    started.destroyForcibly()
-                    started.waitFor(300, TimeUnit.MILLISECONDS)
-                    earlyResult = partial("incomplete", "max_runtime_exceeded", elapsedMs)
-                    break
-                }
-
                 val line = lines.poll(100, TimeUnit.MILLISECONDS)
                 if (line != null) {
                     onProgress("原生输出：${line.take(600)}")
@@ -549,7 +539,6 @@ class SingBoxCoreManager(
                 earlyResult.put("engine", actualVersion + "-tools-networkquality")
                     .put("engine_binary_sha256", binaryDigest)
                     .put("test_mode", "native_serial_download_first")
-                    .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                     .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                     .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                     .put("skip_upload", runtimeConfig.skipUpload)
@@ -580,7 +569,6 @@ class SingBoxCoreManager(
                 .put("download_variation_status", variationStatus)
                 .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
                 .put("test_mode", "native_serial_download_first")
-                .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
                 .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                 .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                 .put("skip_upload", runtimeConfig.skipUpload)
