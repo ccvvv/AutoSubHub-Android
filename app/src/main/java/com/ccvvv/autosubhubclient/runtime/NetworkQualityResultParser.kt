@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
  * The CLI writes this summary to stderr; the process runner captures both streams.
  */
 internal object NetworkQualityResultParser {
-    private val idlePattern = Regex("""(?m)^\s*Idle Latency:\s*(\d+)\s*ms\s*$""")
+    private val idlePattern = Regex("""(?mi)^\s*Idle Latency:\s*(?:(\d+)\s*ms|skipped)\s*$""")
     private val capacityPattern = Regex(
         """(?m)^\s*(Download|Upload) Capacity:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+Accuracy:\s*(Low|Medium|High)\s*$""",
         RegexOption.IGNORE_CASE
@@ -19,9 +19,12 @@ internal object NetworkQualityResultParser {
     )
 
     fun parse(output: String, engineVersion: String, binarySha256: String): JSONObject {
-        val idleLatency = idlePattern.find(output)?.groupValues?.get(1)?.toLongOrNull()
-            ?: error("Network Quality 缺少有效 Idle Latency")
-        require(idleLatency > 0L) { "Network Quality Idle Latency 无效" }
+        val idleMatch = idlePattern.find(output)
+            ?: error("Network Quality 缺少 Idle Latency 状态")
+        val idleLatencySkipped = idleMatch.value.contains("skipped", ignoreCase = true)
+        val idleLatency = if (idleLatencySkipped) 0L else
+            idleMatch.groupValues[1].toLongOrNull() ?: error("Network Quality Idle Latency 无效")
+        require(idleLatency >= 0L) { "Network Quality Idle Latency 无效" }
 
         val capacities = capacityPattern.findAll(output).associate {
             it.groupValues[1].lowercase() to Triple(
@@ -45,6 +48,7 @@ internal object NetworkQualityResultParser {
         return JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", idleLatency)
+            .put("idle_latency_skipped", idleLatencySkipped)
             .put("download_capacity_bps", downloadCapacity.first)
             .put("download_capacity", downloadCapacity.second)
             .put("download_capacity_accuracy", downloadCapacity.third)

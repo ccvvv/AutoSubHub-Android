@@ -87,7 +87,7 @@ jobs:
           echo "Actual certificate SHA-256:   $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
 
-      - name: Download and verify bundled sing-box core
+      - name: Download and verify official sing-box core
         run: bash scripts/fetch-sing-box.sh
 
       - name: Verify sing-box asset before packaging

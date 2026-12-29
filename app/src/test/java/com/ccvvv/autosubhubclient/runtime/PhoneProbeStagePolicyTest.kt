@@ -95,6 +95,23 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
+    @Test fun explicitlySkippedIdleLatencyDoesNotBypassDownloadQualityRequirements() {
+        val valid = org.json.JSONObject()
+            .put("status", "measured").put("idle_latency_ms", 0)
+            .put("idle_latency_skipped", true)
+            .put("download_capacity_mean_bps", 8_000_000)
+            .put("download_capacity_last_2s_bps", 8_000_000)
+            .put("download_rpm", 50).put("skip_upload", true)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(valid))
+        valid.put("download_capacity_last_2s_bps", 4_000_000)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
+        valid.put("download_capacity_last_2s_bps", 8_000_000).put("download_rpm", -1)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
+        val missingMarker = org.json.JSONObject(valid.toString())
+        missingMarker.remove("idle_latency_skipped")
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(missingMarker))
+    }
+
     @Test fun highDownloadVariationIsReportedButDoesNotFailSpeedBasedGate() {
         val result = org.json.JSONObject()
             .put("status", "measured")
