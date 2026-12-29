@@ -188,7 +188,19 @@ object PhoneProbeStagePolicy {
         val speedPassed = comparisonBps >= 5_000_000L ||
             (meanBps in 1 until 3_000_000L)
         if (!speedPassed) return Gate.FAILED
-        if (result.optBoolean("skip_upload", false)) return Gate.PASSED
+        if (result.optBoolean("skip_upload", false)) {
+            val requiredObservationMs = result.optLong("download_stability_min_observation_ms", 3_000L)
+            val observationMs = result.optLong("download_stability_observation_ms", 0L)
+            val windowSamples = result.optInt("download_stability_window_samples", 0)
+            val variationPct = result.optDouble("download_stability_variation_pct", Double.NaN)
+            val dropPct = result.optDouble("download_stability_drop_from_peak_pct", Double.NaN)
+            if (!result.optBoolean("download_measurement_complete", false) ||
+                !result.optBoolean("download_stability_valid", false) ||
+                requiredObservationMs < 3_000L || observationMs < requiredObservationMs ||
+                windowSamples < 4 || !variationPct.isFinite() || variationPct > 5.0 ||
+                !dropPct.isFinite() || dropPct > 5.0) return Gate.FAILED
+            return Gate.PASSED
+        }
         if (result.optBoolean("early_stop", false)) {
             if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
             return Gate.PASSED
