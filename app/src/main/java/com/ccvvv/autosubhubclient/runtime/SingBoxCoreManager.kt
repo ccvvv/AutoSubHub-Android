@@ -249,11 +249,11 @@ class SingBoxCoreManager(
         var readerThread: Thread? = null
         try {
             qualityConfigFile.writeText(qualityConfig.toString(2))
-            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；跳过 Idle Latency；仅下载=${runtimeConfig.skipUpload}；封装硬超时=${runtimeConfig.maxRuntimeSeconds}s")
+            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；封装硬超时=${runtimeConfig.maxRuntimeSeconds}s")
             val started = ProcessBuilder(
                 "/system/bin/linker64", executable.absolutePath, "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath, "tools", "--outbound", outboundTag,
-                "networkquality", "--serial", "--skip-idle-latency", "--max-runtime", runtimeConfig.maxRuntimeSeconds.toString()
+                "networkquality", "--serial", "--max-runtime", runtimeConfig.maxRuntimeSeconds.toString()
             ).directory(baseDir).redirectErrorStream(true).start()
             qualityProcess = started
             val processStartedAt = System.nanoTime()
@@ -276,6 +276,7 @@ class SingBoxCoreManager(
             }, "network-quality-output-reader").apply { isDaemon = true; start() }
 
             val downloadPattern = Regex("""Download:\s*([0-9]+(?:\.[0-9]+)?)\s*(Gbps|Mbps|Kbps|bps)\s+RPM:\s*(\d+)""", RegexOption.IGNORE_CASE)
+            val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             val samples = ArrayList<Double>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
@@ -307,7 +308,6 @@ class SingBoxCoreManager(
                 return attachDownloadMetrics(JSONObject()
                     .put("status", status).put("early_stop", true).put("early_stop_reason", reason)
                     .put("incomplete", status == "incomplete").put("idle_latency_ms", idleLatencyMs)
-                    .put("idle_latency_skipped", true)
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", "Low").put("download_rpm", lastDownloadRpm)
@@ -337,7 +337,7 @@ class SingBoxCoreManager(
                 val stableNow = stableWindowCount >= runtimeConfig.downloadStableSeconds + 1 &&
                     stableWindowSpan >= runtimeConfig.downloadStableSeconds * 1000L &&
                     stablePct <= runtimeConfig.downloadStableThreshold
-                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stableNow &&
+                val canJudge = idleLatencyMs > 0L && firstPositiveDownloadAt > 0L && samples.size >= 6 && stableNow &&
                     !NetworkQualitySamplingPolicy.isStillRising(samples) && average > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
@@ -371,7 +371,6 @@ class SingBoxCoreManager(
                 return attachDownloadMetrics(JSONObject()
                     .put("status", "measured").put("early_stop", true)
                     .put("early_stop_reason", reason).put("idle_latency_ms", idleLatencyMs)
-                    .put("idle_latency_skipped", true)
                     .put("download_capacity_bps", metrics.meanBps)
                     .put("download_capacity", if (metrics.meanBps > 0L) formatProgressBitrate(metrics.meanBps) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
@@ -409,6 +408,7 @@ class SingBoxCoreManager(
                 if (line != null) {
                     onProgress("原生输出：${line.take(600)}")
                     val lower = line.lowercase()
+                    idlePattern.find(line)?.groupValues?.get(1)?.toLongOrNull()?.let { idleLatencyMs = it }
                     if (Regex("""\bFATAL\b|\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
                         throw IllegalStateException("sing-box Network Quality 原生错误：${line.take(2000)}")
                     }
@@ -550,7 +550,6 @@ class SingBoxCoreManager(
                     .put("engine_binary_sha256", binaryDigest)
                     .put("test_mode", "native_serial_download_first")
                     .put("max_runtime_seconds", runtimeConfig.maxRuntimeSeconds)
-                    .put("idle_latency_skipped", true)
                     .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                     .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                     .put("skip_upload", runtimeConfig.skipUpload)
