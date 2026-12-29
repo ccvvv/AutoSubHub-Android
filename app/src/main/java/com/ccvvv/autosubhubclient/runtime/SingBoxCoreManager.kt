@@ -269,10 +269,6 @@ class SingBoxCoreManager(
                 }
             }, "network-quality-output-reader").apply { isDaemon = true; start() }
 
-            val resultPattern = Regex(
-                """AUTOSUBHUB_NQ_DOWNLOAD_RESULT\s+DownloadCapacityBps:\s*(\d+)\s+DownloadCapacityAccuracy:\s*(Low|Medium|High)\s+DownloadRPM:\s*(\d+)\s+DownloadRPMAccuracy:\s*(Low|Medium|High)""",
-                RegexOption.IGNORE_CASE
-            )
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             var idleLatencyMs = 0L
             var earlyResult: JSONObject? = null
@@ -309,37 +305,23 @@ class SingBoxCoreManager(
                         throw IllegalStateException("sing-box Network Quality 原生错误：${line.take(2000)}")
                     }
 
-                    val resultMatch = resultPattern.find(line)
-                    if (resultMatch != null) {
-                        val capacityBps = resultMatch.groupValues[1].toLongOrNull() ?: 0L
-                        val capacityAccuracy = resultMatch.groupValues[2].replaceFirstChar { it.uppercase() }
-                        val downloadRpm = resultMatch.groupValues[3].toIntOrNull() ?: 0
-                        val rpmAccuracy = resultMatch.groupValues[4].replaceFirstChar { it.uppercase() }
-                        if (capacityBps > 0L) {
-                            earlyResult = JSONObject()
-                                .put("status", "measured")
-                                .put("early_stop", true)
-                                .put("early_stop_reason", "native_download_capacity_result")
-                                .put("download_measurement_complete", true)
-                                .put("download_core_result_received", true)
-                                .put("download_capacity_bps", capacityBps)
-                                .put("download_capacity", formatProgressBitrate(capacityBps))
-                                .put("download_capacity_accuracy", capacityAccuracy)
-                                .put("download_rpm", downloadRpm)
-                                .put("download_rpm_accuracy", rpmAccuracy)
-                                .put("idle_latency_ms", idleLatencyMs)
-                                .put("skip_upload", true)
-                                .put("upload_test_status", "未执行（仅下载模式）")
-                                .put("upload_capacity_bps", 0L)
-                                .put("upload_capacity", "未执行（仅下载模式）")
-                                .put("upload_capacity_accuracy", "Low")
-                                .put("upload_rpm", 0)
-                                .put("upload_rpm_accuracy", "Low")
-                                .put("process_elapsed_ms", elapsedMs)
-                            onProgress("已取得核心最终 DownloadCapacity：${formatProgressBitrate(capacityBps)}；Accuracy=$capacityAccuracy；RPM=$downloadRpm；立即结束，不执行上传")
-                        } else {
-                            earlyResult = failedResult("native_download_capacity_invalid", elapsedMs)
-                        }
+                    val coreResult = NetworkQualityResultParser.parseNativeDownloadResult(line)
+                    if (coreResult != null) {
+                        val capacityBps = coreResult.getLong("download_capacity_bps")
+                        earlyResult = coreResult
+                            .put("early_stop", true)
+                            .put("early_stop_reason", "native_download_capacity_result")
+                            .put("download_capacity", formatProgressBitrate(capacityBps))
+                            .put("idle_latency_ms", idleLatencyMs)
+                            .put("skip_upload", true)
+                            .put("upload_test_status", "未执行（仅下载模式）")
+                            .put("upload_capacity_bps", 0L)
+                            .put("upload_capacity", "未执行（仅下载模式）")
+                            .put("upload_capacity_accuracy", "Low")
+                            .put("upload_rpm", 0)
+                            .put("upload_rpm_accuracy", "Low")
+                            .put("process_elapsed_ms", elapsedMs)
+                        onProgress("已取得核心最终 DownloadCapacity：${formatProgressBitrate(capacityBps)}；Accuracy=${coreResult.optString("download_capacity_accuracy")}；RPM=${coreResult.optInt("download_rpm")}；核心下载完成后不执行上传")
                         break
                     }
 
@@ -384,38 +366,6 @@ class SingBoxCoreManager(
             qualityConfigFile.delete()
             outputFile.delete()
         }
-    }
-
-    private fun parseProgressBitrate(value: String, unit: String): Double {
-        val multiplier = when (unit.lowercase()) {
-            "gbps" -> 1_000_000_000.0
-            "mbps" -> 1_000_000.0
-            "kbps" -> 1_000.0
-            "bps" -> 1.0
-            else -> 1.0
-        }
-        return (value.toDoubleOrNull() ?: 0.0) * multiplier
-    }
-
-    private fun coefficientOfVariationPct(samples: List<Double>): Double {
-        if (samples.isEmpty()) return 0.0
-        val mean = samples.average()
-        if (mean <= 0.0) return 0.0
-        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
-        return kotlin.math.sqrt(variance) / mean * 100.0
-    }
-
-    private fun isStableDownload(samples: List<Double>, maxVariationPct: Double = 5.0): Boolean {
-        if (samples.size < 6) return false
-        val mean = samples.average()
-        if (mean <= 0.0) return false
-        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
-        val coefficientOfVariation = kotlin.math.sqrt(variance) / mean
-        val rangeRatio = (samples.maxOrNull()!! - samples.minOrNull()!!) / mean
-        val firstHalfAverage = samples.take(3).average()
-        val secondHalfAverage = samples.takeLast(3).average()
-        val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
-        return coefficientOfVariation <= maxVariationPct / 100.0 && rangeRatio <= 0.10 && !upwardTrend
     }
 
     private fun formatProgressBitrate(bps: Long): String = when {
