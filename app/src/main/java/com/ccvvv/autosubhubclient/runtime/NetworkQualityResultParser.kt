@@ -18,6 +18,25 @@ internal object NetworkQualityResultParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val nativeDownloadResultPattern = Regex(
+        """AUTOSUBHUB_NQ_DOWNLOAD_RESULT\s+DownloadCapacityBps:\s*(\d+)\s+DownloadCapacityAccuracy:\s*(Low|Medium|High)\s+DownloadRPM:\s*(\d+)\s+DownloadRPMAccuracy:\s*(Low|Medium|High)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun parseNativeDownloadResult(line: String): JSONObject? {
+        val match = nativeDownloadResultPattern.find(line) ?: return null
+        val capacityBps = match.groupValues[1].toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val downloadRpm = match.groupValues[3].toIntOrNull() ?: return null
+        return JSONObject()
+            .put("status", "measured")
+            .put("download_capacity_bps", capacityBps)
+            .put("download_capacity_accuracy", match.groupValues[2].replaceFirstChar { it.uppercase() })
+            .put("download_rpm", downloadRpm)
+            .put("download_rpm_accuracy", match.groupValues[4].replaceFirstChar { it.uppercase() })
+            .put("download_core_result_received", true)
+            .put("download_measurement_complete", true)
+    }
+
     fun parse(output: String, engineVersion: String, binarySha256: String): JSONObject {
         // Idle Latency is informational only. Missing or unparseable latency
         // must not prevent a valid download-capacity result from being accepted.
