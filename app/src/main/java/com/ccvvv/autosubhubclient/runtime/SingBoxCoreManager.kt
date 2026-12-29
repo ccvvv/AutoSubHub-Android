@@ -18,7 +18,7 @@ data class NetworkQualityRuntimeConfig(
     val lowSpeedDurationSeconds: Int = 10,
     val concurrency: Int = 1,
     val skipUpload: Boolean = true,
-    val downloadStableSeconds: Int = 2,
+    val downloadStableSeconds: Int = 3,
     val downloadStableThreshold: Double = 5.0,
     val dnsPreflightTimeoutMs: Int = 3000,
     val downloadMinimumValidSpeedBps: Long = 100_000L,
@@ -326,65 +326,52 @@ class SingBoxCoreManager(
 
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
-                val stableWindowCount = (runtimeConfig.downloadStableSeconds + 1).coerceAtMost(samples.size)
-                val stableWindow = samples.takeLast(stableWindowCount)
-                val stableWindowSpan = if (stableWindowCount >= 2) {
-                    TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes[sampleTimes.size - stableWindowCount])
-                } else 0L
-                val stablePct = if (stableWindow.isEmpty()) Double.POSITIVE_INFINITY else coefficientOfVariationPct(stableWindow)
-                val stableNow = stableWindowCount >= runtimeConfig.downloadStableSeconds + 1 &&
-                    stableWindowSpan >= runtimeConfig.downloadStableSeconds * 1000L &&
-                    stablePct <= runtimeConfig.downloadStableThreshold
-                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stableNow &&
-                    !NetworkQualitySamplingPolicy.isStillRising(samples) && average > 0L && lastDownloadRpm >= 0
+                val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
+                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stability.stable && average > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
-                    .put("early_stop", true)
-                    .put("early_stop_reason", reason)
-                    .put("skip_upload", true)
+                    .put("early_stop", true).put("early_stop_reason", reason).put("skip_upload", true)
+                    .put("download_measurement_complete", true)
+                    .put("download_stability_valid", stability.stable)
+                    .put("download_stability_variation_pct", stability.variationPct)
+                    .put("download_stability_drop_from_peak_pct", stability.dropFromPeakPct)
+                    .put("download_stability_min_observation_ms", runtimeConfig.downloadStableSeconds * 1000L)
+                    .put("download_stability_sample_interval_ms", 1000)
                     .put("upload_test_status", "未执行（仅下载模式）")
-                    .put("upload_capacity", "未执行（仅下载模式）")
-                    .put("upload_capacity_accuracy", "Low")
-                    .put("upload_rpm", 0)
-                    .put("upload_rpm_accuracy", "Low")
+                    .put("upload_capacity", "未执行（仅下载模式）").put("upload_capacity_accuracy", "Low")
+                    .put("upload_rpm", 0).put("upload_rpm_accuracy", "Low")
                     .put("download_capacity_bps", average)
                     .put("download_capacity", if (average > 0L) formatProgressBitrate(average) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
                     .put("download_rpm", lastDownloadRpm.coerceAtLeast(0))
                     .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low")
                     .put("download_stability_samples", samples.size)
-                    .put("download_stability_observation_ms", stableWindowSpan)
-                    .put("download_stability_window_samples", stableWindowCount)
+                    .put("download_stability_observation_ms", stability.observationMs)
+                    .put("download_stability_window_samples", stability.windowSamples)
                     .put("download_stability_tolerance_pct", runtimeConfig.downloadStableThreshold))
             }
 
-            fun measuredDownloadResult(
-                reason: String,
-                stablePct: Double,
-                stableWindowSpan: Long,
-                stableWindowCount: Int,
-                rangePct: Double
-            ): JSONObject {
+            fun measuredDownloadResult(reason: String, stability: NetworkQualitySamplingPolicy.Stability): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stability.stable && metrics.meanBps > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(JSONObject()
-                    .put("status", "measured").put("early_stop", true)
+                    .put("status", if (canJudge) "measured" else "failed").put("early_stop", true)
                     .put("early_stop_reason", reason).put("idle_latency_ms", idleLatencyMs)
+                    .put("download_measurement_complete", true).put("download_stability_valid", stability.stable)
+                    .put("download_stability_variation_pct", stability.variationPct)
+                    .put("download_stability_drop_from_peak_pct", stability.dropFromPeakPct)
                     .put("download_capacity_bps", metrics.meanBps)
                     .put("download_capacity", if (metrics.meanBps > 0L) formatProgressBitrate(metrics.meanBps) else "not_measured")
                     .put("download_capacity_accuracy", if (samples.size >= 6) "High" else "Low")
-                    .put("download_rpm", lastDownloadRpm.coerceAtLeast(0))
-                    .put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low")
+                    .put("download_rpm", lastDownloadRpm.coerceAtLeast(0)).put("download_rpm_accuracy", if (samples.size >= 6) "High" else "Low")
                     .put("upload_capacity_bps", 0).put("upload_capacity", "未执行（仅下载模式）")
-                    .put("upload_capacity_accuracy", "Low").put("upload_rpm", 0)
-                    .put("upload_rpm_accuracy", "Low").put("skip_upload", true)
-                    .put("upload_test_status", "未执行（仅下载模式）")
-                    .put("download_stability_samples", samples.size)
-                    .put("download_stability_sample_interval_ms", 1000)
-                    .put("download_stability_min_observation_ms", runtimeConfig.downloadStableSeconds * 1000)
+                    .put("upload_capacity_accuracy", "Low").put("upload_rpm", 0).put("upload_rpm_accuracy", "Low")
+                    .put("skip_upload", true).put("upload_test_status", "未执行（仅下载模式）")
+                    .put("download_stability_samples", samples.size).put("download_stability_sample_interval_ms", 1000)
+                    .put("download_stability_min_observation_ms", runtimeConfig.downloadStableSeconds * 1000L)
                     .put("download_stability_tolerance_pct", runtimeConfig.downloadStableThreshold)
-                    .put("download_stability_observation_ms", stableWindowSpan)
-                    .put("download_stability_window_samples", stableWindowCount)
-                    .put("download_stability_range_pct", rangePct)
+                    .put("download_stability_observation_ms", stability.observationMs)
+                    .put("download_stability_window_samples", stability.windowSamples)
                     .put("download_variation_pct", coefficientOfVariationPct(samples))
                     .put("download_variation_status", if (coefficientOfVariationPct(samples) > runtimeConfig.downloadStableThreshold) "high" else "normal")
                     .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
@@ -470,36 +457,15 @@ class SingBoxCoreManager(
                             if (samples.size > NetworkQualitySamplingPolicy.MAX_SAMPLES) { samples.removeAt(0); sampleTimes.removeAt(0) }
                             val span = if (sampleTimes.size >= 2) TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
                             onProgress("有效采样：${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}；观测：${span}ms；波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
-                            val sampleMean = samples.average()
-                            val stableWindowCount = (runtimeConfig.downloadStableSeconds + 1).coerceAtMost(samples.size)
-                            val stableWindow = samples.takeLast(stableWindowCount)
-                            val stableWindowSpan = if (stableWindowCount >= 2) {
-                                TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes[sampleTimes.size - stableWindowCount])
-                            } else 0L
-                            val stablePct = coefficientOfVariationPct(stableWindow)
-                            val stableNow = stableWindowCount >= runtimeConfig.downloadStableSeconds + 1 &&
-                                stableWindowSpan >= runtimeConfig.downloadStableSeconds * 1000L &&
-                                stablePct <= runtimeConfig.downloadStableThreshold
-                            val rangePct = if (sampleMean > 0.0) (stableWindow.maxOrNull()!! - stableWindow.minOrNull()!!) / sampleMean * 100.0 else 0.0
-                            val stillRising = NetworkQualitySamplingPolicy.isStillRising(samples)
-                            if (runtimeConfig.skipUpload && samples.size == 6 && stableNow) {
-                                if (stillRising) {
-                                    val recent3 = samples.takeLast(3).average()
-                                    val previous3 = samples.takeLast(6).take(3).average()
-                                    onProgress("趋势检测：6/10 暂不提前结束；前3样本均值=${String.format(java.util.Locale.US, "%.2f", previous3 / 1_000_000.0)} Mbps；最近3样本均值=${String.format(java.util.Locale.US, "%.2f", recent3 / 1_000_000.0)} Mbps；上升超过10%，继续采样")
-                                } else {
-                                    onProgress("仅下载模式：6/10 采样已稳定；最近连续 ${runtimeConfig.downloadStableSeconds}s 波动 ${String.format(java.util.Locale.US, "%.2f", stablePct)}% ≤ ${runtimeConfig.downloadStableThreshold}%；趋势未上升超过10%，主动提前结束")
-                                    earlyResult = measuredDownloadResult(
-                                        "download_throughput_stable", stablePct, stableWindowSpan, stableWindowCount, rangePct
-                                    )
-                                    break
-                                }
+                            val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
+                            if (runtimeConfig.skipUpload && samples.size >= 6 && stability.stable) {
+                                onProgress("仅下载模式：最近连续 ${runtimeConfig.downloadStableSeconds}s 稳定；窗口采样 ${stability.windowSamples} 个、覆盖 ${stability.observationMs}ms；波动 ${String.format(java.util.Locale.US, "%.2f", stability.variationPct)}%；末段较窗口峰值下降 ${String.format(java.util.Locale.US, "%.2f", stability.dropFromPeakPct)}%；主动结束下载，不执行上传")
+                                earlyResult = measuredDownloadResult("download_throughput_stable", stability)
+                                break
                             }
                             if (runtimeConfig.skipUpload && samples.size >= NetworkQualitySamplingPolicy.MAX_SAMPLES) {
-                                onProgress("仅下载模式：达到 10/10 采样上限；停止继续采样，输出均值、峰值和最近2秒稳态均值")
-                                earlyResult = measuredDownloadResult(
-                                    "download_max_samples_reached", stablePct, stableWindowSpan, stableWindowCount, rangePct
-                                )
+                                onProgress(if (stability.stable) "仅下载模式：达到10个采样点，3秒稳定窗口有效，结束下载测速" else "仅下载模式：达到10个采样点仍未满足3秒稳定窗口（至少4个样本、覆盖3000ms、波动及末段下降均≤5%），判定失败")
+                                earlyResult = measuredDownloadResult("download_max_samples_reached", stability)
                                 break
                             }
                         }
