@@ -5,7 +5,6 @@ import kotlin.math.roundToLong
 /** Trend and summary calculations for the serial Network Quality download samples. */
 internal object NetworkQualitySamplingPolicy {
     const val MAX_SAMPLES = 10
-    private const val TREND_WINDOW_SIZE = 3
     private const val DEFAULT_STEADY_WINDOW_MS = 2_000L
 
     data class Metrics(
@@ -27,6 +26,32 @@ internal object NetworkQualitySamplingPolicy {
         return previousMean > 0.0 && recentMean > previousMean * riseRatio
     }
 
+    data class Stability(
+        val windowSamples: Int,
+        val observationMs: Long,
+        val variationPct: Double,
+        val dropFromPeakPct: Double,
+        val stable: Boolean
+    )
+
+    /** Evaluate only the rolling tail window; earlier ramp-up is diagnostic, not a rejection. */
+    fun stability(samplesBps: List<Double>, sampleTimesNanos: List<Long>, windowSeconds: Int = 3, thresholdPct: Double = 5.0): Stability {
+        require(samplesBps.size == sampleTimesNanos.size)
+        require(windowSeconds > 0 && thresholdPct >= 0.0)
+        val count = (windowSeconds + 1).coerceAtMost(samplesBps.size)
+        val window = samplesBps.takeLast(count)
+        val spanMs = if (count >= 2) (sampleTimesNanos.last() - sampleTimesNanos[sampleTimesNanos.size - count]) / 1_000_000L else 0L
+        val mean = window.average()
+        val variation = if (window.isEmpty() || mean <= 0.0) Double.POSITIVE_INFINITY else {
+            val variance = window.sumOf { (it - mean) * (it - mean) } / window.size
+            kotlin.math.sqrt(variance) / mean * 100.0
+        }
+        val peak = window.maxOrNull() ?: 0.0
+        val last = window.lastOrNull() ?: 0.0
+        val drop = if (peak > 0.0) ((peak - last).coerceAtLeast(0.0) / peak) * 100.0 else Double.POSITIVE_INFINITY
+        val complete = count >= windowSeconds + 1 && spanMs >= windowSeconds * 1000L
+        return Stability(count, spanMs, variation, drop, complete && variation <= thresholdPct && drop <= thresholdPct)
+    }
     /** The last-two-second mean uses samples whose timestamps fall in that window. */
     fun metrics(
         samplesBps: List<Double>,
