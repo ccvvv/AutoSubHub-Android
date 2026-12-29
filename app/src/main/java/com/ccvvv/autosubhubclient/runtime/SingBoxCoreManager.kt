@@ -13,16 +13,12 @@ import java.util.concurrent.TimeUnit
  * Each worker owns one manager/process, avoiding libbox's process-global SetupOptions.
  */
 data class NetworkQualityRuntimeConfig(
-    val noDownloadSeconds: Int = 3,
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
     val concurrency: Int = 1,
     val skipUpload: Boolean = true,
     val downloadStableSeconds: Int = 3,
     val downloadStableThreshold: Double = 5.0,
-    val dnsPreflightTimeoutMs: Int = 3000,
-    val downloadMinimumValidSpeedBps: Long = 100_000L,
-    val downloadMinimumValidDurationSeconds: Int = 2,
     val downloadDiagnosticThresholdBps: Long = 5_000_000L
 )
 
@@ -227,13 +223,9 @@ class SingBoxCoreManager(
         onProgress: (String) -> Unit = {}
     ): JSONObject {
         require(outboundTag.isNotBlank()) { "Network Quality outboundTag 不能为空" }
-        require(runtimeConfig.noDownloadSeconds in 1..10) { "下载无数据超时配置无效" }
         require(runtimeConfig.lowSpeedThresholdBps > 0L && runtimeConfig.lowSpeedDurationSeconds > 0)
         require(runtimeConfig.downloadStableSeconds in 1..10)
         require(runtimeConfig.downloadStableThreshold > 0.0 && runtimeConfig.downloadStableThreshold <= 50.0)
-        require(runtimeConfig.dnsPreflightTimeoutMs in 500..10000)
-        require(runtimeConfig.downloadMinimumValidSpeedBps > 0L)
-        require(runtimeConfig.downloadMinimumValidDurationSeconds in 1..10)
         require(runtimeConfig.downloadDiagnosticThresholdBps > 0L)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
@@ -290,7 +282,6 @@ class SingBoxCoreManager(
             var lastAcceptedSampleAt = 0L
             var downloadPhaseAt = 0L
             var firstPositiveDownloadAt = 0L
-            var downloadConfirmation: NetworkQualityDownloadConfirmation? = null
             var idleLatencyMs = 0L
             var phase = "启动阶段"
             var lastHeartbeatAt = processStartedAt
@@ -409,13 +400,7 @@ class SingBoxCoreManager(
                             phase = "下载阶段"
                             if (downloadPhaseAt == 0L) {
                                 downloadPhaseAt = System.nanoTime()
-                                downloadConfirmation = NetworkQualityDownloadConfirmation(
-                                    phaseStartedAtMs = TimeUnit.NANOSECONDS.toMillis(downloadPhaseAt),
-                                    minimumSpeedBps = runtimeConfig.downloadMinimumValidSpeedBps.toDouble(),
-                                    minimumDurationMs = runtimeConfig.downloadMinimumValidDurationSeconds * 1000L,
-                                    noDownloadTimeoutMs = runtimeConfig.noDownloadSeconds * 1000L
-                                )
-                                onProgress("进入下载阶段；" + runtimeConfig.noDownloadSeconds + "s 内等待首次有效下载采样；首次采样后单独确认连续 " + runtimeConfig.downloadMinimumValidDurationSeconds + "s")
+                                onProgress("进入下载阶段；后续采样与测速时长由 sing-box 核心默认机制管理")
                             }
                         }
                     }
@@ -434,16 +419,9 @@ class SingBoxCoreManager(
                         val at = System.nanoTime()
                         lastDownloadRpm = rpm
                         onProgress("下载观测：${String.format(java.util.Locale.US, "%.3f", bps / 8.0 / 1024.0 / 1024.0)} MB/s；RPM=$rpm")
-                        val confirmation = downloadConfirmation?.onSample(
-                            speedBps = bps,
-                            atMs = TimeUnit.NANOSECONDS.toMillis(at)
-                        )
-                        if (confirmation?.confirmed == true && firstPositiveDownloadAt == 0L) {
+                        if (bps > 0.0 && firstPositiveDownloadAt == 0L) {
                             firstPositiveDownloadAt = at
-                            val sinceMs = confirmation.qualifyingSinceMs ?: TimeUnit.NANOSECONDS.toMillis(at)
-                            onProgress("有效下载数据确认：outbound=" + outboundTag +
-                                "；首次达标=" + sinceMs + "ms；确认=" + confirmation.confirmedAtMs + "ms；持续=" +
-                                (TimeUnit.NANOSECONDS.toMillis(at) - sinceMs) + "ms；当前速度=" +
+                            onProgress("首次有效下载采样：由核心输出确认；当前速度=" +
                                 String.format(java.util.Locale.US, "%.3f", bps / 1_000_000.0) + " Mbps")
                         }
                         if (firstPositiveDownloadAt > 0L) {
@@ -475,19 +453,6 @@ class SingBoxCoreManager(
 
                 val current = System.nanoTime()
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(current - processStartedAt)
-                val confirmationTimeout = if (lines.isEmpty()) downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current)) else null
-                if (confirmationTimeout?.failed == true) {
-                    val reason = confirmationTimeout.reason ?: "download_confirmation_timeout"
-                    onProgress(if (reason == "no_valid_download_sample") {
-                        "判定失败：下载阶段后 " + runtimeConfig.noDownloadSeconds + "s 内没有出现 ≥" +
-                            runtimeConfig.downloadMinimumValidSpeedBps / 1000.0 + " Kbps 的有效采样"
-                    } else {
-                        "判定失败：已出现有效下载采样，但未能连续达到 " +
-                            runtimeConfig.downloadMinimumValidDurationSeconds + "s；确认截止时间含 500ms 调度余量"
-                    })
-                    earlyResult = partial("failed", reason, elapsed)
-                    break
-                }
                 if (lowSpeedSince > 0L &&
                     TimeUnit.NANOSECONDS.toMillis(current - lowSpeedSince) >= runtimeConfig.lowSpeedDurationSeconds * 1000L) {
                     onProgress("低速强制终止规则触发：下载速度持续低于 ${runtimeConfig.lowSpeedThresholdBps / 1000.0} Kbps 超过 ${runtimeConfig.lowSpeedDurationSeconds}s")
@@ -511,10 +476,6 @@ class SingBoxCoreManager(
                     .put("skip_upload", runtimeConfig.skipUpload)
                     .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                     .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
-                    .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
-                    .put("no_download_seconds", runtimeConfig.noDownloadSeconds)
-                    .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
-                    .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                     .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
                 return earlyResult
             }
@@ -541,10 +502,6 @@ class SingBoxCoreManager(
                 .put("skip_upload", runtimeConfig.skipUpload)
                 .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                 .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
-                .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
-                .put("no_download_seconds", runtimeConfig.noDownloadSeconds)
-                .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
-                .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                 .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }

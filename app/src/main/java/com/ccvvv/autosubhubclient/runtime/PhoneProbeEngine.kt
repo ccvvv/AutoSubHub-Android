@@ -434,16 +434,12 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                     .put("candidate_source", "published-subscriptions candidate snapshot")
                     .put("device", "android").put("workers", workers)
                     .put("network_quality_workers", NETWORK_QUALITY_WORKERS)
-                .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
-                .put("network_quality_minimum_valid_speed_bps", NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS)
-                .put("network_quality_minimum_valid_duration_seconds", NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS)
                 .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
                 .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
                 .put("network_quality_stable_seconds", NETWORK_QUALITY_STABLE_SECONDS)
                 .put("network_quality_stable_threshold", NETWORK_QUALITY_STABLE_THRESHOLD)
                 .put("network_quality_diagnostic_threshold_bps", NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS)
-                    .put("network_quality_no_download_seconds", NETWORK_QUALITY_NO_DOWNLOAD_SECONDS)
-                    .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
+                        .put("network_quality_low_speed_threshold_bps", NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS)
                     .put("network_quality_low_speed_duration_seconds", NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS)
                     .put("network_quality_skip_upload", NETWORK_QUALITY_SKIP_UPLOAD)
                     .put("network_quality_download_stable_seconds", NETWORK_QUALITY_STABLE_SECONDS)
@@ -986,56 +982,20 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val started = System.nanoTime()
                         onProgress("【Network Quality 开始】节点：$name；outbound：$outboundTag；Idle Latency 不参与通过判定；使用 sing-box 默认运行时设置")
                         val qualityRuntimeConfig = NetworkQualityRuntimeConfig(
-                            noDownloadSeconds = NETWORK_QUALITY_NO_DOWNLOAD_SECONDS,
                             lowSpeedThresholdBps = NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS,
                             lowSpeedDurationSeconds = NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS,
                             concurrency = NETWORK_QUALITY_WORKERS,
                             skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
                             downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                             downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                            dnsPreflightTimeoutMs = NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS,
-                            downloadMinimumValidSpeedBps = NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS,
-                            downloadMinimumValidDurationSeconds = NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS,
                             downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
                         )
-                        val workerIndex = builtConfig!!.selectorTags.indexOf(selector)
-                        check(workerIndex >= 0) { "Network Quality 找不到当前 worker selector：$selector" }
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
-                        val dnsResult = runCatching {
-                            NetworkQualityDnsPreflight.resolveWithDiagnostics(
-                                builtConfig!!.inboundPorts[workerIndex],
-                                qualityRuntimeConfig.dnsPreflightTimeoutMs
-                            )
-                        }
-                        val probeResult = NetworkQualityPreflightExecution.execute(
-                            preflightResult = dnsResult,
-                            timeoutMs = qualityRuntimeConfig.dnsPreflightTimeoutMs,
-                            onPreflightFailure = { failureStage, reason, timings ->
-                                onProgress("【Network Quality 预检终止】节点：$name；failure_stage=$failureStage；$reason；timings=$timings；未启动原生测速")
-                            },
-                            startNative = { preflight ->
-                                val ips = preflight.addresses
-                                val dnsPath = if (outboundTag.equals("direct", ignoreCase = true)) "direct" else "outbound=$outboundTag"
-                                onProgress("【Network Quality】节点：$name；DNS 预检通过：mensura.cdn-apple.com -> ${ips.joinToString(",")} via $dnsPath；耗时=${preflight.timings.toJson()}")
-                                try {
-                                    singBoxCore!!.networkQuality(
-                                        builtConfig!!.config!!.toString(),
-                                        outboundTag,
-                                        qualityRuntimeConfig
-                                    ) { line -> onProgress("【Network Quality】节点：$name；$line") }
-                                        .put("dns_preflight", "passed")
-                                        .put("dns_preflight_timeout_ms", qualityRuntimeConfig.dnsPreflightTimeoutMs)
-                                        .put("dns_preflight_timings", preflight.timings.toJson())
-                                } catch (error: Exception) {
-                                    onProgress("【Network Quality 失败】节点：$name；原因：${error.message.orEmpty().take(500)}")
-                                    throw error
-                                }
-                            }
-                        ).also { result ->
-                            if (result.optString("status") == "preflight_failed") {
-                                result.put("status", "dns_error")
-                            }
-                        }
+                        val probeResult = singBoxCore!!.networkQuality(
+                            builtConfig!!.config!!.toString(),
+                            outboundTag,
+                            qualityRuntimeConfig
+                        ) { line -> onProgress("【Network Quality】节点：$name；$line") }
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         val gate = PhoneProbeStagePolicy.networkQualityGate(probeResult)
                         val passed = gate == PhoneProbeStagePolicy.Gate.PASSED
@@ -1625,15 +1585,11 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
     companion object {
         private const val DOWNLOAD_PREFILTER_WORKERS = 4
         private const val NETWORK_QUALITY_WORKERS = 1
-        private const val NETWORK_QUALITY_NO_DOWNLOAD_SECONDS = 3
         private const val NETWORK_QUALITY_LOW_SPEED_THRESHOLD_BPS = 10_000L
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
         private const val NETWORK_QUALITY_SKIP_UPLOAD = true
         private const val NETWORK_QUALITY_STABLE_SECONDS = 3
         private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
-        private const val NETWORK_QUALITY_DNS_PREFLIGHT_TIMEOUT_MS = 3000
-        private const val NETWORK_QUALITY_MINIMUM_VALID_SPEED_BPS = 100_000L
-        private const val NETWORK_QUALITY_MINIMUM_VALID_DURATION_SECONDS = 2
         private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
