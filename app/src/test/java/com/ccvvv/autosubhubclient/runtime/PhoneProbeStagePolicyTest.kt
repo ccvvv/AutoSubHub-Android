@@ -105,10 +105,11 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
-    @Test fun explicitlySkippedIdleLatencyDoesNotBypassDownloadQualityRequirements() {
+    @Test fun idleLatencyIsInformationalAndNeverBlocksDownloadQualityGate() {
+        // Native sing-box owns Idle Latency timing; Android accepts its default
+        // behavior and does not require a latency value or a synthetic skip marker.
         val valid = org.json.JSONObject()
-            .put("status", "measured").put("idle_latency_ms", 0)
-            .put("idle_latency_skipped", true)
+            .put("status", "measured")
             .put("download_capacity_mean_bps", 8_000_000)
             .put("download_capacity_last_2s_bps", 8_000_000)
             .put("download_rpm", 50).put("skip_upload", true)
@@ -118,9 +119,6 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
         valid.put("download_capacity_last_2s_bps", 8_000_000).put("download_rpm", -1)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
-        val missingMarker = org.json.JSONObject(valid.toString())
-        missingMarker.remove("idle_latency_skipped")
-        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(missingMarker))
     }
 
     @Test fun highDownloadVariationIsReportedButDoesNotFailSpeedBasedGate() {

@@ -137,7 +137,6 @@ object PhoneProbeStagePolicy {
         val downloadBps = result.optLong("download_capacity_bps", 0L)
         val meanBps = result.optLong("download_capacity_mean_bps", downloadBps)
         val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 20)
-        val idleTimeoutSeconds = result.optInt("idle_latency_timeout_seconds", 12)
         val noDownloadSeconds = result.optInt("no_download_seconds", 3)
         val validSpeedBps = result.optLong("download_minimum_valid_speed_bps", 100_000L)
         val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
@@ -176,7 +175,6 @@ object PhoneProbeStagePolicy {
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
             reason == "max_runtime_exceeded" -> "触发 ${maxRuntimeSeconds} 秒硬超时，测速未完整结束"
-            reason == "idle_latency_output_timeout_high_latency_skip" -> "${idleTimeoutSeconds} 秒内未收到 Measuring idle latency...，按 idle latency 超时跳过"
             reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" -> "进入下载阶段后 ${noDownloadSeconds} 秒内未出现有效下载采样（≥${validSpeedBps / 1000.0} Kbps；另留调度余量）"
             reason == "download_confirmation_timeout" -> "已出现有效下载采样，但未能连续达到 ${validDurationSeconds} 秒（≥${validSpeedBps / 1000.0} Kbps）"
             reason == "download_below_minimum_speed_timeout" -> "下载低于 ${lowSpeedBps / 1000.0} Kbps 持续超过 ${lowSpeedSeconds} 秒"
@@ -190,8 +188,6 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
-        if (result.optLong("idle_latency_ms", 0L) <= 0L &&
-            !result.optBoolean("idle_latency_skipped", false)) return Gate.FAILED
         val meanBps = result.optLong("download_capacity_mean_bps",
             result.optLong("download_capacity_bps", 0L))
         val steadyBps = result.optLong("download_capacity_last_2s_bps", 0L)
