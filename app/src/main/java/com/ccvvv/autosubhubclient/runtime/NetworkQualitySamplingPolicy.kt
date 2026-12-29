@@ -2,7 +2,7 @@ package com.ccvvv.autosubhubclient.runtime
 
 import kotlin.math.roundToLong
 
-/** Trend and summary calculations for the serial Network Quality download samples. */
+/** Rolling tail stability and summary calculations for serial Network Quality download samples. */
 internal object NetworkQualitySamplingPolicy {
     const val MAX_SAMPLES = 10
     private const val DEFAULT_STEADY_WINDOW_MS = 2_000L
@@ -12,19 +12,6 @@ internal object NetworkQualitySamplingPolicy {
         val peakBps: Long,
         val last2sAverageBps: Long
     )
-
-    /**
-     * Compare the latest three samples with the three immediately before them.
-     * A rise greater than 10% means the throughput is still ramping up.
-     */
-    fun isStillRising(samples: List<Double>, riseRatio: Double = 1.10): Boolean {
-        if (samples.size < TREND_WINDOW_SIZE * 2) return false
-        require(riseRatio > 1.0)
-        val six = samples.takeLast(TREND_WINDOW_SIZE * 2)
-        val previousMean = six.take(TREND_WINDOW_SIZE).average()
-        val recentMean = six.takeLast(TREND_WINDOW_SIZE).average()
-        return previousMean > 0.0 && recentMean > previousMean * riseRatio
-    }
 
     data class Stability(
         val windowSamples: Int,
