@@ -17,7 +17,7 @@ data class NetworkQualityRuntimeConfig(
     val lowSpeedThresholdBps: Long = 10_000L,
     val lowSpeedDurationSeconds: Int = 10,
     val concurrency: Int = 1,
-    val skipUpload: Boolean = true,
+    val skipUpload: Boolean = false,
     val downloadStableSeconds: Int = 2,
     val downloadStableThreshold: Double = 5.0,
     val dnsPreflightTimeoutMs: Int = 3000,
@@ -247,7 +247,7 @@ class SingBoxCoreManager(
         var readerThread: Thread? = null
         try {
             qualityConfigFile.writeText(qualityConfig.toString(2))
-            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；仅下载=${runtimeConfig.skipUpload}；使用 sing-box 默认运行时设置")
+            onProgress("启动原生 Network Quality；outbound=$outboundTag；serial；完整原生模式（Download + Upload）；使用 sing-box 默认运行时设置")
             val started = ProcessBuilder(
                 "/system/bin/linker64", executable.absolutePath, "-D", baseDir.absolutePath,
                 "-c", qualityConfigFile.absolutePath, "tools", "--outbound", outboundTag,
@@ -509,7 +509,7 @@ class SingBoxCoreManager(
                 val current = System.nanoTime()
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(current - processStartedAt)
                 val confirmationTimeout = if (lines.isEmpty()) downloadConfirmation?.evaluateTimeout(TimeUnit.NANOSECONDS.toMillis(current)) else null
-                if (confirmationTimeout?.failed == true) {
+                if (runtimeConfig.skipUpload && confirmationTimeout?.failed == true) {
                     val reason = confirmationTimeout.reason ?: "download_confirmation_timeout"
                     onProgress(if (reason == "no_valid_download_sample") {
                         "判定失败：下载阶段后 " + runtimeConfig.noDownloadSeconds + "s 内没有出现 ≥" +
@@ -521,7 +521,7 @@ class SingBoxCoreManager(
                     earlyResult = partial("failed", reason, elapsed)
                     break
                 }
-                if (lowSpeedSince > 0L &&
+                if (runtimeConfig.skipUpload && lowSpeedSince > 0L &&
                     TimeUnit.NANOSECONDS.toMillis(current - lowSpeedSince) >= runtimeConfig.lowSpeedDurationSeconds * 1000L) {
                     onProgress("低速强制终止规则触发：下载速度持续低于 ${runtimeConfig.lowSpeedThresholdBps / 1000.0} Kbps 超过 ${runtimeConfig.lowSpeedDurationSeconds}s")
                     earlyResult = partial("failed", "download_below_minimum_speed_timeout", elapsed)
@@ -564,11 +564,11 @@ class SingBoxCoreManager(
             val variationPct = coefficientOfVariationPct(samples)
             val variationStatus = if (samples.size < 2) "insufficient"
                 else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
-            return attachDownloadMetrics(parsedResult)
+            return (if (runtimeConfig.skipUpload) attachDownloadMetrics(parsedResult) else parsedResult)
                 .put("download_variation_pct", variationPct)
                 .put("download_variation_status", variationStatus)
                 .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
-                .put("test_mode", "native_serial_download_first")
+                .put("test_mode", if (runtimeConfig.skipUpload) "native_serial_download_only" else "native_serial_full")
                 .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
                 .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
                 .put("skip_upload", runtimeConfig.skipUpload)
