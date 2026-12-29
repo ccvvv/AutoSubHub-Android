@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhoneProbeStagePolicyTest {
+    private fun addValidDownloadOnlyStability(result: org.json.JSONObject): org.json.JSONObject =
+        result.put("download_measurement_complete", true)
+            .put("download_stability_valid", true)
+            .put("download_stability_min_observation_ms", 3000)
+            .put("download_stability_observation_ms", 3000)
+            .put("download_stability_window_samples", 4)
+            .put("download_stability_variation_pct", 2.0)
+            .put("download_stability_drop_from_peak_pct", 1.0)
+
     @Test fun skippedTcpPreservesEveryPriorStageStatus() {
         listOf("tcp_passed", "singbox_passed", "application_passed", "streaming_passed", "passed", "failed")
             .forEach { prior ->
@@ -102,6 +111,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_mean_bps", 8_000_000)
             .put("download_capacity_last_2s_bps", 8_000_000)
             .put("download_rpm", 50).put("skip_upload", true)
+        addValidDownloadOnlyStability(valid)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(valid))
         valid.put("download_capacity_last_2s_bps", 4_000_000)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
@@ -159,17 +169,24 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
-    @Test fun downloadOnlyModePassesWithoutUploadMetrics() {
-        val result = org.json.JSONObject()
+    @Test fun uploadBoundaryCannotPassWithoutACompleteStableDownloadWindow() {
+        val incomplete = org.json.JSONObject()
             .put("status", "measured")
             .put("early_stop", true)
             .put("early_stop_reason", "upload_phase_detected_download_only")
             .put("skip_upload", true)
             .put("idle_latency_ms", 35)
-            .put("download_capacity_bps", 372_600)
+            .put("download_capacity_bps", 8_000_000)
+            .put("download_capacity_last_2s_bps", 8_000_000)
             .put("download_rpm", 0)
-            .put("upload_capacity", "未执行（仅下载模式）")
-        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(incomplete))
+
+        val complete = org.json.JSONObject(incomplete.toString())
+        addValidDownloadOnlyStability(complete)
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(complete))
+
+        complete.put("download_stability_drop_from_peak_pct", 8.0)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(complete))
     }
 
     @Test fun steadyThroughputAtFiveMbpsPassesEvenWhenWholeWindowMeanIsBelowFive() {
@@ -181,6 +198,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_last_2s_bps", 6_850_000)
             .put("download_rpm", 0)
             .put("skip_upload", true)
+        addValidDownloadOnlyStability(result)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
         org.junit.Assert.assertTrue(reason.contains("稳态下载 6.85 Mbps"))
@@ -195,6 +213,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_last_2s_bps", 2_700_000)
             .put("download_rpm", 25)
             .put("skip_upload", true)
+        addValidDownloadOnlyStability(result)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("低速通过"))
     }
