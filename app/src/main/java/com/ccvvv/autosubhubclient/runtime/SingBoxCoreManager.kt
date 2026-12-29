@@ -357,10 +357,10 @@ class SingBoxCoreManager(
                 }
             }
 
-            if (earlyResult == null) {
-                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - processStartedAt)
-                earlyResult = failedResult("native_download_result_missing", elapsedMs)
-            }
+            val result = earlyResult ?: failedResult(
+                "native_download_result_missing",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - processStartedAt)
+            )
 
             if (started.isAlive) {
                 started.destroyForcibly()
@@ -369,7 +369,7 @@ class SingBoxCoreManager(
             readerThread?.join(1000)
             val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
-            earlyResult!!
+            result
                 .put("engine", actualVersion + "-tools-networkquality-autosubhub")
                 .put("engine_binary_sha256", binaryDigest)
                 .put("test_mode", "native_serial_core_download_capacity")
@@ -377,7 +377,7 @@ class SingBoxCoreManager(
                 .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
                 .put("max_runtime_seconds", 20)
                 .put("native_output", output.takeLast(12000))
-            return earlyResult
+            return result
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
             readerThread?.join(500)
