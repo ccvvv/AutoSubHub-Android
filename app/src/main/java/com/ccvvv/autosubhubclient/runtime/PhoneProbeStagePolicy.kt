@@ -207,13 +207,11 @@ object PhoneProbeStagePolicy {
             val windowSamples = result.optInt("download_stability_window_samples", 0)
             val variationPct = result.optDouble("download_stability_variation_pct", Double.NaN)
             val dropPct = result.optDouble("download_stability_drop_from_peak_pct", Double.NaN)
-            val rangePct = result.optDouble("download_stability_range_pct", Double.NaN)
             if (!result.optBoolean("download_measurement_complete", false) ||
                 !result.optBoolean("download_stability_valid", false) ||
                 requiredObservationMs < 3_000L || observationMs < requiredObservationMs ||
                 windowSamples < 4 || !variationPct.isFinite() || variationPct > 5.0 ||
-                !dropPct.isFinite() || dropPct > 5.0 ||
-                !rangePct.isFinite() || rangePct > 5.0) return Gate.FAILED
+                !dropPct.isFinite() || dropPct > 5.0) return Gate.FAILED
             return Gate.PASSED
         }
         if (result.optBoolean("early_stop", false)) {
