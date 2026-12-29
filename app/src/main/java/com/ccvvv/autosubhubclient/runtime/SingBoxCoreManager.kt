@@ -335,6 +335,7 @@ class SingBoxCoreManager(
                     .put("download_stability_valid", stability.stable)
                     .put("download_stability_variation_pct", stability.variationPct)
                     .put("download_stability_drop_from_peak_pct", stability.dropFromPeakPct)
+                    .put("download_stability_range_pct", stability.rangePct)
                     .put("download_stability_min_observation_ms", runtimeConfig.downloadStableSeconds * 1000L)
                     .put("download_stability_sample_interval_ms", 1000)
                     .put("upload_test_status", "未执行（仅下载模式）")
@@ -459,12 +460,12 @@ class SingBoxCoreManager(
                             onProgress("有效采样：${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}；观测：${span}ms；波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
                             val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
                             if (runtimeConfig.skipUpload && samples.size >= 6 && stability.stable) {
-                                onProgress("仅下载模式：最近连续 ${runtimeConfig.downloadStableSeconds}s 稳定；窗口采样 ${stability.windowSamples} 个、覆盖 ${stability.observationMs}ms；波动 ${String.format(java.util.Locale.US, "%.2f", stability.variationPct)}%；末段较窗口峰值下降 ${String.format(java.util.Locale.US, "%.2f", stability.dropFromPeakPct)}%；主动结束下载，不执行上传")
+                                onProgress("仅下载模式：最近连续 ${runtimeConfig.downloadStableSeconds}s 稳定；窗口采样 ${stability.windowSamples} 个、覆盖 ${stability.observationMs}ms；波动 ${String.format(java.util.Locale.US, "%.2f", stability.variationPct)}%；窗口范围 ${String.format(java.util.Locale.US, "%.2f", stability.rangePct)}%；末段较窗口峰值下降 ${String.format(java.util.Locale.US, "%.2f", stability.dropFromPeakPct)}%；主动结束下载，不执行上传")
                                 earlyResult = measuredDownloadResult("download_throughput_stable", stability)
                                 break
                             }
                             if (runtimeConfig.skipUpload && samples.size >= NetworkQualitySamplingPolicy.MAX_SAMPLES) {
-                                onProgress(if (stability.stable) "仅下载模式：达到10个采样点，3秒稳定窗口有效，结束下载测速" else "仅下载模式：达到10个采样点仍未满足3秒稳定窗口（至少4个样本、覆盖3000ms、波动及末段下降均≤5%），判定失败")
+                                onProgress(if (stability.stable) "仅下载模式：达到10个采样点，3秒稳定窗口有效，结束下载测速" else "仅下载模式：达到10个采样点仍未满足3秒稳定窗口（至少4个样本、覆盖3000ms、波动、窗口范围及末段下降均≤5%），判定失败")
                                 earlyResult = measuredDownloadResult("download_max_samples_reached", stability)
                                 break
                             }
