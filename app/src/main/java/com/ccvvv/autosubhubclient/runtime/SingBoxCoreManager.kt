@@ -253,7 +253,7 @@ class SingBoxCoreManager(
                     started.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                         while (true) {
                             val raw = reader.readLine() ?: break
-                            val clean = raw.replace(Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]"), "").trim()
+                            val clean = raw.replace(Regex("\\u001B\\[[;\d]*[ -/]*[@-~]"), "").trim()
                             if (clean.isNotEmpty()) {
                                 captured.add(clean)
                                 lines.offer(clean)
@@ -270,10 +270,10 @@ class SingBoxCoreManager(
             }, "network-quality-output-reader").apply { isDaemon = true; start() }
 
             val resultPattern = Regex(
-                """AUTOSUBHUB_NQ_DOWNLOAD_RESULT\\s+DownloadCapacityBps:\\s*(\\d+)\\s+DownloadCapacityAccuracy:\\s*(Low|Medium|High)\\s+DownloadRPM:\\s*(\\d+)\\s+DownloadRPMAccuracy:\\s*(Low|Medium|High)""",
+                """AUTOSUBHUB_NQ_DOWNLOAD_RESULT\s+DownloadCapacityBps:\s*(\d+)\s+DownloadCapacityAccuracy:\s*(Low|Medium|High)\s+DownloadRPM:\s*(\d+)\s+DownloadRPMAccuracy:\s*(Low|Medium|High)""",
                 RegexOption.IGNORE_CASE
             )
-            val idlePattern = Regex("""Idle Latency:\\s*(\\d+)\\s*ms""", RegexOption.IGNORE_CASE)
+            val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             var idleLatencyMs = 0L
             var earlyResult: JSONObject? = null
 
@@ -305,7 +305,7 @@ class SingBoxCoreManager(
                 if (line != null) {
                     onProgress("原生输出：${line.take(600)}")
                     idlePattern.find(line)?.groupValues?.get(1)?.toLongOrNull()?.let { idleLatencyMs = it }
-                    if (Regex("""\\bFATAL\\b|\\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
+                    if (Regex("""\bFATAL\b|\bpanic:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
                         throw IllegalStateException("sing-box Network Quality 原生错误：${line.take(2000)}")
                     }
 
@@ -343,7 +343,7 @@ class SingBoxCoreManager(
                         break
                     }
 
-                    if (Regex("""\\bUpload\\s*:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
+                    if (Regex("""\bUpload\s*:""", RegexOption.IGNORE_CASE).containsMatchIn(line)) {
                         onProgress("检测到上传阶段，但未收到核心最终 DownloadCapacity 事件；本节点判定失败")
                         earlyResult = failedResult("native_download_result_missing", elapsedMs)
                         break
@@ -367,7 +367,7 @@ class SingBoxCoreManager(
                 started.waitFor(500, TimeUnit.MILLISECONDS)
             }
             readerThread?.join(1000)
-            val output = synchronized(captured) { captured.joinToString("\\n") }
+            val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
             earlyResult!!
                 .put("engine", actualVersion + "-tools-networkquality-autosubhub")
