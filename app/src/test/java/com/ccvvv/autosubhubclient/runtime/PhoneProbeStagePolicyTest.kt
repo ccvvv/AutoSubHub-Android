@@ -13,6 +13,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_stability_window_samples", 4)
             .put("download_stability_variation_pct", 2.0)
             .put("download_stability_drop_from_peak_pct", 1.0)
+            .put("download_stability_range_pct", 2.0)
 
     @Test fun skippedTcpPreservesEveryPriorStageStatus() {
         listOf("tcp_passed", "singbox_passed", "application_passed", "streaming_passed", "passed", "failed")
