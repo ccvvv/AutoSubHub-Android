@@ -19,12 +19,12 @@ internal object NetworkQualityResultParser {
     )
 
     fun parse(output: String, engineVersion: String, binarySha256: String): JSONObject {
+        // Idle Latency is informational only. Missing or unparseable latency
+        // must not prevent a valid download-capacity result from being accepted.
         val idleMatch = idlePattern.find(output)
-            ?: error("Network Quality 缺少 Idle Latency 状态")
-        val idleLatencySkipped = idleMatch.value.contains("skipped", ignoreCase = true)
-        val idleLatency = if (idleLatencySkipped) 0L else
-            idleMatch.groupValues[1].toLongOrNull() ?: error("Network Quality Idle Latency 无效")
-        require(idleLatency >= 0L) { "Network Quality Idle Latency 无效" }
+        val idleLatencySkipped = idleMatch?.value?.contains("skipped", ignoreCase = true) == true
+        val idleLatency = if (idleMatch == null || idleLatencySkipped) 0L else
+            idleMatch.groupValues[1].toLongOrNull() ?: 0L
 
         val capacities = capacityPattern.findAll(output).associate {
             it.groupValues[1].lowercase() to Triple(
