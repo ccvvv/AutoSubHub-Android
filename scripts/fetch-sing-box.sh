@@ -2,24 +2,35 @@
 set -euo pipefail
 
 VERSION="1.14.11"
-ARCHIVE="sing-box-${VERSION}-android-arm64.tar.gz"
-URL="https://github.com/SagerNet/sing-box/releases/download/v${VERSION}/${ARCHIVE}"
-EXPECTED_SHA256="04aa5868820357d39117ae30ac895651338947fa8d4b1c200206ece192258406"
+SOURCE_COMMIT="1914b7044e237153661c19205a4f9f9fc525354d"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-mkdir -p "$ROOT/app/src/main/assets"
-curl --fail --location --retry 3 --retry-delay 2 "$URL" -o "$TMP/$ARCHIVE"
-ACTUAL_SHA256="$(sha256sum "$TMP/$ARCHIVE" | awk '{print $1}')"
-echo "Expected sing-box SHA-256: $EXPECTED_SHA256"
-echo "Actual sing-box SHA-256:   $ACTUAL_SHA256"
-test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
+SOURCE="$TMP/sing-box"
+git clone --quiet --depth 1 --branch "v${VERSION}" https://github.com/SagerNet/sing-box.git "$SOURCE"
+ACTUAL_COMMIT="$(git -C "$SOURCE" rev-parse HEAD)"
+echo "Expected sing-box source commit: $SOURCE_COMMIT"
+echo "Actual sing-box source commit:   $ACTUAL_COMMIT"
+test "$ACTUAL_COMMIT" = "$SOURCE_COMMIT"
 
-tar -tzf "$TMP/$ARCHIVE" > "$TMP/archive.list"
-BINARY_PATH="$(grep -E '(^|/)sing-box$' "$TMP/archive.list" | head -n 1)"
-test -n "$BINARY_PATH"
-tar -xzf "$TMP/$ARCHIVE" -C "$TMP" "$BINARY_PATH"
-install -m 0755 "$TMP/$BINARY_PATH" "$ROOT/app/src/main/assets/sing-box-android-arm64"
+git -C "$SOURCE" apply "$ROOT/scripts/patches/sing-box-1.14.11-download-capacity.patch"
+cd "$SOURCE"
+
+export CGO_ENABLED=1
+export CC="aarch64-linux-android23-clang"
+export CXX="${CC}++"
+BUILD_TAGS="$(tr -d '\n' < release/DEFAULT_BUILD_TAGS)"
+LDFLAGS_SHARED="$(tr -d '\n' < release/LDFLAGS)"
+
+go install -v ./cmd/internal/build
+GOOS=android GOARCH=arm64 build go build -v -trimpath \
+  -o "$TMP/sing-box-android-arm64" \
+  -tags "$BUILD_TAGS" \
+  -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${VERSION}' ${LDFLAGS_SHARED} -s -w -buildid=" \
+  ./cmd/sing-box
+
+install -m 0755 "$TMP/sing-box-android-arm64" "$ROOT/app/src/main/assets/sing-box-android-arm64"
 test -s "$ROOT/app/src/main/assets/sing-box-android-arm64"
-echo "Installed verified sing-box $VERSION Android ARM64 binary."
+echo "Built patched sing-box ${VERSION} Android ARM64 core."
+sha256sum "$ROOT/app/src/main/assets/sing-box-android-arm64"
