@@ -103,7 +103,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
             if (!reusableCheckpoint) checkpointRoot.deleteRecursively()
             check(checkpointRoot.mkdirs() || checkpointRoot.isDirectory) { "无法创建分批断点目录" }
             val checkpoint = if (reusableCheckpoint) existingCheckpoint!! else JSONObject()
-                .put("checkpoint_version", 3)
+                .put("checkpoint_version", 4)
                 .put("candidate_sha256", originalHash)
                 .put("candidate_commit", bundle.candidateCommit)
                 .put("candidate_count", bundle.candidateCount)
@@ -230,10 +230,24 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 )
                 var stageRowsById = LinkedHashMap<String, JSONObject>().apply { putAll(tcpRowsById) }
                 stageDefinitions.forEach { (stageKey, requiredStatus, passedStatus) ->
-                    val stageIndexes = (0 until allNodes.length()).filter { index ->
+                    val eligibleStageIndexes = (0 until allNodes.length()).filter { index ->
                         val id = allNodes.nodeId(index)
                         stageRowsById[id]?.optString("status") == requiredStatus
                     }
+                    val stageIndexes = if (stageKey == "network_quality") {
+                        val indexById = eligibleStageIndexes.associateBy { allNodes.nodeId(it) }
+                        val rankedRows = PhoneProbeStagePolicy.rankDownloadPrefilterCandidates(
+                            eligibleStageIndexes.mapNotNull { index -> stageRowsById[allNodes.nodeId(index)] },
+                            PhoneProbeStagePolicy.NETWORK_QUALITY_CANDIDATE_LIMIT
+                        )
+                        val rankedIndexes = rankedRows.mapNotNull { row -> indexById[row.optString("node_id")] }
+                        onProgress("Network Quality 候选排序：快速筛选通过 ${eligibleStageIndexes.size} 个，按实测下载速度降序选取前 ${rankedIndexes.size} 个（上限 ${PhoneProbeStagePolicy.NETWORK_QUALITY_CANDIDATE_LIMIT}）。")
+                        rankedRows.forEachIndexed { rank, row ->
+                            val speedMbps = row.optDouble("avg_speed_mbps_prefilter", 0.0)
+                            onProgress("【Network Quality 候选排名】${rank + 1}/${rankedRows.size} ${row.optString("name", row.optString("node_id"))}：${String.format(java.util.Locale.US, "%.2f", speedMbps / 8.0)} MB/s")
+                        }
+                        rankedIndexes
+                    } else eligibleStageIndexes
                     val stageRanges = stageIndexes.chunked(BATCH_SIZE)
                     onProgress("阶段开始：${stageKey}；待测 ${stageIndexes.size} 个节点，分为 ${stageRanges.size} 批")
                     var stageCompleted = 0
@@ -942,15 +956,30 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                 (progressTargetIds.isEmpty() || ids.getValue(name) in progressTargetIds) &&
                     rowsById.getValue(ids.getValue(name)).optString("status") in setOf("prefilter_passed", "passed")
             }
-
+            val namesByNodeId = prefilterPassedNames.associateBy { ids.getValue(it) }
+            val rankedPrefilterRows = PhoneProbeStagePolicy.rankDownloadPrefilterCandidates(
+                prefilterPassedNames.map { rowsById.getValue(ids.getValue(it)) },
+                PhoneProbeStagePolicy.NETWORK_QUALITY_CANDIDATE_LIMIT
+            )
+            val networkQualityCandidates = rankedPrefilterRows.mapNotNull { row ->
+                namesByNodeId[row.optString("node_id")]
+            }
+            if (stageOnly == null) {
+                onProgress("Network Quality 候选排序：快速筛选通过 ${prefilterPassedNames.size} 个，按实测下载速度降序选取前 ${networkQualityCandidates.size} 个（上限 ${PhoneProbeStagePolicy.NETWORK_QUALITY_CANDIDATE_LIMIT}）。")
+                rankedPrefilterRows.forEachIndexed { rank, row ->
+                    val speedMbps = row.optDouble("avg_speed_mbps_prefilter", 0.0)
+                    val nodeName = namesByNodeId[row.optString("node_id")].orEmpty()
+                    onProgress("【Network Quality 候选排名】${rank + 1}/${rankedPrefilterRows.size} $nodeName：${String.format(java.util.Locale.US, "%.2f", speedMbps / 8.0)} MB/s")
+                }
+            }
 
             // Stage 6: official sing-box Network Quality gate, using the exact node outbound.
             if (stageOnly == null || stageOnly == "network_quality") {
-            if (prefilterPassedNames.isNotEmpty()) {
-                val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, streamingPassedNames.size)
+            if (networkQualityCandidates.isNotEmpty()) {
+                val qualityWorkers = minOf(NETWORK_QUALITY_WORKERS, networkQualityCandidates.size)
                 val qualityPool = Executors.newFixedThreadPool(qualityWorkers)
                 try {
-                    runBatchStage(prefilterPassedNames, "Network Quality", 85, 100, "network_quality_stage",
+                    runBatchStage(networkQualityCandidates, "Network Quality", 85, 100, "network_quality_stage",
                         stageWorkers = qualityWorkers, stageExecutor = qualityPool) { name, selector, _, row, stageTimes ->
                         val outboundTag = builtConfig!!.nodeTagsByName.getValue(name)
                         val started = System.nanoTime()
