@@ -1,6 +1,7 @@
 name: Android CI
 
 # Trigger a fresh build for the latest SSH upload diagnostics.
+# Revalidate the standalone Idle Latency skip experiment after test correction.
 on:
   push:
     branches: [main, production/sing-box-core]
