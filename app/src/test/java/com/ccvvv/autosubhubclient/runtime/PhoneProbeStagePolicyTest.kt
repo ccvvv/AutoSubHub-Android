@@ -303,6 +303,38 @@ class PhoneProbeStagePolicyTest {
             "[12:34:56] 预筛速度区间分布：<1 Mbps: 1 | 1-3 Mbps: 1 | 3-5 Mbps: 1 | 5-10 Mbps: 1 | >=10 Mbps: 1"))
     }
 
+    @Test fun downloadPrefilterThresholdIsOneMegabytePerSecond() {
+        assertEquals(8.0, DownloadPrefilter.MIN_SPEED_MBPS, 0.0)
+        assertEquals(1.0, DownloadPrefilter.MIN_SPEED_MB_PER_SEC, 0.0)
+    }
+
+    @Test fun networkQualityCandidatesAreSortedFastestFirstAndLimitedToFifty() {
+        val rows = (0 until 60).map { index ->
+            org.json.JSONObject()
+                .put("node_id", "node-$index")
+                .put("status", "prefilter_passed")
+                .put("avg_speed_mbps_prefilter", index.toDouble() * 8.0)
+        }
+        val ranked = PhoneProbeStagePolicy.rankDownloadPrefilterCandidates(rows)
+        assertEquals(50, ranked.size)
+        assertEquals("node-59", ranked.first().getString("node_id"))
+        assertEquals("node-10", ranked.last().getString("node_id"))
+        assertTrue(ranked.zipWithNext().all { (left, right) ->
+            left.getDouble("avg_speed_mbps_prefilter") >= right.getDouble("avg_speed_mbps_prefilter")
+        })
+    }
+
+    @Test fun networkQualityRankingExcludesFailedPrefilterRowsAndKeepsStableTies() {
+        val rows = listOf(
+            org.json.JSONObject().put("node_id", "first").put("status", "prefilter_passed").put("avg_speed_mbps_prefilter", 8.0),
+            org.json.JSONObject().put("node_id", "failed").put("status", "prefilter_failed").put("avg_speed_mbps_prefilter", 800.0),
+            org.json.JSONObject().put("node_id", "second").put("status", "prefilter_passed").put("avg_speed_mbps_prefilter", 8.0),
+            org.json.JSONObject().put("node_id", "third").put("status", "prefilter_passed").put("avg_speed_mbps_prefilter", 16.0)
+        )
+        val ranked = PhoneProbeStagePolicy.rankDownloadPrefilterCandidates(rows)
+        assertEquals(listOf("third", "first", "second"), ranked.map { it.getString("node_id") })
+    }
+
     @Test fun downloadPrefilterConcurrencyIsFixedAtTen() {
         assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(536))
         assertEquals(4, PhoneProbeStagePolicy.downloadPrefilterWorkers(7))
