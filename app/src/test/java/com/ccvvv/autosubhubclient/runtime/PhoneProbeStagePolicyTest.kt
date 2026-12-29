@@ -95,6 +95,27 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
     }
 
+
+    @Test fun fullNativeModeRequiresNativeUploadCapacityAndResponsiveness() {
+        val result = org.json.JSONObject()
+            .put("status", "measured")
+            .put("idle_latency_ms", 0)
+            .put("idle_latency_skipped", true)
+            .put("download_capacity_bps", 18_000_000)
+            .put("upload_capacity_bps", 7_000_000)
+            .put("download_rpm", 142)
+            .put("upload_rpm", 91)
+            .put("download_capacity_accuracy", "High")
+            .put("upload_capacity_accuracy", "Medium")
+            .put("download_rpm_accuracy", "High")
+            .put("upload_rpm_accuracy", "Low")
+        assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
+        result.put("upload_capacity_bps", 0)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        result.put("upload_capacity_bps", 7_000_000).put("upload_rpm", -1)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+
     @Test fun explicitlySkippedIdleLatencyDoesNotBypassDownloadQualityRequirements() {
         val valid = org.json.JSONObject()
             .put("status", "measured").put("idle_latency_ms", 0)
