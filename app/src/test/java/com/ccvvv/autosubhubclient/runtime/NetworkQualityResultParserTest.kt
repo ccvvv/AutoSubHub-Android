@@ -31,6 +31,15 @@ class NetworkQualityResultParserTest {
         assertEquals("Low", result.getString("upload_rpm_accuracy"))
     }
 
+
+    @Test fun fullNativeSummaryRequiresUploadCapacityAndUploadResponsiveness() {
+        val withoutUpload = output
+            .replace(Regex("(?m)^\\s*Upload Capacity:.*\\n"), "")
+            .replace(Regex("(?m)^\\s*Upload Responsiveness:.*$"), "")
+        val error = runCatching { parse(withoutUpload) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException || error is IllegalArgumentException)
+    }
+
     @Test fun parsesExplicitlySkippedIdleLatencyWithoutInventingZeroMsMeasurement() {
         val skipped = output.replace("Idle Latency:            24 ms", "Idle Latency:            skipped")
         val result = parse(skipped)
