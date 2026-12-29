@@ -1,9 +1,11 @@
 diff --git a/common/networkquality/networkquality.go b/common/networkquality/networkquality.go
 --- a/common/networkquality/networkquality.go
 +++ b/common/networkquality/networkquality.go
-@@ -697,1 +697,1 @@
+@@ -696,3 +696,3 @@ func measureSerial(
+ ) (*directionMeasurement, *directionMeasurement, error) {
 -	downloadRuntime, uploadRuntime := splitRuntimeBudget(maxRuntime, 2)
 +	downloadRuntime := maxRuntime
+ 	report(Progress{Phase: PhaseDownload, IdleLatencyMs: idleLatency})
 @@ -715,26 +715,10 @@
  	report(Progress{
  		Phase:            PhaseUpload,
