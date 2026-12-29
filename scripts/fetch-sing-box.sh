@@ -18,12 +18,12 @@ git -C "$SOURCE" apply "$ROOT/scripts/patches/sing-box-1.14.11-download-capacity
 cd "$SOURCE"
 
 export CGO_ENABLED=1
-export CC="aarch64-linux-android23-clang"
-export CXX="${CC}++"
 BUILD_TAGS="$(tr -d '\n' < release/DEFAULT_BUILD_TAGS_OTHERS)"
 LDFLAGS_SHARED="$(tr -d '\n' < release/LDFLAGS)"
 
 go install -v ./cmd/internal/build
+export CC="aarch64-linux-android23-clang"
+export CXX="${CC}++"
 GOOS=android GOARCH=arm64 build go build -v -trimpath \
   -o "$TMP/sing-box-android-arm64" \
   -tags "$BUILD_TAGS" \
