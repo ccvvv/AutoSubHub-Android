@@ -135,11 +135,11 @@ jobs:
           test "$APK_CERT" = "$EXPECTED"
 
       - name: Rename debug APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug-${{ github.run_number }}.apk"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: AutoSubHub-Android-NewApp-debug
-          path: app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug.apk
+          name: AutoSubHub-Android-NewApp-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/AutoSubHub-Android-NewApp-debug-${{ github.run_number }}.apk
           if-no-files-found: error
