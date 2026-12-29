@@ -53,4 +53,24 @@ class NetworkQualityResultParserTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))
     }
+
+    @Test fun parsesTheDedicatedNativeDownloadCapacityEvent() {
+        val result = NetworkQualityResultParser.parseNativeDownloadResult(
+            "AUTOSUBHUB_NQ_DOWNLOAD_RESULT DownloadCapacityBps: 18400000 DownloadCapacityAccuracy: High DownloadRPM: 142 DownloadRPMAccuracy: Medium"
+        ) ?: error("native result event was not parsed")
+        assertEquals("measured", result.getString("status"))
+        assertEquals(18_400_000L, result.getLong("download_capacity_bps"))
+        assertEquals("High", result.getString("download_capacity_accuracy"))
+        assertEquals(142, result.getInt("download_rpm"))
+        assertEquals("Medium", result.getString("download_rpm_accuracy"))
+        assertTrue(result.getBoolean("download_core_result_received"))
+        assertTrue(result.getBoolean("download_measurement_complete"))
+    }
+
+    @Test fun rejectsZeroCapacityAndNonEventLines() {
+        assertEquals(null, NetworkQualityResultParser.parseNativeDownloadResult(
+            "AUTOSUBHUB_NQ_DOWNLOAD_RESULT DownloadCapacityBps: 0 DownloadCapacityAccuracy: Low DownloadRPM: 0 DownloadRPMAccuracy: Low"
+        ))
+        assertEquals(null, NetworkQualityResultParser.parseNativeDownloadResult("Download: 18.4 Mbps"))
+    }
 }
