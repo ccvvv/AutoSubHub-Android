@@ -51,7 +51,7 @@ class DownloadPrefilterTest {
         assertEquals(32.0, result.avgSpeedMbps, 0.01)
     }
 
-    @Test fun belowThreeMegabytesPerSecondContinuesSeriallyUntilFiveSecondWindowEnds() {
+    @Test fun belowOneMegabytePerSecondContinuesSeriallyUntilFiveSecondWindowEnds() {
         var now = 0L
         var calls = 0
         val result = DownloadPrefilter.measure(
@@ -59,18 +59,18 @@ class DownloadPrefilterTest {
                 calls++
                 if (calls == 1) {
                     now += 4_000L
-                    minOf(10_000_000L, remainingBytes)
+                    minOf(2_000_000L, remainingBytes)
                 } else {
                     now += remainingMs
-                    minOf(2_500_000L, remainingBytes)
+                    minOf(1_000_000L, remainingBytes)
                 }
             },
             nowMs = { now }
         )
         assertEquals("prefilter_failed", result.status)
         assertEquals(5_000L, result.elapsedMs)
-        assertEquals(12_500_000L, result.totalBytes)
-        assertEquals(20.0, result.avgSpeedMbps, 0.01)
+        assertEquals(3_000_000L, result.totalBytes)
+        assertEquals(4.8, result.avgSpeedMbps, 0.01)
         assertEquals(2, calls)
     }
 
