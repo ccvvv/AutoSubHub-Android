@@ -107,7 +107,8 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
         valid.put("download_capacity_last_2s_bps", 8_000_000).put("download_rpm", -1)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
-        val missingMarker = org.json.JSONObject(valid.toString()).remove("idle_latency_skipped")
+        val missingMarker = org.json.JSONObject(valid.toString())
+        missingMarker.remove("idle_latency_skipped")
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(missingMarker))
     }
 
