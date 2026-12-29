@@ -6,22 +6,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkQualitySamplingPolicyTest {
-    @Test fun risingRampDoesNotQualifyForSixSampleEarlyStop() {
-        val samplesMbps = listOf(2.6, 11.2, 15.5, 17.6, 18.6, 19.1)
-        val samplesBps = samplesMbps.map { it * 1_000_000.0 }
-        assertTrue(NetworkQualitySamplingPolicy.isStillRising(samplesBps))
+    @Test fun fullRunRampUpDoesNotInvalidateAStableThreeSecondTail() {
+        val samplesMbps = listOf(2.6, 11.2, 15.5, 19.4, 19.5, 19.6, 19.4, 19.5)
+        val samples = samplesMbps.map { it * 1_000_000.0 }
+        val times = (0L until samples.size).map { it * 1_000_000_000L }
+        val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0)
+        assertTrue(stability.stable)
+        assertEquals(4, stability.windowSamples)
+        assertEquals(3000L, stability.observationMs)
     }
 
-    @Test fun stablePlateauDoesNotCountAsAnUpwardTrend() {
-        val samplesMbps = listOf(19.4, 19.5, 19.6, 19.4, 19.6, 19.5)
-        val samplesBps = samplesMbps.map { it * 1_000_000.0 }
-        assertFalse(NetworkQualitySamplingPolicy.isStillRising(samplesBps))
+    @Test fun aStableTailCanPassAfterHighEarlierVariation() {
+        val samplesMbps = listOf(4.0, 25.0, 8.0, 19.4, 19.5, 19.6, 19.4)
+        val samples = samplesMbps.map { it * 1_000_000.0 }
+        val times = (0L until samples.size).map { it * 1_000_000_000L }
+        assertTrue(NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0).stable)
     }
 
-    @Test fun fewerThanSixSamplesCannotProduceTrendDecision() {
-        assertFalse(NetworkQualitySamplingPolicy.isStillRising(
-            listOf(1_000_000.0, 2_000_000.0, 3_000_000.0, 4_000_000.0, 5_000_000.0)
-        ))
+    @Test fun aTailWithMoreThanFivePercentDropDoesNotPass() {
+        val samples = listOf(20.0, 20.1, 19.9, 18.0).map { it * 1_000_000.0 }
+        val times = (0L..3L).map { it * 1_000_000_000L }
+        val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0)
+        assertFalse(stability.stable)
+        assertTrue(stability.dropFromPeakPct > 5.0)
+    }
+
+    @Test fun fewerThanFourSamplesOrLessThanThreeSecondsCannotPass() {
+        val samples = listOf(20.0, 20.0, 20.0).map { it * 1_000_000.0 }
+        val times = listOf(0L, 1_000_000_000L, 2_000_000_000L)
+        assertFalse(NetworkQualitySamplingPolicy.stability(samples, times, 3, 5.0).stable)
+        val fourSamples = List(4) { 20_000_000.0 }
+        val shortTimes = listOf(0L, 900_000_000L, 1_800_000_000L, 2_700_000_000L)
+        assertFalse(NetworkQualitySamplingPolicy.stability(fourSamples, shortTimes, 3, 5.0).stable)
     }
 
     @Test fun reportsMeanPeakAndLastTwoSecondMean() {
