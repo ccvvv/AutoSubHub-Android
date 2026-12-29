@@ -502,10 +502,6 @@ class SingBoxCoreManager(
                 .put("skip_upload", runtimeConfig.skipUpload)
                 .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                 .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
-                .put("dns_preflight_timeout_ms", runtimeConfig.dnsPreflightTimeoutMs)
-                .put("no_download_seconds", runtimeConfig.noDownloadSeconds)
-                .put("download_minimum_valid_speed_bps", runtimeConfig.downloadMinimumValidSpeedBps)
-                .put("download_minimum_valid_duration_seconds", runtimeConfig.downloadMinimumValidDurationSeconds)
                 .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
         } finally {
             qualityProcess?.let { if (it.isAlive) stopProcess(it) }
