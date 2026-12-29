@@ -1,0 +1,35 @@
+diff --git a/common/networkquality/networkquality.go b/common/networkquality/networkquality.go
+index 0000000..0000000 100644
+--- a/common/networkquality/networkquality.go
++++ b/common/networkquality/networkquality.go
+@@ -715,10 +715,12 @@ func measureSerial(
+ 	report(Progress{
+ 		Phase:            PhaseUpload,
+ 		DownloadCapacity: download.capacity,
+ 		DownloadRPM:      download.rpm,
++		DownloadCapacityAccuracy: download.capacityAccuracy,
++		DownloadRPMAccuracy:      download.rpmAccuracy,
+ 		IdleLatencyMs:    idleLatency,
+ 	})
+@@ -728,6 +730,8 @@ func measureSerial(
+ 			report(Progress{
+ 				Phase:            PhaseUpload,
+ 				DownloadCapacity: download.capacity,
++				DownloadCapacityAccuracy: download.capacityAccuracy,
++				DownloadRPMAccuracy:      download.rpmAccuracy,
+ 				UploadCapacity:   capacity,
+ 				DownloadRPM:      download.rpm,
+@@ -715,10 +715,12 @@ func measureSerial(
+diff --git a/cmd/sing-box/cmd_api_networkquality.go b/cmd/sing-box/cmd_api_networkquality.go
+--- a/cmd/sing-box/cmd_api_networkquality.go
++++ b/cmd/sing-box/cmd_api_networkquality.go
+@@ -? +? @@
+ 	case networkquality.PhaseUpload:
++		if progress.GetDownloadCapacity() > 0 {
++			writeStderrLine(fmt.Sprintf("AUTOSUBHUB_NQ_DOWNLOAD_RESULT DownloadCapacityBps: %d DownloadCapacityAccuracy: %s DownloadRPM: %d DownloadRPMAccuracy: %s",
++				progress.GetDownloadCapacity(),
++				networkquality.Accuracy(progress.GetDownloadCapacityAccuracy()),
++				progress.GetDownloadRPM(),
++				networkquality.Accuracy(progress.GetDownloadRPMAccuracy())))
++		}
+ 		writeProgress(fmt.Sprintf("Upload: %s  RPM: %d",
