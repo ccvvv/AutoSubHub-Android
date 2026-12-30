@@ -53,4 +53,16 @@ class NetworkQualityResultParserTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))
     }
+    @Test fun downloadOnlyModeAcceptsNativeSummaryWithoutUploadFields() {
+        val downloadOnly = """
+            Idle Latency: 24 ms
+            Download Capacity: 18.4 Mbps Accuracy: High
+            Download Responsiveness: 142 RPM Accuracy: High
+        """.trimIndent()
+        val result = NetworkQualityResultParser.parse(downloadOnly, "1.14.11", "a".repeat(64), true)
+        assertEquals(18_400_000L, result.getLong("download_capacity_bps"))
+        assertEquals(0L, result.getLong("upload_capacity_bps"))
+        assertTrue(result.getBoolean("skip_upload"))
+        assertEquals("未执行（仅下载模式）", result.getString("upload_test_status"))
+    }
 }
