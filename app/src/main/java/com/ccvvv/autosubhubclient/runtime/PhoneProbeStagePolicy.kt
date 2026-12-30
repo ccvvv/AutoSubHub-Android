@@ -180,6 +180,7 @@ object PhoneProbeStagePolicy {
             reason == "download_throughput_stable" -> "已取得完整最近3秒有效采样窗口，主动结束下载（波动率仅展示，不单独判失败）"
             reason == "upload_phase_detected_download_only" -> "仅下载模式检测到 Upload 阶段，按正常流程跳过上传"
             reason == "startup_timeout" -> "启动阶段超过配置的 ${result.optInt("startup_timeout_seconds", 30)} 秒，已终止本节点测速进程"
+            reason == "no_valid_download_sample_timeout" || reason == "download_sample_inactivity_timeout" -> "下载阶段超过配置的 ${result.optInt("download_sample_inactivity_timeout_seconds", 15)} 秒没有新的有效采样，已终止本节点测速进程"
             reason == "download_max_samples_reached" -> "已完成10/10有效采样，达到采样上限后结束"
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
