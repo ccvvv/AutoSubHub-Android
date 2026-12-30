@@ -7,7 +7,6 @@ import org.junit.Test
 class PhoneProbeStagePolicyTest {
     private fun addValidDownloadOnlyStability(result: org.json.JSONObject): org.json.JSONObject =
         result.put("download_measurement_complete", true)
-            .put("download_capacity_last_3s_bps", 8_000_000)
             .put("download_capacity_last_3s_sample_count", 4)
             .put("download_capacity_last_3s_observation_ms", 3000)
             .put("download_capacity_last_3s_complete", true)
