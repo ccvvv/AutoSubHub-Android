@@ -988,7 +988,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
                             downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                             downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                            downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
+                            downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS,
+                            startupTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS
                         )
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val probeResult = singBoxCore!!.networkQuality(
@@ -1009,15 +1010,13 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
-                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                            .takeIf { it > 0L } ?: meanDownloadBps
+                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_3s_bps", 0L)
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
-                            meanDownloadBps in 1 until 3_000_000L
+                        val meanLowSpeedPass = false
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = (!probeResult.optBoolean("idle_latency_skipped", false) &&
                             probeResult.optLong("idle_latency_ms", 0L) > 1500L) ||
@@ -1591,6 +1590,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_STABLE_SECONDS = 3
         private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
         private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
+        private const val NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
