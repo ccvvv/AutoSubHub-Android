@@ -14,7 +14,9 @@ internal object NetworkQualitySamplingPolicy {
         val last2sAverageBps: Long,
         val steadySampleCount: Int,
         val steadyObservationMs: Long,
-        val warmupSamplesExcluded: Int
+        val warmupSamplesExcluded: Int,
+        val steadySamplesBps: List<Double>,
+        val steadySampleOffsetsMs: List<Long>
     )
 
     data class Stability(
@@ -57,7 +59,7 @@ internal object NetworkQualitySamplingPolicy {
             "Network Quality sample values and timestamps must have the same size"
         }
         require(steadyWindowMs > 0L && warmupSamplesToSkip >= 0 && minimumSteadySamples >= 2)
-        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, warmupSamplesToSkip)
+        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, warmupSamplesToSkip, emptyList(), emptyList())
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
@@ -70,12 +72,16 @@ internal object NetworkQualitySamplingPolicy {
             (steadyTimes.last() - steadyTimes.first()) / 1_000_000L
         } else 0L
         val complete = steadyIndexes.size >= minimumSteadySamples && observationMs >= steadyWindowMs
-        val steadyMean = if (complete) {
-            steadyIndexes.map { samplesBps[it] }.average().roundToLong().coerceAtLeast(0L)
-        } else 0L
+        val steadyValues = if (complete) steadyIndexes.map { samplesBps[it] } else emptyList()
+        val steadyMean = if (complete) steadyValues.average().roundToLong().coerceAtLeast(0L) else 0L
+        val firstSampleAt = sampleTimesNanos.first()
+        val steadyOffsets = if (complete) steadyIndexes.map {
+            (sampleTimesNanos[it] - firstSampleAt) / 1_000_000L
+        } else emptyList()
         return Metrics(
             mean, peak, steadyMean,
-            steadyIndexes.size, observationMs, warmupSamplesToSkip
+            steadyIndexes.size, observationMs, warmupSamplesToSkip,
+            steadyValues, steadyOffsets
         )
     }
 }
