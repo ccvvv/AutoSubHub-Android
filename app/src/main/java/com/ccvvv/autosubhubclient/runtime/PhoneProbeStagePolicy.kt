@@ -138,7 +138,6 @@ object PhoneProbeStagePolicy {
         val steadyBps = result.optLong("download_capacity_last_3_samples_avg_bps", result.optLong("download_capacity_last_3s_bps", 0L))
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
         val steadySamples = result.optInt("download_capacity_steady_sample_count", 0)
-        val steadyObservationMs = result.optLong("download_capacity_steady_observation_ms", 0L)
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
         val steadyMbps = String.format(java.util.Locale.US, "%.2f", steadyBps / 1_000_000.0)
         val meanMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
@@ -149,9 +148,9 @@ object PhoneProbeStagePolicy {
                 meanMbps + " Mbps；峰值 " + peakMbps + " Mbps"
         } else "；稳态均值样本不足"
         val comparison = if (steadyBps >= referenceThresholdBps) {
-            "稳态下载 " + steadyMbps + " Mbps ≥ 参考阈值 " + thresholdMbps + " Mbps"
+            "最后3个采样平均下载速度 " + steadyMbps + " Mbps ≥ 参考阈值 " + thresholdMbps + " Mbps"
         } else {
-            "稳态下载 " + steadyMbps + " Mbps < 参考阈值 " + thresholdMbps + " Mbps"
+            "最后3个采样平均下载速度 " + steadyMbps + " Mbps < 参考阈值 " + thresholdMbps + " Mbps"
         }
         val variationPct = result.optDouble("download_variation_pct", Double.NaN)
         val variationStatus = result.optString("download_variation_status")
@@ -175,7 +174,7 @@ object PhoneProbeStagePolicy {
             reason == "insufficient_steady_samples" || result.optString("measurement_error_reason") == "insufficient_steady_samples" ->
                 "有效吞吐量采样不足：至少需要3个有效独立速度输出"
             status == "measured" && steadyBps > 0L && steadyBps < referenceThresholdBps ->
-                "稳态下载速度不足，低于参考阈值"
+                "最后3个采样平均下载速度不足，低于参考阈值"
             reason == "upload_phase_detected_download_only" && status == "measured" ->
                 "仅下载模式检测到 Upload 阶段，正常结束下载测速并跳过上传"
             reason == "max_runtime_exceeded" -> "触发 " + maxRuntimeSeconds + " 秒硬超时，测速未完整结束"
@@ -186,12 +185,10 @@ object PhoneProbeStagePolicy {
             reason == "download_below_minimum_speed_timeout" ->
                 "下载低于 " + (lowSpeedBps / 1000.0) + " Kbps 持续超过 " + lowSpeedSeconds + " 秒"
             reason == "download_throughput_stable" -> "下载阶段结束；最终速度按最后3个有效独立吞吐量采样的算术平均判定"
-            reason == "download_sample_inactivity_timeout" ->
-                "下载阶段采样停滞"
             status != "measured" -> "测速状态为 " + status + "；原因：" + reason.ifBlank { "无" }
-            steadyBps <= 0L -> "稳态样本不足，不能计算有效的最近3秒稳态均值"
+            steadyBps <= 0L -> "有效吞吐量采样不足，不能计算最后3个有效速度输出的平均值"
             steadyBps < referenceThresholdBps -> "稳态下载速度不足，低于参考阈值"
-            else -> "稳态下载速度达到参考阈值"
+            else -> "最后3个采样平均下载速度达到参考阈值"
         }
         return cause + "；" + comparison + measuredSummary + "；" + variationSummary + "（波动率不单独改变速度通过判定）"
     }
