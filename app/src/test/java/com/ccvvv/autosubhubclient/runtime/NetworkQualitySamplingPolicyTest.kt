@@ -23,18 +23,18 @@ class NetworkQualitySamplingPolicyTest {
         assertTrue(NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0).stable)
     }
 
-    @Test fun aTailWithVariationAboveFifteenPercentDoesNotPassYet() {
+    @Test fun aCompleteTailWithVariationAboveFifteenPercentIsStillComplete() {
         val samples = listOf(12.0, 19.0, 20.0, 24.0).map { it * 1_000_000.0 }
         val times = (0L..3L).map { it * 1_000_000_000L }
         val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0)
-        assertFalse(stability.stable)
+        assertTrue(stability.stable)
         assertTrue(stability.variationPct > 15.0)
     }
-    @Test fun aTailWithMoreThanFifteenPercentDropDoesNotPass() {
+    @Test fun aCompleteTailWithLargeDropIsStillComplete() {
         val samples = listOf(20.0, 20.1, 19.9, 16.0).map { it * 1_000_000.0 }
         val times = (0L..3L).map { it * 1_000_000_000L }
         val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0)
-        assertFalse(stability.stable)
+        assertTrue(stability.stable)
         assertTrue(stability.dropFromPeakPct > 15.0)
     }
 
@@ -47,13 +47,17 @@ class NetworkQualitySamplingPolicyTest {
         assertFalse(NetworkQualitySamplingPolicy.stability(fourSamples, shortTimes, 3, 15.0).stable)
     }
 
-    @Test fun reportsMeanPeakAndLastTwoSecondMean() {
+    @Test fun reportsWholeRunMeanPeakAndThreeSecondSteadyMean() {
         val samples = listOf(2, 4, 6, 8, 10, 12).map { it * 1_000_000.0 }
         val times = (0L..5L).map { it * 1_000_000_000L }
         val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
 
         assertEquals(7_000_000L, metrics.meanBps)
         assertEquals(12_000_000L, metrics.peakBps)
+        assertEquals(9_000_000L, metrics.last3sAverageBps)
+        assertEquals(4, metrics.last3sSampleCount)
+        assertEquals(3000L, metrics.last3sObservationMs)
+        assertTrue(metrics.last3sComplete)
         assertEquals(10_000_000L, metrics.last2sAverageBps)
     }
 
