@@ -989,7 +989,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                             downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
                             downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS,
-                            startupTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS
+                            startupTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS,
                         )
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val probeResult = singBoxCore!!.networkQuality(
@@ -1010,7 +1010,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
-                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
+                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_3_samples_avg_bps", 0L)
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
@@ -1046,9 +1046,9 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${if (probeResult.optBoolean("idle_latency_skipped", false)) "已跳过" else "${probeResult.optLong("idle_latency_ms", 0L)} ms"}\n" +
-                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（最后3个有效采样平均 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
-                                "稳态统计：最近2秒；排除前2个有效采样；稳态样本 ${probeResult.optInt("download_capacity_steady_sample_count", 0)} 个，覆盖 ${probeResult.optLong("download_capacity_steady_observation_ms", 0L)}ms；规则=至少3个有效样本且覆盖2000ms\n" +
+                                "速度口径：不排除任何有效采样；取最后3个有效独立吞吐量输出的算术平均；有效采样总数 ${probeResult.optInt("download_stability_samples", 0)}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
@@ -1587,9 +1587,10 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_LOW_SPEED_DURATION_SECONDS = 10
         private const val NETWORK_QUALITY_SKIP_UPLOAD = true
         private const val NETWORK_QUALITY_STABLE_SECONDS = 3
-        private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
+        private const val NETWORK_QUALITY_STABLE_THRESHOLD = 15.0
         private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
         private const val NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS = 30
+        private const val NETWORK_QUALITY_DOWNLOAD_SAMPLE_INACTIVITY_TIMEOUT_SECONDS = 15
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
