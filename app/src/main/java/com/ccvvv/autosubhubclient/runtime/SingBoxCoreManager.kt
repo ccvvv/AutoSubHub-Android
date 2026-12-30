@@ -18,7 +18,7 @@ data class NetworkQualityRuntimeConfig(
     val concurrency: Int = 1,
     val skipUpload: Boolean = true,
     val downloadStableSeconds: Int = 3,
-    val downloadStableThreshold: Double = 5.0,
+    val downloadStableThreshold: Double = NetworkQualitySamplingPolicy.DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT,
     val downloadDiagnosticThresholdBps: Long = 5_000_000L
 )
 
@@ -324,6 +324,7 @@ class SingBoxCoreManager(
                     .put("early_stop", true).put("early_stop_reason", reason).put("skip_upload", true)
                     .put("download_measurement_complete", true)
                     .put("download_stability_valid", stability.stable)
+                    .put("download_stability_threshold_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_stability_variation_pct", stability.variationPct)
                     .put("download_stability_drop_from_peak_pct", stability.dropFromPeakPct)
                     .put("download_stability_range_pct", stability.rangePct)
