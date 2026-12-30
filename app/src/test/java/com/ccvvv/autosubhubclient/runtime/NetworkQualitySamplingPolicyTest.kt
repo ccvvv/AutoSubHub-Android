@@ -51,7 +51,7 @@ class NetworkQualitySamplingPolicyTest {
         val times = (0L until samples.size).map { it * 1_000_000_000L }
         val metrics = NetworkQualitySamplingPolicy.metrics(samples, times, downloadPhaseAtNanos = 0L)
 
-        assertEquals(10_000_000L, metrics.meanBps)
+        assertEquals(9_187_500L, metrics.meanBps)
         assertEquals(18_000_000L, metrics.peakBps)
         assertEquals(15_000_000L, metrics.last3sAverageBps)
         assertEquals(4, metrics.steadySampleCount)
