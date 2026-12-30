@@ -146,7 +146,7 @@ object PhoneProbeStagePolicy {
             "；最后3个有效采样均值 " + steadyMbps + " Mbps（参与判定样本 " +
                 steadySamples + " 个）；整窗均值 " +
                 meanMbps + " Mbps；峰值 " + peakMbps + " Mbps"
-        } else "；稳态均值样本不足"
+        } else "；最后3个有效采样均值样本不足"
         val comparison = if (steadyBps >= referenceThresholdBps) {
             "最后3个采样平均下载速度 " + steadyMbps + " Mbps ≥ 参考阈值 " + thresholdMbps + " Mbps"
         } else {
