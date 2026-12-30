@@ -988,7 +988,8 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             skipUpload = NETWORK_QUALITY_SKIP_UPLOAD,
                             downloadStableSeconds = NETWORK_QUALITY_STABLE_SECONDS,
                             downloadStableThreshold = NETWORK_QUALITY_STABLE_THRESHOLD,
-                            downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS
+                            downloadDiagnosticThresholdBps = NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS,
+                            startupTimeoutSeconds = NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS
                         )
                         selectSingBox(api, secret, selector, outboundTag, name, proxyRecords.getValue(name).type)
                         val probeResult = singBoxCore!!.networkQuality(
@@ -1010,20 +1011,16 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
                         val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
-                            .takeIf { it > 0L } ?: meanDownloadBps
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
                         val uploadMBps = probeResult.optLong("upload_capacity_bps", 0L) / 8.0 / 1024.0 / 1024.0
                         val speedFormat = java.text.DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.US))
-                        val meanLowSpeedPass = passed && steadyDownloadBps < 5_000_000L &&
-                            meanDownloadBps in 1 until 3_000_000L
                         val highVariation = probeResult.optString("download_variation_status") == "high"
                         val highLatencyOrLowResponse = (!probeResult.optBoolean("idle_latency_skipped", false) &&
                             probeResult.optLong("idle_latency_ms", 0L) > 1500L) ||
                             probeResult.optInt("download_rpm", -1) == 0
                         val verdictTags = buildList {
-                            if (meanLowSpeedPass) add("低速通过")
                             if (highVariation) add("高波动")
                             if (highLatencyOrLowResponse) add("高延迟/低响应")
                         }
@@ -1051,6 +1048,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 "空闲延迟：${if (probeResult.optBoolean("idle_latency_skipped", false)) "已跳过" else "${probeResult.optLong("idle_latency_ms", 0L)} ms"}\n" +
                                 "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
+                                "稳态统计：最近2秒；排除前2个有效采样；稳态样本 ${probeResult.optInt("download_capacity_steady_sample_count", 0)} 个，覆盖 ${probeResult.optLong("download_capacity_steady_observation_ms", 0L)}ms；规则=至少3个有效样本且覆盖2000ms\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
@@ -1591,6 +1589,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
         private const val NETWORK_QUALITY_STABLE_SECONDS = 3
         private const val NETWORK_QUALITY_STABLE_THRESHOLD = 5.0
         private const val NETWORK_QUALITY_DIAGNOSTIC_THRESHOLD_BPS = 5_000_000L
+        private const val NETWORK_QUALITY_STARTUP_TIMEOUT_SECONDS = 30
         private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val BATCH_SIZE = 1000
         private const val DEFAULT_TCP_WORKERS = 300
