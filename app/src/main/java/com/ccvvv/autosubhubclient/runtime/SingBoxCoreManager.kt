@@ -19,7 +19,8 @@ data class NetworkQualityRuntimeConfig(
     val skipUpload: Boolean = true,
     val downloadStableSeconds: Int = 3,
     val downloadStableThreshold: Double = NetworkQualitySamplingPolicy.DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT,
-    val downloadDiagnosticThresholdBps: Long = 5_000_000L
+    val downloadDiagnosticThresholdBps: Long = 5_000_000L,
+    val startupTimeoutSeconds: Int = 30
 )
 
 class SingBoxCoreManager(
@@ -227,6 +228,7 @@ class SingBoxCoreManager(
         require(runtimeConfig.downloadStableSeconds in 1..10)
         require(runtimeConfig.downloadStableThreshold > 0.0 && runtimeConfig.downloadStableThreshold <= 50.0)
         require(runtimeConfig.downloadDiagnosticThresholdBps > 0L)
+        require(runtimeConfig.startupTimeoutSeconds in 1..300)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
         val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }?.removePrefix("sing-box version ")?.trim() ?: error("无法识别 sing-box 版本")
@@ -278,6 +280,12 @@ class SingBoxCoreManager(
                     .put("download_capacity_peak", if (metrics.peakBps > 0L) formatProgressBitrate(metrics.peakBps) else "not_measured")
                     .put("download_capacity_last_2s_bps", metrics.last2sAverageBps)
                     .put("download_capacity_last_2s", if (metrics.last2sAverageBps > 0L) formatProgressBitrate(metrics.last2sAverageBps) else "not_measured")
+                    .put("download_capacity_last_3s_bps", metrics.last3sAverageBps)
+                    .put("download_capacity_last_3s", if (metrics.last3sAverageBps > 0L) formatProgressBitrate(metrics.last3sAverageBps) else "not_measured")
+                    .put("download_capacity_last_3s_sample_count", metrics.last3sSampleCount)
+                    .put("download_capacity_last_3s_observation_ms", metrics.last3sObservationMs)
+                    .put("download_capacity_last_3s_complete", metrics.last3sComplete)
+                    .put("download_capacity_last_3s_window_ms", NetworkQualitySamplingPolicy.DEFAULT_STEADY_WINDOW_MS)
             }
             var lastAcceptedSampleAt = 0L
             var downloadPhaseAt = 0L
@@ -318,7 +326,7 @@ class SingBoxCoreManager(
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
                 val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
-                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stability.stable && average > 0L && lastDownloadRpm >= 0
+                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= NetworkQualitySamplingPolicy.MIN_STEADY_SAMPLES && stability.stable && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes).last3sComplete && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes).last3sAverageBps > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
                     .put("early_stop", true).put("early_stop_reason", reason).put("skip_upload", true)
@@ -346,7 +354,7 @@ class SingBoxCoreManager(
 
             fun measuredDownloadResult(reason: String, stability: NetworkQualitySamplingPolicy.Stability): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
-                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= 6 && stability.stable && metrics.meanBps > 0L && lastDownloadRpm >= 0
+                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= NetworkQualitySamplingPolicy.MIN_STEADY_SAMPLES && metrics.last3sComplete && metrics.last3sAverageBps > 0L && lastDownloadRpm >= 0
                 return attachDownloadMetrics(JSONObject()
                     .put("status", if (canJudge) "measured" else "failed").put("early_stop", true)
                     .put("early_stop_reason", reason).put("idle_latency_ms", idleLatencyMs)
@@ -489,7 +497,7 @@ class SingBoxCoreManager(
             val output = synchronized(captured) { captured.joinToString("\n") }
             outputFile.writeText(output)
             check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
-            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest)
+            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest, runtimeConfig.skipUpload)
             val variationPct = coefficientOfVariationPct(samples)
             val variationStatus = if (samples.size < 2) "insufficient"
                 else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
