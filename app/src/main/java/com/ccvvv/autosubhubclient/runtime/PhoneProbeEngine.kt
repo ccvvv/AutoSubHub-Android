@@ -1010,7 +1010,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
 
                         val meanDownloadBps = probeResult.optLong("download_capacity_mean_bps",
                             probeResult.optLong("download_capacity_bps", 0L))
-                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_2s_bps", 0L)
+                        val steadyDownloadBps = probeResult.optLong("download_capacity_last_3s_bps", 0L)
                         val downloadMBps = steadyDownloadBps / 8.0 / 1024.0 / 1024.0
                         val meanDownloadMBps = meanDownloadBps / 8.0 / 1024.0 / 1024.0
                         val earlyStopped = probeResult.optBoolean("early_stop", false)
