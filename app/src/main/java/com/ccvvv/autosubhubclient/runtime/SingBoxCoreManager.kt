@@ -328,11 +328,11 @@ class SingBoxCoreManager(
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
                 val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold, if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
-                val canJudge = firstPositiveDownloadAt > 0L && stability.stable && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE).last3sComplete && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE).last3sAverageBps > 0L
-                return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
+                val finalReason = if (canJudge) reason else "download_window_incomplete_at_upload_transition"
+                return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", finalReason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
-                    .put("early_stop", true).put("early_stop_reason", reason).put("skip_upload", true)
-                    .put("download_measurement_complete", true)
+                    .put("early_stop", true).put("early_stop_reason", finalReason).put("skip_upload", true)
+                    .put("download_measurement_complete", canJudge)
                     .put("download_stability_valid", stability.stable)
                     .put("download_stability_threshold_pct", runtimeConfig.downloadStableThreshold)
                     .put("download_stability_variation_pct", stability.variationPct)
