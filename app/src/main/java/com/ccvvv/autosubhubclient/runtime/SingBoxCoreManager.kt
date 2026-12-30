@@ -326,7 +326,7 @@ class SingBoxCoreManager(
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
                 val average = if (samples.isEmpty()) 0L else samples.average().toLong().coerceAtLeast(0L)
                 val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold, if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
-                val canJudge = firstPositiveDownloadAt > 0L && samples.size >= NetworkQualitySamplingPolicy.MIN_STEADY_SAMPLES && stability.stable && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes).last3sComplete && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes).last3sAverageBps > 0L && lastDownloadRpm >= 0
+                val canJudge = firstPositiveDownloadAt > 0L && stability.stable && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE).last3sComplete && NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE).last3sAverageBps > 0L
                 return attachDownloadMetrics(partial(if (canJudge) "measured" else "failed", reason, elapsedMs)
                     .put("status", if (canJudge) "measured" else "failed")
                     .put("early_stop", true).put("early_stop_reason", reason).put("skip_upload", true)
@@ -353,7 +353,7 @@ class SingBoxCoreManager(
             }
 
             fun measuredDownloadResult(reason: String, stability: NetworkQualitySamplingPolicy.Stability): JSONObject {
-                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
                 val canJudge = firstPositiveDownloadAt > 0L && metrics.last3sComplete && metrics.last3sAverageBps > 0L
                 return attachDownloadMetrics(JSONObject()
                     .put("status", if (canJudge) "measured" else "failed").put("early_stop", true)
@@ -445,7 +445,7 @@ class SingBoxCoreManager(
                             if (samples.size > NetworkQualitySamplingPolicy.MAX_SAMPLES) { samples.removeAt(0); sampleTimes.removeAt(0) }
                             val span = if (sampleTimes.size >= 2) TimeUnit.NANOSECONDS.toMillis(sampleTimes.last() - sampleTimes.first()) else 0L
                             onProgress("有效采样：${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}；观测：${span}ms；波动：${String.format(java.util.Locale.US, "%.2f", coefficientOfVariationPct(samples))}%")
-                            val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
+                            val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold, if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
                             if (runtimeConfig.skipUpload && stability.stable) {
                                 onProgress("仅下载模式：最近连续 ${runtimeConfig.downloadStableSeconds}s 稳定；窗口采样 ${stability.windowSamples} 个、覆盖 ${stability.observationMs}ms；波动 ${String.format(java.util.Locale.US, "%.2f", stability.variationPct)}%；窗口范围 ${String.format(java.util.Locale.US, "%.2f", stability.rangePct)}%；末段较窗口峰值下降 ${String.format(java.util.Locale.US, "%.2f", stability.dropFromPeakPct)}%；主动结束下载，不执行上传")
                                 earlyResult = measuredDownloadResult("download_throughput_stable", stability)
@@ -503,7 +503,7 @@ class SingBoxCoreManager(
             val variationPct = coefficientOfVariationPct(samples)
             val variationStatus = if (samples.size < 2) "insufficient"
                 else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
-            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
+            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
             return attachDownloadMetrics(parsedResult)
                 .put("download_measurement_complete", if (runtimeConfig.skipUpload) finalMetrics.last3sComplete else true)
                 .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "measured")
