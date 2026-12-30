@@ -2,18 +2,15 @@ package com.ccvvv.autosubhubclient.runtime
 
 import kotlin.math.roundToLong
 
-/** Rolling tail stability and summary calculations for serial Network Quality download samples. */
+/** Throughput sample summaries for sing-box Network Quality output. */
 internal object NetworkQualitySamplingPolicy {
-    const val MAX_SAMPLES = 120
     const val DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT = 15.0
-    private const val RAMP_UP_MS = 3_000L
-    private const val DEFAULT_STEADY_WINDOW_MS = 3_000L
-    private const val MINIMUM_STEADY_SAMPLES = 4
+    private const val DEFAULT_DIAGNOSTIC_WINDOW_SECONDS = 3
 
     data class Metrics(
         val meanBps: Long,
         val peakBps: Long,
-        val last3sAverageBps: Long,
+        val last3SamplesAverageBps: Long,
         val steadySampleCount: Int,
         val steadyObservationMs: Long,
         val warmupSamplesExcluded: Int,
@@ -30,19 +27,17 @@ internal object NetworkQualitySamplingPolicy {
         val stable: Boolean
     )
 
-    /** Stability is diagnostic only; callers may exclude the download ramp-up period. */
+    /** Stability is diagnostic only and never participates in the pass/fail gate. */
     fun stability(
         samplesBps: List<Double>,
         sampleTimesNanos: List<Long>,
-        windowSeconds: Int = 3,
-        thresholdPct: Double = DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT,
-        ignoreBeforeNanos: Long = 0L
+        windowSeconds: Int = DEFAULT_DIAGNOSTIC_WINDOW_SECONDS,
+        thresholdPct: Double = DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT
     ): Stability {
         require(samplesBps.size == sampleTimesNanos.size)
         require(windowSeconds > 0 && thresholdPct >= 0.0)
-        val eligibleIndexes = samplesBps.indices.filter { sampleTimesNanos[it] >= ignoreBeforeNanos }
-        val count = (windowSeconds + 1).coerceAtMost(eligibleIndexes.size)
-        val indexes = eligibleIndexes.takeLast(count)
+        val count = (windowSeconds + 1).coerceAtMost(samplesBps.size)
+        val indexes = samplesBps.indices.takeLast(count)
         val window = indexes.map { samplesBps[it] }
         val spanMs = if (count >= 2) {
             (sampleTimesNanos[indexes.last()] - sampleTimesNanos[indexes.first()]) / 1_000_000L
@@ -55,12 +50,14 @@ internal object NetworkQualitySamplingPolicy {
         val peak = window.maxOrNull() ?: 0.0
         val last = window.lastOrNull() ?: 0.0
         val drop = if (peak > 0.0) ((peak - last).coerceAtLeast(0.0) / peak) * 100.0 else Double.POSITIVE_INFINITY
-        val range = if (mean > 0.0 && window.isNotEmpty()) ((peak - (window.minOrNull() ?: peak)) / mean) * 100.0 else Double.POSITIVE_INFINITY
+        val range = if (mean > 0.0 && window.isNotEmpty()) {
+            ((peak - (window.minOrNull() ?: peak)) / mean) * 100.0
+        } else Double.POSITIVE_INFINITY
         val complete = count >= windowSeconds + 1 && spanMs >= windowSeconds * 1000L
         return Stability(count, spanMs, variation, drop, range, complete && variation <= thresholdPct && drop <= thresholdPct)
     }
 
-    /** Mean of the latest complete 3-second window, excluding the first 3 seconds after Download starts. */
+    /** Arithmetic mean of the last three positive independent throughput outputs. */
     fun metrics(
         samplesBps: List<Double>,
         sampleTimesNanos: List<Long>,
@@ -73,27 +70,19 @@ internal object NetworkQualitySamplingPolicy {
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
-        val rampUpEndNanos = downloadPhaseAtNanos + RAMP_UP_MS * 1_000_000L
-        val cutoffNanos = sampleTimesNanos.last() - DEFAULT_STEADY_WINDOW_MS * 1_000_000L
-        val warmupExcluded = sampleTimesNanos.count { it < rampUpEndNanos }
-        val steadyIndexes = samplesBps.indices.filter { index ->
-            sampleTimesNanos[index] >= rampUpEndNanos && sampleTimesNanos[index] >= cutoffNanos
-        }
-        val steadyTimes = steadyIndexes.map { sampleTimesNanos[it] }
-        val observationMs = if (steadyTimes.size >= 2) {
-            (steadyTimes.last() - steadyTimes.first()) / 1_000_000L
+        val tailIndexes = samplesBps.indices.takeLast(3)
+        val tailValues = tailIndexes.map { samplesBps[it] }
+        val tailTimes = tailIndexes.map { sampleTimesNanos[it] }
+        val observationMs = if (tailTimes.size >= 2) {
+            (tailTimes.last() - tailTimes.first()).coerceAtLeast(0L) / 1_000_000L
         } else 0L
-        val complete = steadyIndexes.size >= MINIMUM_STEADY_SAMPLES && observationMs >= DEFAULT_STEADY_WINDOW_MS
-        val steadyValues = if (complete) steadyIndexes.map { samplesBps[it] } else emptyList()
-        val steadyMean = if (complete) steadyValues.average().roundToLong().coerceAtLeast(0L) else 0L
+        val tailAverage = if (tailValues.size == 3) {
+            tailValues.average().roundToLong().coerceAtLeast(0L)
+        } else 0L
         val firstSampleAt = sampleTimesNanos.first()
-        val steadyOffsets = if (complete) steadyIndexes.map {
-            (sampleTimesNanos[it] - firstSampleAt) / 1_000_000L
-        } else emptyList()
-        return Metrics(
-            mean, peak, steadyMean,
-            steadyIndexes.size, observationMs, warmupExcluded,
-            steadyValues, steadyOffsets
-        )
+        val offsets = tailIndexes.map {
+            (sampleTimesNanos[it] - firstSampleAt).coerceAtLeast(0L) / 1_000_000L
+        }
+        return Metrics(mean, peak, tailAverage, tailValues.size, observationMs, 0, tailValues, offsets)
     }
 }
