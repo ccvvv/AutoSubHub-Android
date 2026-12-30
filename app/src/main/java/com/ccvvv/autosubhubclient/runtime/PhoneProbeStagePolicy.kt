@@ -186,7 +186,8 @@ object PhoneProbeStagePolicy {
             reason == "download_below_minimum_speed_timeout" ->
                 "下载低于 " + (lowSpeedBps / 1000.0) + " Kbps 持续超过 " + lowSpeedSeconds + " 秒"
             reason == "download_throughput_stable" -> "下载阶段达到提前结束条件；最终速度仍只按最近3秒稳态均值判定"
-            reason == "download_max_samples_reached" -> "已完成10个有效采样，达到采样上限后结束"
+            reason == "download_sample_inactivity_timeout" ->
+                "下载阶段连续 " + result.optInt("download_sample_inactivity_timeout_seconds", 15) + " 秒没有新的有效采样，已终止测速"
             status != "measured" -> "测速状态为 " + status + "；原因：" + reason.ifBlank { "无" }
             steadyBps <= 0L -> "稳态样本不足，不能计算有效的最近3秒稳态均值"
             steadyBps < referenceThresholdBps -> "稳态下载速度不足，低于参考阈值"
