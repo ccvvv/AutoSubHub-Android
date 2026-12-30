@@ -184,7 +184,7 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
-    @Test fun uploadBoundaryCannotPassWithoutACompleteStableDownloadWindow() {
+    @Test fun uploadBoundaryCompletesWithEnoughSteadySamplesEvenWhenVariationIsHigh() {
         val incomplete = org.json.JSONObject()
             .put("status", "measured")
             .put("early_stop", true)
