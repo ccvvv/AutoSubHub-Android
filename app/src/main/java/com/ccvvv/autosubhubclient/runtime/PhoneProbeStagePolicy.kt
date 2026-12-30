@@ -181,7 +181,8 @@ object PhoneProbeStagePolicy {
             reason == "upload_phase_detected_download_only" -> "仅下载模式检测到 Upload 阶段，按正常流程跳过上传"
             reason == "startup_timeout" -> "启动阶段超过配置的 ${result.optInt("startup_timeout_seconds", 30)} 秒，已终止本节点测速进程"
             reason == "no_valid_download_sample_timeout" || reason == "download_sample_inactivity_timeout" -> "下载阶段超过配置的 ${result.optInt("download_sample_inactivity_timeout_seconds", 15)} 秒没有新的有效采样，已终止本节点测速进程"
-            reason == "download_max_samples_reached" -> "已完成10/10有效采样，达到采样上限后结束"
+            reason == "download_window_incomplete_at_upload_transition" -> "核心已结束下载并切换到上传阶段，但最近3秒稳态窗口仍不完整；仅下载模式不执行上传，因此本节点按未取得完整下载窗口失败"
+            reason == "download_max_samples_reached" -> "旧版采样上限原因（当前滚动缓冲区不会因达到样本数而停止测速）"
             status != "measured" -> "测速状态为 $status；原因：${reason.ifBlank { "无" }}"
             else -> "满足原有 Network Quality 结果条件"
         }
