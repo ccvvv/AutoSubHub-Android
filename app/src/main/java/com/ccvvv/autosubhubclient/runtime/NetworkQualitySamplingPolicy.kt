@@ -11,7 +11,10 @@ internal object NetworkQualitySamplingPolicy {
     data class Metrics(
         val meanBps: Long,
         val peakBps: Long,
-        val last2sAverageBps: Long
+        val last2sAverageBps: Long,
+        val steadySampleCount: Int,
+        val steadyObservationMs: Long,
+        val warmupSamplesExcluded: Int
     )
 
     data class Stability(
@@ -46,21 +49,33 @@ internal object NetworkQualitySamplingPolicy {
     fun metrics(
         samplesBps: List<Double>,
         sampleTimesNanos: List<Long>,
-        steadyWindowMs: Long = DEFAULT_STEADY_WINDOW_MS
+        steadyWindowMs: Long = DEFAULT_STEADY_WINDOW_MS,
+        warmupSamplesToSkip: Int = 2,
+        minimumSteadySamples: Int = 3
     ): Metrics {
         require(samplesBps.size == sampleTimesNanos.size) {
             "Network Quality sample values and timestamps must have the same size"
         }
-        require(steadyWindowMs > 0L)
-        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L)
+        require(steadyWindowMs > 0L && warmupSamplesToSkip >= 0 && minimumSteadySamples >= 2)
+        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, warmupSamplesToSkip)
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
         val cutoffNanos = sampleTimesNanos.last() - steadyWindowMs * 1_000_000L
-        val steadySamples = samplesBps.filterIndexed { index, _ ->
-            sampleTimesNanos[index] >= cutoffNanos
+        val steadyIndexes = samplesBps.indices.filter { index ->
+            index >= warmupSamplesToSkip && sampleTimesNanos[index] >= cutoffNanos
         }
-        val steadyMean = steadySamples.average().roundToLong().coerceAtLeast(0L)
-        return Metrics(mean, peak, steadyMean)
+        val steadyTimes = steadyIndexes.map { sampleTimesNanos[it] }
+        val observationMs = if (steadyTimes.size >= 2) {
+            (steadyTimes.last() - steadyTimes.first()) / 1_000_000L
+        } else 0L
+        val complete = steadyIndexes.size >= minimumSteadySamples && observationMs >= steadyWindowMs
+        val steadyMean = if (complete) {
+            steadyIndexes.map { samplesBps[it] }.average().roundToLong().coerceAtLeast(0L)
+        } else 0L
+        return Metrics(
+            mean, peak, steadyMean,
+            steadyIndexes.size, observationMs, warmupSamplesToSkip
+        )
     }
 }
