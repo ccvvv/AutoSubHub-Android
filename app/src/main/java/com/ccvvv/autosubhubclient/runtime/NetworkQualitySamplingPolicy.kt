@@ -4,19 +4,19 @@ import kotlin.math.roundToLong
 
 /** Rolling tail stability and summary calculations for serial Network Quality download samples. */
 internal object NetworkQualitySamplingPolicy {
-    const val MAX_SAMPLES = 10
+    const val MAX_SAMPLES = 120
     const val DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT = 15.0
-    private const val DEFAULT_STEADY_WINDOW_MS = 2_000L
+    const val DEFAULT_STEADY_WINDOW_MS = 3_000L
+    const val MIN_STEADY_SAMPLES = 4
 
     data class Metrics(
         val meanBps: Long,
         val peakBps: Long,
-        val last2sAverageBps: Long,
-        val steadySampleCount: Int,
-        val steadyObservationMs: Long,
-        val warmupSamplesExcluded: Int,
-        val steadySamplesBps: List<Double>,
-        val steadySampleOffsetsMs: List<Long>
+        val last3sAverageBps: Long,
+        val last3sSampleCount: Int,
+        val last3sObservationMs: Long,
+        val last3sComplete: Boolean,
+        val last2sAverageBps: Long = 0L
     )
 
     data class Stability(
@@ -25,16 +25,21 @@ internal object NetworkQualitySamplingPolicy {
         val variationPct: Double,
         val dropFromPeakPct: Double,
         val rangePct: Double,
+        /** True means a complete three-second sample window exists; variation is diagnostic only. */
         val stable: Boolean
     )
 
-    /** Evaluate only the rolling tail window; earlier ramp-up is diagnostic, not a rejection. */
-    fun stability(samplesBps: List<Double>, sampleTimesNanos: List<Long>, windowSeconds: Int = 3, thresholdPct: Double = DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT): Stability {
+    /** Evaluate the last three seconds. A complete window needs >=4 samples spanning >=3000ms. */
+    fun stability(samplesBps: List<Double>, sampleTimesNanos: List<Long>, windowSeconds: Int = 3, thresholdPct: Double = DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT, ignoreBeforeNanos: Long = 0L): Stability {
         require(samplesBps.size == sampleTimesNanos.size)
         require(windowSeconds > 0 && thresholdPct >= 0.0)
-        val count = (windowSeconds + 1).coerceAtMost(samplesBps.size)
-        val window = samplesBps.takeLast(count)
-        val spanMs = if (count >= 2) (sampleTimesNanos.last() - sampleTimesNanos[sampleTimesNanos.size - count]) / 1_000_000L else 0L
+        if (samplesBps.isEmpty()) return Stability(0, 0, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, false)
+        val eligible = sampleTimesNanos.indices.filter { sampleTimesNanos[it] >= ignoreBeforeNanos }
+        if (eligible.isEmpty()) return Stability(0, 0, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, false)
+        val cutoff = sampleTimesNanos[eligible.last()] - windowSeconds * 1_000_000_000L
+        val indices = eligible.filter { sampleTimesNanos[it] >= cutoff }
+        val window = indices.map { samplesBps[it] }
+        val spanMs = if (indices.size >= 2) (sampleTimesNanos[indices.last()] - sampleTimesNanos[indices.first()]) / 1_000_000L else 0L
         val mean = window.average()
         val variation = if (window.isEmpty() || mean <= 0.0) Double.POSITIVE_INFINITY else {
             val variance = window.sumOf { (it - mean) * (it - mean) } / window.size
@@ -44,44 +49,37 @@ internal object NetworkQualitySamplingPolicy {
         val last = window.lastOrNull() ?: 0.0
         val drop = if (peak > 0.0) ((peak - last).coerceAtLeast(0.0) / peak) * 100.0 else Double.POSITIVE_INFINITY
         val range = if (mean > 0.0 && window.isNotEmpty()) ((peak - (window.minOrNull() ?: peak)) / mean) * 100.0 else Double.POSITIVE_INFINITY
-        val complete = count >= windowSeconds + 1 && spanMs >= windowSeconds * 1000L
-        return Stability(count, spanMs, variation, drop, range, complete && variation <= thresholdPct && drop <= thresholdPct)
+        val complete = indices.size >= MIN_STEADY_SAMPLES && spanMs >= windowSeconds * 1000L
+        return Stability(indices.size, spanMs, variation, drop, range, complete)
     }
-    /** The last-two-second mean uses samples whose timestamps fall in that window. */
+
+    /** Whole-run mean/peak are diagnostic; only a complete timestamp-covered 3s mean is gate-eligible. */
     fun metrics(
         samplesBps: List<Double>,
         sampleTimesNanos: List<Long>,
         steadyWindowMs: Long = DEFAULT_STEADY_WINDOW_MS,
-        warmupSamplesToSkip: Int = 2,
-        minimumSteadySamples: Int = 3
+        ignoreBeforeNanos: Long = 0L
     ): Metrics {
         require(samplesBps.size == sampleTimesNanos.size) {
             "Network Quality sample values and timestamps must have the same size"
         }
-        require(steadyWindowMs > 0L && warmupSamplesToSkip >= 0 && minimumSteadySamples >= 2)
-        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, warmupSamplesToSkip, emptyList(), emptyList())
+        require(steadyWindowMs > 0L)
+        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, false, 0L)
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
-        val cutoffNanos = sampleTimesNanos.last() - steadyWindowMs * 1_000_000L
-        val steadyIndexes = samplesBps.indices.filter { index ->
-            index >= warmupSamplesToSkip && sampleTimesNanos[index] >= cutoffNanos
-        }
-        val steadyTimes = steadyIndexes.map { sampleTimesNanos[it] }
-        val observationMs = if (steadyTimes.size >= 2) {
-            (steadyTimes.last() - steadyTimes.first()) / 1_000_000L
+        val eligible = sampleTimesNanos.indices.filter { sampleTimesNanos[it] >= ignoreBeforeNanos }
+        val cutoffNanos = eligible.lastOrNull()?.let { sampleTimesNanos[it] - steadyWindowMs * 1_000_000L } ?: Long.MAX_VALUE
+        val steadySamples = eligible.filter { sampleTimesNanos[it] >= cutoffNanos }
+        val steadyValues = steadySamples.map { samplesBps[it] }
+        val observationMs = if (steadySamples.size >= 2) {
+            (sampleTimesNanos[steadySamples.last()] - sampleTimesNanos[steadySamples.first()]) / 1_000_000L
         } else 0L
-        val complete = steadyIndexes.size >= minimumSteadySamples && observationMs >= steadyWindowMs
-        val steadyValues = if (complete) steadyIndexes.map { samplesBps[it] } else emptyList()
+        val complete = steadySamples.size >= MIN_STEADY_SAMPLES && observationMs >= steadyWindowMs
         val steadyMean = if (complete) steadyValues.average().roundToLong().coerceAtLeast(0L) else 0L
-        val firstSampleAt = sampleTimesNanos.first()
-        val steadyOffsets = if (complete) steadyIndexes.map {
-            (sampleTimesNanos[it] - firstSampleAt) / 1_000_000L
-        } else emptyList()
-        return Metrics(
-            mean, peak, steadyMean,
-            steadyIndexes.size, observationMs, warmupSamplesToSkip,
-            steadyValues, steadyOffsets
-        )
+        val cutoff2s = eligible.lastOrNull()?.let { sampleTimesNanos[it] - 2_000_000_000L } ?: Long.MAX_VALUE
+        val last2s = eligible.filter { sampleTimesNanos[it] >= cutoff2s }.map { samplesBps[it] }
+            .takeIf { it.isNotEmpty() }?.average()?.roundToLong()?.coerceAtLeast(0L) ?: 0L
+        return Metrics(mean, peak, steadyMean, steadySamples.size, observationMs, complete, last2s)
     }
 }
