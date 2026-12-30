@@ -23,18 +23,18 @@ class NetworkQualitySamplingPolicyTest {
         assertTrue(NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0).stable)
     }
 
-    @Test fun aTailWithVariationAboveFifteenPercentDoesNotPassYet() {
+    @Test fun aCompleteTailWithVariationAboveFifteenPercentIsStillComplete() {
         val samples = listOf(12.0, 19.0, 20.0, 24.0).map { it * 1_000_000.0 }
         val times = (0L..3L).map { it * 1_000_000_000L }
         val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0)
-        assertFalse(stability.stable)
+        assertTrue(stability.stable)
         assertTrue(stability.variationPct > 15.0)
     }
-    @Test fun aTailWithMoreThanFifteenPercentDropDoesNotPass() {
+    @Test fun aCompleteTailWithLargeDropIsStillComplete() {
         val samples = listOf(20.0, 20.1, 19.9, 16.0).map { it * 1_000_000.0 }
         val times = (0L..3L).map { it * 1_000_000_000L }
         val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0)
-        assertFalse(stability.stable)
+        assertTrue(stability.stable)
         assertTrue(stability.dropFromPeakPct > 15.0)
     }
 
@@ -47,42 +47,44 @@ class NetworkQualitySamplingPolicyTest {
         assertFalse(NetworkQualitySamplingPolicy.stability(fourSamples, shortTimes, 3, 15.0).stable)
     }
 
-    @Test fun reportsMeanPeakAndLastTwoSecondMean() {
+    @Test fun reportsWholeRunMeanPeakAndThreeSecondSteadyMean() {
         val samples = listOf(2, 4, 6, 8, 10, 12).map { it * 1_000_000.0 }
         val times = (0L..5L).map { it * 1_000_000_000L }
         val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
 
         assertEquals(7_000_000L, metrics.meanBps)
         assertEquals(12_000_000L, metrics.peakBps)
+        assertEquals(9_000_000L, metrics.last3sAverageBps)
+        assertEquals(4, metrics.last3sSampleCount)
+        assertEquals(3000L, metrics.last3sObservationMs)
+        assertTrue(metrics.last3sComplete)
         assertEquals(10_000_000L, metrics.last2sAverageBps)
-        assertEquals(3, metrics.steadySampleCount)
-        assertEquals(2000L, metrics.steadyObservationMs)
-        assertEquals(2, metrics.warmupSamplesExcluded)
     }
 
-    @Test fun sampleLimitIsTen() {
-        assertEquals(10, NetworkQualitySamplingPolicy.MAX_SAMPLES)
-    }
-    @Test fun steadyWindowExcludesTheFirstTwoWarmupSamples() {
-        val samples = listOf(0.5, 1.0, 10.0, 12.0, 14.0, 16.0, 18.0).map { it * 1_000_000.0 }
-        val times = (0L until samples.size).map { it * 1_000_000_000L }
-        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
-        assertEquals(10_214_286L, metrics.meanBps)
-        assertEquals(18_000_000L, metrics.peakBps)
-        assertEquals(16_000_000L, metrics.last2sAverageBps)
-        assertEquals(3, metrics.steadySampleCount)
-        assertEquals(2000L, metrics.steadyObservationMs)
-        assertEquals(listOf(14.0, 16.0, 18.0).map { it * 1_000_000.0 }, metrics.steadySamplesBps)
-        assertEquals(listOf(4000L, 5000L, 6000L), metrics.steadySampleOffsetsMs)
+    @Test fun firstThreeSecondsAreExcludedBeforeBuildingSteadyWindow() {
+        val samples = listOf(0.5, 0.8, 1.0, 10.0, 10.0, 10.0, 10.0).map { it * 1_000_000.0 }
+        val times = (0L..6L).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(
+            samples, times, ignoreBeforeNanos = 3_000_000_000L
+        )
+        assertEquals(10_000_000L, metrics.last3sAverageBps)
+        assertEquals(4, metrics.last3sSampleCount)
+        assertEquals(3_000L, metrics.last3sObservationMs)
+        assertTrue(metrics.last3sComplete)
     }
 
-    @Test fun insufficientPostWarmupWindowDoesNotProduceSteadyMean() {
-        val samples = listOf(1.0, 2.0, 10.0, 12.0).map { it * 1_000_000.0 }
-        val times = (0L until samples.size).map { it * 1_000_000_000L }
-        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
-        assertEquals(0L, metrics.last2sAverageBps)
-        assertEquals(2, metrics.steadySampleCount)
-        assertEquals(1000L, metrics.steadyObservationMs)
+    @Test fun incompleteSteadyWindowDoesNotFallbackToWholeRunMean() {
+        val samples = listOf(30.0, 30.0, 30.0, 30.0, 1.0, 1.0).map { it * 1_000_000.0 }
+        val times = (0L..5L).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(
+            samples, times, ignoreBeforeNanos = 3_000_000_000L
+        )
+        assertEquals(20_333_333L, metrics.meanBps)
+        assertEquals(0L, metrics.last3sAverageBps)
+        assertFalse(metrics.last3sComplete)
     }
 
+    @Test fun sampleBufferAllowsContinuedSamplingBeyondTenSamples() {
+        assertTrue(NetworkQualitySamplingPolicy.MAX_SAMPLES > 10)
+    }
 }
