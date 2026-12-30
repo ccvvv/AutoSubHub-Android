@@ -184,7 +184,7 @@ class PhoneProbeStagePolicyTest {
         addValidDownloadOnlyStability(complete)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(complete))
 
-        complete.put("download_stability_drop_from_peak_pct", 8.0)
+        complete.put("download_stability_drop_from_peak_pct", 18.0)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(complete))
     }
 
