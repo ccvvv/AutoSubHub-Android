@@ -135,7 +135,7 @@ object PhoneProbeStagePolicy {
         val status = result.optString("status", "unknown")
         val reason = result.optString("early_stop_reason")
         val meanBps = result.optLong("download_capacity_mean_bps", 0L)
-        val steadyBps = result.optLong("download_capacity_last_3s_bps", 0L)
+        val steadyBps = result.optLong("download_capacity_last_3_samples_avg_bps", result.optLong("download_capacity_last_3s_bps", 0L))
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
         val steadySamples = result.optInt("download_capacity_steady_sample_count", 0)
         val steadyObservationMs = result.optLong("download_capacity_steady_observation_ms", 0L)
@@ -144,8 +144,8 @@ object PhoneProbeStagePolicy {
         val meanMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
         val measuredSummary = if (steadyBps > 0L || meanBps > 0L || peakBps > 0L) {
-            "；最近3秒稳态均值 " + steadyMbps + " Mbps（排除进入下载阶段后的前3秒爬坡期；稳态有效样本 " +
-                steadySamples + " 个，覆盖 " + steadyObservationMs + "ms）；整窗均值 " +
+            "；最后3个有效采样均值 " + steadyMbps + " Mbps（参与判定样本 " +
+                steadySamples + " 个）；整窗均值 " +
                 meanMbps + " Mbps；峰值 " + peakMbps + " Mbps"
         } else "；稳态均值样本不足"
         val comparison = if (steadyBps >= referenceThresholdBps) {
@@ -173,7 +173,7 @@ object PhoneProbeStagePolicy {
             status == "timeout_startup" || reason == "startup_timeout" ->
                 "启动阶段超过 " + result.optInt("startup_timeout_seconds", 30) + " 秒仍未进入下载阶段，已主动终止原生进程"
             reason == "insufficient_steady_samples" || result.optString("measurement_error_reason") == "insufficient_steady_samples" ->
-                "有效稳态采样不足：最近3秒窗口未达到至少4个有效采样且覆盖3000ms"
+                "有效吞吐量采样不足：至少需要3个有效独立速度输出"
             status == "measured" && steadyBps > 0L && steadyBps < referenceThresholdBps ->
                 "稳态下载速度不足，低于参考阈值"
             reason == "upload_phase_detected_download_only" && status == "measured" ->
@@ -185,9 +185,9 @@ object PhoneProbeStagePolicy {
                 "已出现有效下载采样，但未能连续达到 " + validDurationSeconds + " 秒（≥" + (validSpeedBps / 1000.0) + " Kbps）"
             reason == "download_below_minimum_speed_timeout" ->
                 "下载低于 " + (lowSpeedBps / 1000.0) + " Kbps 持续超过 " + lowSpeedSeconds + " 秒"
-            reason == "download_throughput_stable" -> "下载阶段达到提前结束条件；最终速度仍只按最近3秒稳态均值判定"
+            reason == "download_throughput_stable" -> "下载阶段结束；最终速度按最后3个有效独立吞吐量采样的算术平均判定"
             reason == "download_sample_inactivity_timeout" ->
-                "下载阶段连续 " + result.optInt("download_sample_inactivity_timeout_seconds", 15) + " 秒没有新的有效采样，已终止测速"
+                "下载阶段采样停滞"
             status != "measured" -> "测速状态为 " + status + "；原因：" + reason.ifBlank { "无" }
             steadyBps <= 0L -> "稳态样本不足，不能计算有效的最近3秒稳态均值"
             steadyBps < referenceThresholdBps -> "稳态下载速度不足，低于参考阈值"
@@ -198,12 +198,11 @@ object PhoneProbeStagePolicy {
 
     fun networkQualityGate(result: JSONObject): Gate {
         if (result.optString("status") != "measured") return Gate.FAILED
-        val steadyBps = result.optLong("download_capacity_last_3s_bps", 0L)
+        val steadyBps = result.optLong("download_capacity_last_3_samples_avg_bps", result.optLong("download_capacity_last_3s_bps", 0L))
         val steadySamples = result.optInt("download_capacity_steady_sample_count", 0)
-        val steadyObservationMs = result.optLong("download_capacity_steady_observation_ms", 0L)
-        if (steadyBps <= 0L || steadySamples < 4 || steadyObservationMs < 3_000L) return Gate.FAILED
-        // The download-only verdict uses only the complete post-ramp three-second mean.
-        // Whole-window mean, peak, RPM and variation remain diagnostic only.
+        if (steadyBps <= 0L || steadySamples < 3) return Gate.FAILED
+        // The verdict uses only the arithmetic mean of the last three valid throughput outputs.
+        // Whole-run mean, peak, RPM and variation remain diagnostic only.
         if (steadyBps < 5_000_000L) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
