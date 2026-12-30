@@ -49,11 +49,20 @@ class NetworkQualityResultParserTest {
     @Test fun acceptsLowAccuracyAsAValidMeasurementButKeepsItsConfidenceLabel() {
         val low = output.replace("Accuracy: High", "Accuracy: Low")
         val result = parse(low)
-            .put("download_capacity_last_2s_bps", 17_000_000)
-            .put("download_capacity_steady_sample_count", 3)
-            .put("download_capacity_steady_observation_ms", 2000)
         assertEquals("Low", result.getString("download_capacity_accuracy"))
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED,
             PhoneProbeStagePolicy.networkQualityGate(result))
+    }
+    @Test fun downloadOnlyModeAcceptsNativeSummaryWithoutUploadFields() {
+        val downloadOnly = """
+            Idle Latency: 24 ms
+            Download Capacity: 18.4 Mbps Accuracy: High
+            Download Responsiveness: 142 RPM Accuracy: High
+        """.trimIndent()
+        val result = NetworkQualityResultParser.parse(downloadOnly, "1.14.11", "a".repeat(64), true)
+        assertEquals(18_400_000L, result.getLong("download_capacity_bps"))
+        assertEquals(0L, result.getLong("upload_capacity_bps"))
+        assertTrue(result.getBoolean("skip_upload"))
+        assertEquals("未执行（仅下载模式）", result.getString("upload_test_status"))
     }
 }
