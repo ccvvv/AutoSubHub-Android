@@ -150,7 +150,7 @@ class PhoneProbeStagePolicyTest {
         org.junit.Assert.assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("高波动"))
     }
 
-    @Test fun networkQualityDecisionReasonShowsMeanPeakAndLastThreeSecondSpeed() {
+    @Test fun networkQualityDecisionReasonShowsMeanPeakAndLastThreeSampleAverage() {
         val result = org.json.JSONObject()
             .put("status", "measured")
             .put("idle_latency_ms", 25)
@@ -165,7 +165,7 @@ class PhoneProbeStagePolicyTest {
             .put("download_variation_status", "normal")
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
         org.junit.Assert.assertTrue(reason.contains("整窗均值 18.00 Mbps"))
-        assertTrue(reason.contains("末尾3个采样平均下载 19.50 Mbps"))
+        assertTrue(reason.contains("最后3个采样平均下载速度 19.50 Mbps"))
         org.junit.Assert.assertTrue(reason.contains("峰值 19.70 Mbps"))
         org.junit.Assert.assertTrue(reason.contains("最后3个有效采样均值 19.50 Mbps"))
     }
@@ -217,7 +217,7 @@ class PhoneProbeStagePolicyTest {
         addValidDownloadOnlySampleCount(result)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
-        org.junit.Assert.assertTrue(reason.contains("末尾3个采样平均下载 5.00 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("最后3个采样平均下载速度 5.00 Mbps"))
     }
 
     @Test fun steadyThroughputBelowFiveMbpsFailsEvenWhenWholeWindowMeanIsLow() {
