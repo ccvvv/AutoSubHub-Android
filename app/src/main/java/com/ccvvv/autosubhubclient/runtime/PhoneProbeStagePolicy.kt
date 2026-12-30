@@ -161,12 +161,6 @@ object PhoneProbeStagePolicy {
                 "下载波动率 " + String.format(java.util.Locale.US, "%.2f", variationPct) + "%（正常）"
             else -> "下载波动率样本不足，暂不评级"
         }
-        val maxRuntimeSeconds = result.optInt("max_runtime_seconds", 20)
-        val noDownloadSeconds = result.optInt("no_download_seconds", 3)
-        val validSpeedBps = result.optLong("download_minimum_valid_speed_bps", 100_000L)
-        val validDurationSeconds = result.optInt("download_minimum_valid_duration_seconds", 2)
-        val lowSpeedBps = result.optLong("low_speed_threshold_bps", 10_000L)
-        val lowSpeedSeconds = result.optInt("low_speed_duration_seconds", 10)
         val cause = when {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
             status == "timeout_startup" || reason == "startup_timeout" ->
@@ -177,13 +171,6 @@ object PhoneProbeStagePolicy {
                 "最后3个采样平均下载速度不足，低于参考阈值"
             reason == "upload_phase_detected_download_only" && status == "measured" ->
                 "仅下载模式检测到 Upload 阶段，正常结束下载测速并跳过上传"
-            reason == "max_runtime_exceeded" -> "触发 " + maxRuntimeSeconds + " 秒硬超时，测速未完整结束"
-            reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" ->
-                "进入下载阶段后 " + noDownloadSeconds + " 秒内未出现有效下载采样（≥" + (validSpeedBps / 1000.0) + " Kbps；另留调度余量）"
-            reason == "download_confirmation_timeout" ->
-                "已出现有效下载采样，但未能连续达到 " + validDurationSeconds + " 秒（≥" + (validSpeedBps / 1000.0) + " Kbps）"
-            reason == "download_below_minimum_speed_timeout" ->
-                "下载低于 " + (lowSpeedBps / 1000.0) + " Kbps 持续超过 " + lowSpeedSeconds + " 秒"
             reason == "download_throughput_stable" -> "下载阶段结束；最终速度按最后3个有效独立吞吐量采样的算术平均判定"
             status != "measured" -> "测速状态为 " + status + "；原因：" + reason.ifBlank { "无" }
             steadyBps <= 0L -> "有效吞吐量采样不足，不能计算最后3个有效速度输出的平均值"
