@@ -287,9 +287,9 @@ class SingBoxCoreManager(
                     .put("download_capacity_steady_window_ms", 2000)
                     .put("download_capacity_warmup_samples_excluded", metrics.warmupSamplesExcluded)
                     .put("download_capacity_steady_window_rule", "最近2秒；排除前2个有效采样；至少3个有效采样且覆盖2000ms")
-                    .put("download_samples_bps", org.json.JSONArray(samplesBps))
-                    .put("download_sample_offsets_ms", org.json.JSONArray(sampleTimesNanos.map {
-                        (it - sampleTimesNanos.first()) / 1_000_000L
+                    .put("download_samples_bps", org.json.JSONArray(samples))
+                    .put("download_sample_offsets_ms", org.json.JSONArray(sampleTimes.map {
+                        (it - sampleTimes.first()) / 1_000_000L
                     }))
                     .put("download_capacity_steady_samples_bps", org.json.JSONArray(metrics.steadySamplesBps))
                     .put("download_capacity_steady_sample_offsets_ms", org.json.JSONArray(metrics.steadySampleOffsetsMs))
