@@ -230,6 +230,8 @@ class PhoneProbeStagePolicyTest {
             .put("download_capacity_last_3s_bps", 4_600_000)
             .put("download_rpm", 25)
             .put("skip_upload", true)
+        addValidDownloadOnlyStability(result)
+        result.put("download_capacity_last_3s_bps", 4_600_000)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
     }
 
@@ -248,6 +250,7 @@ class PhoneProbeStagePolicyTest {
             .put("status", "incomplete")
             .put("early_stop_reason", "max_runtime_exceeded")
             .put("download_capacity_bps", 2_370_000)
+            .put("download_capacity_last_3s_bps", 2_370_000)
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(incomplete)
         org.junit.Assert.assertTrue(reason.contains("稳态下载 2.37 Mbps < 参考阈值 5.00 Mbps"))
         org.junit.Assert.assertTrue(reason.contains("20 秒硬超时"))
