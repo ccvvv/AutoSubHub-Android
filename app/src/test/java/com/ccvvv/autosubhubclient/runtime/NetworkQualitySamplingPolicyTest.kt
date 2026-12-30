@@ -55,9 +55,32 @@ class NetworkQualitySamplingPolicyTest {
         assertEquals(7_000_000L, metrics.meanBps)
         assertEquals(12_000_000L, metrics.peakBps)
         assertEquals(10_000_000L, metrics.last2sAverageBps)
+        assertEquals(3, metrics.steadySampleCount)
+        assertEquals(2000L, metrics.steadyObservationMs)
+        assertEquals(2, metrics.warmupSamplesExcluded)
     }
 
     @Test fun sampleLimitIsTen() {
         assertEquals(10, NetworkQualitySamplingPolicy.MAX_SAMPLES)
     }
+    @Test fun steadyWindowExcludesTheFirstTwoWarmupSamples() {
+        val samples = listOf(0.5, 1.0, 10.0, 12.0, 14.0, 16.0, 18.0).map { it * 1_000_000.0 }
+        val times = (0L until samples.size).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
+        assertEquals(10_214_286L, metrics.meanBps)
+        assertEquals(18_000_000L, metrics.peakBps)
+        assertEquals(16_000_000L, metrics.last2sAverageBps)
+        assertEquals(3, metrics.steadySampleCount)
+        assertEquals(2000L, metrics.steadyObservationMs)
+    }
+
+    @Test fun insufficientPostWarmupWindowDoesNotProduceSteadyMean() {
+        val samples = listOf(1.0, 2.0, 10.0, 12.0).map { it * 1_000_000.0 }
+        val times = (0L until samples.size).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
+        assertEquals(0L, metrics.last2sAverageBps)
+        assertEquals(2, metrics.steadySampleCount)
+        assertEquals(1000L, metrics.steadyObservationMs)
+    }
+
 }
