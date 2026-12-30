@@ -35,7 +35,7 @@ class NetworkQualitySamplingPolicyTest {
         val times = (0L..3L).map { it * 1_000_000_000L }
         val stability = NetworkQualitySamplingPolicy.stability(samples, times, 3, 15.0)
         assertFalse(stability.stable)
-        assertTrue(stability.dropFromPeakPct > 5.0)
+        assertTrue(stability.dropFromPeakPct > 15.0)
     }
 
     @Test fun fewerThanFourSamplesOrLessThanThreeSecondsCannotPass() {
