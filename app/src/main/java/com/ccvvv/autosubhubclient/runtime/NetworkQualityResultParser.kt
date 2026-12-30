@@ -18,7 +18,7 @@ internal object NetworkQualityResultParser {
         RegexOption.IGNORE_CASE
     )
 
-    fun parse(output: String, engineVersion: String, binarySha256: String): JSONObject {
+    fun parse(output: String, engineVersion: String, binarySha256: String, skipUpload: Boolean = false): JSONObject {
         // Idle Latency is informational only. Missing or unparseable latency
         // must not prevent a valid download-capacity result from being accepted.
         val idleMatch = idlePattern.find(output)
@@ -34,7 +34,8 @@ internal object NetworkQualityResultParser {
             )
         }
         val downloadCapacity = capacities["download"] ?: error("Network Quality 缺少 Download Capacity")
-        val uploadCapacity = capacities["upload"] ?: error("Network Quality 缺少 Upload Capacity")
+        val uploadCapacity = capacities["upload"]
+        if (!skipUpload && uploadCapacity == null) error("Network Quality 缺少 Upload Capacity")
 
         val responsiveness = rpmPattern.findAll(output).associate {
             it.groupValues[1].lowercase() to Pair(
@@ -43,7 +44,8 @@ internal object NetworkQualityResultParser {
             )
         }
         val downloadRpm = responsiveness["download"] ?: error("Network Quality 缺少 Download Responsiveness")
-        val uploadRpm = responsiveness["upload"] ?: error("Network Quality 缺少 Upload Responsiveness")
+        val uploadRpm = responsiveness["upload"]
+        if (!skipUpload && uploadRpm == null) error("Network Quality 缺少 Upload Responsiveness")
 
         return JSONObject()
             .put("status", "measured")
@@ -52,13 +54,15 @@ internal object NetworkQualityResultParser {
             .put("download_capacity_bps", downloadCapacity.first)
             .put("download_capacity", downloadCapacity.second)
             .put("download_capacity_accuracy", downloadCapacity.third)
-            .put("upload_capacity_bps", uploadCapacity.first)
-            .put("upload_capacity", uploadCapacity.second)
-            .put("upload_capacity_accuracy", uploadCapacity.third)
+            .put("upload_capacity_bps", uploadCapacity?.first ?: 0L)
+            .put("upload_capacity", uploadCapacity?.second ?: if (skipUpload) "未执行（仅下载模式）" else "not_tested")
+            .put("upload_capacity_accuracy", uploadCapacity?.third ?: "Low")
             .put("download_rpm", downloadRpm.first)
             .put("download_rpm_accuracy", downloadRpm.second)
-            .put("upload_rpm", uploadRpm.first)
-            .put("upload_rpm_accuracy", uploadRpm.second)
+            .put("upload_rpm", uploadRpm?.first ?: 0)
+            .put("upload_rpm_accuracy", uploadRpm?.second ?: "Low")
+            .put("skip_upload", skipUpload)
+            .put("upload_test_status", if (skipUpload) "未执行（仅下载模式）" else "measured")
             .put("engine", engineVersion.trim() + "-tools-networkquality")
             .put("engine_binary_sha256", binarySha256)
     }
