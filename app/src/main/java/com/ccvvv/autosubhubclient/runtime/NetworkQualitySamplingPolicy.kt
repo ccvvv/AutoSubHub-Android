@@ -5,6 +5,7 @@ import kotlin.math.roundToLong
 /** Rolling tail stability and summary calculations for serial Network Quality download samples. */
 internal object NetworkQualitySamplingPolicy {
     const val MAX_SAMPLES = 10
+    const val DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT = 15.0
     private const val DEFAULT_STEADY_WINDOW_MS = 2_000L
 
     data class Metrics(
@@ -23,7 +24,7 @@ internal object NetworkQualitySamplingPolicy {
     )
 
     /** Evaluate only the rolling tail window; earlier ramp-up is diagnostic, not a rejection. */
-    fun stability(samplesBps: List<Double>, sampleTimesNanos: List<Long>, windowSeconds: Int = 3, thresholdPct: Double = 5.0): Stability {
+    fun stability(samplesBps: List<Double>, sampleTimesNanos: List<Long>, windowSeconds: Int = 3, thresholdPct: Double = DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT): Stability {
         require(samplesBps.size == sampleTimesNanos.size)
         require(windowSeconds > 0 && thresholdPct >= 0.0)
         val count = (windowSeconds + 1).coerceAtMost(samplesBps.size)
