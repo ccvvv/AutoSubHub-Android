@@ -507,7 +507,10 @@ class SingBoxCoreManager(
             val variationPct = coefficientOfVariationPct(samples)
             val variationStatus = if (samples.size < 2) "insufficient"
                 else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
             return attachDownloadMetrics(parsedResult)
+                .put("download_measurement_complete", if (runtimeConfig.skipUpload) finalMetrics.last3sComplete else true)
+                .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "measured")
                 .put("download_variation_pct", variationPct)
                 .put("download_variation_status", variationStatus)
                 .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
