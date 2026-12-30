@@ -135,7 +135,7 @@ object PhoneProbeStagePolicy {
         val status = result.optString("status", "unknown")
         val reason = result.optString("early_stop_reason")
         val meanBps = result.optLong("download_capacity_mean_bps", 0L)
-        val steadyBps = result.optLong("download_capacity_last_3_samples_avg_bps", result.optLong("download_capacity_last_3s_bps", 0L))
+        val steadyBps = result.optLong("download_capacity_last_3_samples_avg_bps", 0L)
         val peakBps = result.optLong("download_capacity_peak_bps", 0L)
         val steadySamples = result.optInt("download_capacity_steady_sample_count", 0)
         val thresholdMbps = String.format(java.util.Locale.US, "%.2f", referenceThresholdBps / 1_000_000.0)
