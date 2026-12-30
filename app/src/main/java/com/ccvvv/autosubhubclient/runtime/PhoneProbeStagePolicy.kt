@@ -190,10 +190,7 @@ object PhoneProbeStagePolicy {
         if (steadyBps < 5_000_000L) return Gate.FAILED
         if (result.optBoolean("skip_upload", false)) return Gate.PASSED
         if (result.optInt("download_rpm", -1) < 0) return Gate.FAILED
-        if (result.optBoolean("early_stop", false)) {
-            if (result.optString("early_stop_reason") != "download_throughput_stable") return Gate.FAILED
-            return Gate.PASSED
-        }
+        if (result.optBoolean("early_stop", false)) return Gate.FAILED
         if (result.optLong("upload_capacity_bps", 0L) <= 0L) return Gate.FAILED
         if (result.optInt("upload_rpm", -1) < 0) return Gate.FAILED
         val validAccuracy = setOf("Low", "Medium", "High")
