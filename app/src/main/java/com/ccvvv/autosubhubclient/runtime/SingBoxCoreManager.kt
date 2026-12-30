@@ -457,7 +457,7 @@ class SingBoxCoreManager(
                         .put("completion_status", "timeout_startup")
                         .put("timeout_phase", "startup")
                         .put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
-                    .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
+                        .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
                         .put("startup_elapsed_ms", elapsedMs)
                         .put("download_measurement_complete", false)
                     break
@@ -500,7 +500,7 @@ class SingBoxCoreManager(
                     .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                     .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
                     .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
-                .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
+                    .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
                     .put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
                 return earlyResult
             }
