@@ -4,7 +4,7 @@ import kotlin.math.roundToLong
 
 /** Rolling tail stability and summary calculations for serial Network Quality download samples. */
 internal object NetworkQualitySamplingPolicy {
-    const val MAX_SAMPLES = 10
+    const val MAX_SAMPLES = 120
     const val DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT = 15.0
     const val DEFAULT_STEADY_WINDOW_MS = 3_000L
     const val MIN_STEADY_SAMPLES = 4
