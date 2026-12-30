@@ -37,7 +37,7 @@ internal object NetworkQualitySamplingPolicy {
         require(samplesBps.size == sampleTimesNanos.size)
         require(windowSeconds > 0 && thresholdPct >= 0.0)
         val count = (windowSeconds + 1).coerceAtMost(samplesBps.size)
-        val indexes = samplesBps.indices.takeLast(count)
+        val indexes = ((samplesBps.size - count).coerceAtLeast(0) until samplesBps.size).toList()
         val window = indexes.map { samplesBps[it] }
         val spanMs = if (count >= 2) {
             (sampleTimesNanos[indexes.last()] - sampleTimesNanos[indexes.first()]) / 1_000_000L
@@ -69,7 +69,7 @@ internal object NetworkQualitySamplingPolicy {
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
-        val tailIndexes = samplesBps.indices.takeLast(3)
+        val tailIndexes = ((samplesBps.size - 3).coerceAtLeast(0) until samplesBps.size).toList()
         val tailValues = tailIndexes.map { samplesBps[it] }
         val tailTimes = tailIndexes.map { sampleTimesNanos[it] }
         val observationMs = if (tailTimes.size >= 2) {
