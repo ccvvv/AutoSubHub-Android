@@ -142,7 +142,7 @@ class PhoneProbeStagePolicyTest {
             .put("upload_rpm_accuracy", "Medium")
             .put("download_variation_pct", 22.0)
             .put("download_variation_status", "high")
-            .put("download_variation_threshold_pct", 5.0)
+            .put("download_variation_threshold_pct", 15.0)
             .put("download_capacity_last_3s_bps", 8_000_000)
             .put("download_capacity_steady_sample_count", 4)
             .put("download_capacity_steady_observation_ms", 3000)
@@ -211,13 +211,13 @@ class PhoneProbeStagePolicyTest {
             .put("idle_latency_ms", 1258)
             .put("download_capacity_bps", 4_650_000)
             .put("download_capacity_mean_bps", 4_650_000)
-            .put("download_capacity_last_3s_bps", 6_850_000)
+            .put("download_capacity_last_3s_bps", 5_000_000)
             .put("download_rpm", 0)
             .put("skip_upload", true)
         addValidDownloadOnlyStability(result)
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(result))
         val reason = PhoneProbeStagePolicy.networkQualityDecisionReason(result)
-        org.junit.Assert.assertTrue(reason.contains("稳态下载 6.85 Mbps"))
+        org.junit.Assert.assertTrue(reason.contains("稳态下载 5.00 Mbps"))
     }
 
     @Test fun steadyThroughputBelowFiveMbpsFailsEvenWhenWholeWindowMeanIsLow() {
@@ -387,7 +387,7 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.PASSED, PhoneProbeStagePolicy.networkQualityGate(valid))
         assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(valid).contains("正常结束下载测速并跳过上传"))
 
-        valid.put("download_capacity_last_3s_bps", 4_900_000)
+        valid.put("download_capacity_last_3s_bps", 4_999_999)
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(valid))
         assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(valid).contains("稳态下载速度不足"))
     }
@@ -414,6 +414,7 @@ class PhoneProbeStagePolicyTest {
         assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
         assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("启动阶段超过 30 秒"))
         assertEquals(30, NetworkQualityRuntimeConfig().startupTimeoutSeconds)
+        assertEquals(15, NetworkQualityRuntimeConfig().downloadSampleInactivityTimeoutSeconds)
     }
 
     @Test fun downloadSampleInactivityTimeoutIsAFailure() {
