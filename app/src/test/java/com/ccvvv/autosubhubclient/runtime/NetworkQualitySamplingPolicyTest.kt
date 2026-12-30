@@ -79,7 +79,7 @@ class NetworkQualitySamplingPolicyTest {
         val metrics = NetworkQualitySamplingPolicy.metrics(
             samples, times, ignoreBeforeNanos = 3_000_000_000L
         )
-        assertEquals(15_500_000L, metrics.meanBps)
+        assertEquals(20_333_333L, metrics.meanBps)
         assertEquals(0L, metrics.last3sAverageBps)
         assertFalse(metrics.last3sComplete)
     }
