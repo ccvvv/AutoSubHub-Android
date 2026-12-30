@@ -273,6 +273,7 @@ class SingBoxCoreManager(
             val idlePattern = Regex("""Idle Latency:\s*(\d+)\s*ms""", RegexOption.IGNORE_CASE)
             val samples = ArrayList<Double>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
             val sampleTimes = ArrayList<Long>(NetworkQualitySamplingPolicy.MAX_SAMPLES)
+            var downloadPhaseAt = 0L
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
                 val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
                 return result
@@ -290,7 +291,6 @@ class SingBoxCoreManager(
                     .put("download_capacity_last_3s_window_ms", NetworkQualitySamplingPolicy.DEFAULT_STEADY_WINDOW_MS)
             }
             var lastAcceptedSampleAt = 0L
-            var downloadPhaseAt = 0L
             var firstPositiveDownloadAt = 0L
             var idleLatencyMs = 0L
             var phase = "启动阶段"
@@ -474,11 +474,16 @@ class SingBoxCoreManager(
                     val sampleIdleMs = TimeUnit.NANOSECONDS.toMillis(current - sampleAnchor)
                     if (sampleIdleMs >= runtimeConfig.downloadSampleInactivityTimeoutSeconds * 1000L) {
                         val reason = if (lastAcceptedSampleAt == 0L) "no_valid_download_sample_timeout" else "download_sample_inactivity_timeout"
-                        onProgress("下载采样超时：距最近有效采样 ${'
+                        onProgress("下载采样超时：距最近有效采样 " + sampleIdleMs + "ms；阈值 " + runtimeConfig.downloadSampleInactivityTimeoutSeconds + "s；有效采样 " + samples.size + "；终止当前节点")
+                        earlyResult = partial("failed", reason, elapsed)
+                            .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
+                        break
+                    }
+                }
+                if (downloadPhaseAt == 0L && elapsed >= runtimeConfig.startupTimeoutSeconds * 1000L) {
                     onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
                     earlyResult = partial("timeout_startup", "startup_timeout", elapsed)
                     earlyResult.put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
-                    .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
                     break
                 }
             }
