@@ -172,10 +172,12 @@ object PhoneProbeStagePolicy {
             status == "dns_error" -> "DNS 预检失败，原生测速未启动"
             status == "timeout_startup" || reason == "startup_timeout" ->
                 "启动阶段超过 " + result.optInt("startup_timeout_seconds", 30) + " 秒仍未进入下载阶段，已主动终止原生进程"
-            reason == "upload_phase_detected_download_only" && status == "measured" ->
-                "仅下载模式检测到 Upload 阶段，正常结束下载测速并跳过上传"
             reason == "insufficient_steady_samples" || result.optString("measurement_error_reason") == "insufficient_steady_samples" ->
                 "有效稳态采样不足：最近2秒窗口未达到至少3个有效采样且覆盖2000ms"
+            status == "measured" && steadyBps > 0L && steadyBps < referenceThresholdBps ->
+                "稳态下载速度不足，低于参考阈值"
+            reason == "upload_phase_detected_download_only" && status == "measured" ->
+                "仅下载模式检测到 Upload 阶段，正常结束下载测速并跳过上传"
             reason == "max_runtime_exceeded" -> "触发 " + maxRuntimeSeconds + " 秒硬超时，测速未完整结束"
             reason == "no_download_within_3s_after_download_phase" || reason == "no_valid_download_sample" ->
                 "进入下载阶段后 " + noDownloadSeconds + " 秒内未出现有效下载采样（≥" + (validSpeedBps / 1000.0) + " Kbps；另留调度余量）"
