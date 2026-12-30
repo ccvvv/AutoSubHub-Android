@@ -43,7 +43,7 @@ jobs:
           TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
         run: |
           set -euo pipefail
-          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
           if [[ "$TAG_NAME" == "main" ]]; then
             TAG_NAME="newapp-v$VERSION_NAME"
           fi
@@ -178,6 +178,9 @@ jobs:
             RELEASE_EXISTS=true
           fi
           VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [[ "$TAG_NAME" == "main" ]]; then
+            TAG_NAME="newapp-v$VERSION_NAME"
+          fi
           NOTES="$(cat <<EOF
           ## AutoSubHub NewApp v$VERSION_NAME
 
