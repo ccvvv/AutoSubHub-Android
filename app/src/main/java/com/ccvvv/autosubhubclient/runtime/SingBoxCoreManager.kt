@@ -451,7 +451,6 @@ class SingBoxCoreManager(
                                 earlyResult = measuredDownloadResult("download_throughput_stable", stability)
                                 break
                             }
-                            }
                         }
                     }
                 }
