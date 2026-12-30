@@ -20,7 +20,8 @@ data class NetworkQualityRuntimeConfig(
     val downloadStableSeconds: Int = 3,
     val downloadStableThreshold: Double = NetworkQualitySamplingPolicy.DEFAULT_DOWNLOAD_STABILITY_THRESHOLD_PCT,
     val downloadDiagnosticThresholdBps: Long = 5_000_000L,
-    val startupTimeoutSeconds: Int = 30
+    val startupTimeoutSeconds: Int = 30,
+    val downloadSampleInactivityTimeoutSeconds: Int = 15
 )
 
 class SingBoxCoreManager(
@@ -229,6 +230,7 @@ class SingBoxCoreManager(
         require(runtimeConfig.downloadStableThreshold > 0.0 && runtimeConfig.downloadStableThreshold <= 50.0)
         require(runtimeConfig.downloadDiagnosticThresholdBps > 0L)
         require(runtimeConfig.startupTimeoutSeconds in 1..300)
+        require(runtimeConfig.downloadSampleInactivityTimeoutSeconds in 5..300)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
         val actualVersion = version().lineSequence().firstOrNull { it.startsWith("sing-box version ") }?.removePrefix("sing-box version ")?.trim() ?: error("无法识别 sing-box 版本")
@@ -466,6 +468,354 @@ class SingBoxCoreManager(
                 if (TimeUnit.NANOSECONDS.toMillis(current - lastHeartbeatAt) >= 1000L) {
                     onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；状态=$phase；有效采样 ${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}")
                     lastHeartbeatAt = current
+                }
+                if (downloadPhaseAt > 0L) {
+                    val sampleAnchor = if (lastAcceptedSampleAt > 0L) lastAcceptedSampleAt else downloadPhaseAt
+                    val sampleIdleMs = TimeUnit.NANOSECONDS.toMillis(current - sampleAnchor)
+                    if (sampleIdleMs >= runtimeConfig.downloadSampleInactivityTimeoutSeconds * 1000L) {
+                        val reason = if (lastAcceptedSampleAt == 0L) "no_valid_download_sample_timeout" else "download_sample_inactivity_timeout"
+                        onProgress("下载采样超时：距最近有效采样 ${'
+                    onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
+                    earlyResult = partial("timeout_startup", "startup_timeout", elapsed)
+                    earlyResult.put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
+                    .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
+                    break
+                }
+            }
+
+            if (earlyResult != null) {
+                if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
+                readerThread?.join(1000)
+                earlyResult.put("engine", actualVersion + "-tools-networkquality")
+                    .put("engine_binary_sha256", binaryDigest)
+                    .put("test_mode", "native_serial_download_first")
+                    .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                    .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                    .put("skip_upload", runtimeConfig.skipUpload)
+                    .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                    .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                    .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                return earlyResult
+            }
+
+            if (!started.waitFor(1, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box Network Quality 进程未正常结束")
+            }
+            readerThread?.join(1500)
+            val output = synchronized(captured) { captured.joinToString("\n") }
+            outputFile.writeText(output)
+            check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
+            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest, runtimeConfig.skipUpload)
+            val variationPct = coefficientOfVariationPct(samples)
+            val variationStatus = if (samples.size < 2) "insufficient"
+                else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
+            return attachDownloadMetrics(parsedResult)
+                .put("download_measurement_complete", if (runtimeConfig.skipUpload) finalMetrics.last3sComplete else true)
+                .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "measured")
+                .put("download_variation_pct", variationPct)
+                .put("download_variation_status", variationStatus)
+                .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                .put("test_mode", "native_serial_download_first")
+                .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                .put("skip_upload", runtimeConfig.skipUpload)
+                .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+        } finally {
+            qualityProcess?.let { if (it.isAlive) stopProcess(it) }
+            readerThread?.join(500)
+            qualityConfigFile.delete()
+            outputFile.delete()
+        }
+    }
+
+    private fun parseProgressBitrate(value: String, unit: String): Double {
+        val multiplier = when (unit.lowercase()) {
+            "gbps" -> 1_000_000_000.0
+            "mbps" -> 1_000_000.0
+            "kbps" -> 1_000.0
+            "bps" -> 1.0
+            else -> 1.0
+        }
+        return (value.toDoubleOrNull() ?: 0.0) * multiplier
+    }
+
+    private fun coefficientOfVariationPct(samples: List<Double>): Double {
+        if (samples.isEmpty()) return 0.0
+        val mean = samples.average()
+        if (mean <= 0.0) return 0.0
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance) / mean * 100.0
+    }
+
+    private fun isStableDownload(samples: List<Double>, maxVariationPct: Double = 5.0): Boolean {
+        if (samples.size < 6) return false
+        val mean = samples.average()
+        if (mean <= 0.0) return false
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        val coefficientOfVariation = kotlin.math.sqrt(variance) / mean
+        val rangeRatio = (samples.maxOrNull()!! - samples.minOrNull()!!) / mean
+        val firstHalfAverage = samples.take(3).average()
+        val secondHalfAverage = samples.takeLast(3).average()
+        val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
+        return coefficientOfVariation <= maxVariationPct / 100.0 && rangeRatio <= 0.10 && !upwardTrend
+    }
+
+    private fun formatProgressBitrate(bps: Long): String = when {
+        bps >= 1_000_000_000L -> "%.2f Gbps".format(bps / 1_000_000_000.0)
+        bps >= 1_000_000L -> "%.2f Mbps".format(bps / 1_000_000.0)
+        bps >= 1_000L -> "%.2f Kbps".format(bps / 1_000.0)
+        else -> "$bps bps"
+    }
+
+    @Synchronized
+    fun isRunning(): Boolean = process?.isAlive == true
+
+    private fun stopProcess(target: Process) {
+        if (target.isAlive) {
+            target.destroy()
+            if (!target.waitFor(2, TimeUnit.SECONDS)) {
+                target.destroyForcibly()
+                check(target.waitFor(3, TimeUnit.SECONDS) && !target.isAlive) {
+                    "sing-box 进程无法确认退出"
+                }
+            }
+        }
+        check(!target.isAlive) { "sing-box 进程仍在运行" }
+    }
+}
+}{sampleIdleMs}ms；阈值 ${'
+                    onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
+                    earlyResult = partial("timeout_startup", "startup_timeout", elapsed)
+                    earlyResult.put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
+                    break
+                }
+            }
+
+            if (earlyResult != null) {
+                if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
+                readerThread?.join(1000)
+                earlyResult.put("engine", actualVersion + "-tools-networkquality")
+                    .put("engine_binary_sha256", binaryDigest)
+                    .put("test_mode", "native_serial_download_first")
+                    .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                    .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                    .put("skip_upload", runtimeConfig.skipUpload)
+                    .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                    .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                    .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                return earlyResult
+            }
+
+            if (!started.waitFor(1, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box Network Quality 进程未正常结束")
+            }
+            readerThread?.join(1500)
+            val output = synchronized(captured) { captured.joinToString("\n") }
+            outputFile.writeText(output)
+            check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
+            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest, runtimeConfig.skipUpload)
+            val variationPct = coefficientOfVariationPct(samples)
+            val variationStatus = if (samples.size < 2) "insufficient"
+                else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
+            return attachDownloadMetrics(parsedResult)
+                .put("download_measurement_complete", if (runtimeConfig.skipUpload) finalMetrics.last3sComplete else true)
+                .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "measured")
+                .put("download_variation_pct", variationPct)
+                .put("download_variation_status", variationStatus)
+                .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                .put("test_mode", "native_serial_download_first")
+                .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                .put("skip_upload", runtimeConfig.skipUpload)
+                .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+        } finally {
+            qualityProcess?.let { if (it.isAlive) stopProcess(it) }
+            readerThread?.join(500)
+            qualityConfigFile.delete()
+            outputFile.delete()
+        }
+    }
+
+    private fun parseProgressBitrate(value: String, unit: String): Double {
+        val multiplier = when (unit.lowercase()) {
+            "gbps" -> 1_000_000_000.0
+            "mbps" -> 1_000_000.0
+            "kbps" -> 1_000.0
+            "bps" -> 1.0
+            else -> 1.0
+        }
+        return (value.toDoubleOrNull() ?: 0.0) * multiplier
+    }
+
+    private fun coefficientOfVariationPct(samples: List<Double>): Double {
+        if (samples.isEmpty()) return 0.0
+        val mean = samples.average()
+        if (mean <= 0.0) return 0.0
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance) / mean * 100.0
+    }
+
+    private fun isStableDownload(samples: List<Double>, maxVariationPct: Double = 5.0): Boolean {
+        if (samples.size < 6) return false
+        val mean = samples.average()
+        if (mean <= 0.0) return false
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        val coefficientOfVariation = kotlin.math.sqrt(variance) / mean
+        val rangeRatio = (samples.maxOrNull()!! - samples.minOrNull()!!) / mean
+        val firstHalfAverage = samples.take(3).average()
+        val secondHalfAverage = samples.takeLast(3).average()
+        val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
+        return coefficientOfVariation <= maxVariationPct / 100.0 && rangeRatio <= 0.10 && !upwardTrend
+    }
+
+    private fun formatProgressBitrate(bps: Long): String = when {
+        bps >= 1_000_000_000L -> "%.2f Gbps".format(bps / 1_000_000_000.0)
+        bps >= 1_000_000L -> "%.2f Mbps".format(bps / 1_000_000.0)
+        bps >= 1_000L -> "%.2f Kbps".format(bps / 1_000.0)
+        else -> "$bps bps"
+    }
+
+    @Synchronized
+    fun isRunning(): Boolean = process?.isAlive == true
+
+    private fun stopProcess(target: Process) {
+        if (target.isAlive) {
+            target.destroy()
+            if (!target.waitFor(2, TimeUnit.SECONDS)) {
+                target.destroyForcibly()
+                check(target.waitFor(3, TimeUnit.SECONDS) && !target.isAlive) {
+                    "sing-box 进程无法确认退出"
+                }
+            }
+        }
+        check(!target.isAlive) { "sing-box 进程仍在运行" }
+    }
+}
+}{runtimeConfig.downloadSampleInactivityTimeoutSeconds}s；有效采样 ${'
+                    onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
+                    earlyResult = partial("timeout_startup", "startup_timeout", elapsed)
+                    earlyResult.put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
+                    break
+                }
+            }
+
+            if (earlyResult != null) {
+                if (started.isAlive) { started.destroyForcibly(); started.waitFor(300, TimeUnit.MILLISECONDS) }
+                readerThread?.join(1000)
+                earlyResult.put("engine", actualVersion + "-tools-networkquality")
+                    .put("engine_binary_sha256", binaryDigest)
+                    .put("test_mode", "native_serial_download_first")
+                    .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                    .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                    .put("skip_upload", runtimeConfig.skipUpload)
+                    .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                    .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                    .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+                return earlyResult
+            }
+
+            if (!started.waitFor(1, TimeUnit.SECONDS)) {
+                stopProcess(started)
+                throw IllegalStateException("sing-box Network Quality 进程未正常结束")
+            }
+            readerThread?.join(1500)
+            val output = synchronized(captured) { captured.joinToString("\n") }
+            outputFile.writeText(output)
+            check(started.exitValue() == 0) { "sing-box Network Quality 执行失败：" + output.takeLast(2500) }
+            val parsedResult = NetworkQualityResultParser.parse(output, actualVersion, binaryDigest, runtimeConfig.skipUpload)
+            val variationPct = coefficientOfVariationPct(samples)
+            val variationStatus = if (samples.size < 2) "insufficient"
+                else if (variationPct > runtimeConfig.downloadStableThreshold) "high" else "normal"
+            val finalMetrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, ignoreBeforeNanos = if (downloadPhaseAt > 0L) downloadPhaseAt + 3_000_000_000L else Long.MAX_VALUE)
+            return attachDownloadMetrics(parsedResult)
+                .put("download_measurement_complete", if (runtimeConfig.skipUpload) finalMetrics.last3sComplete else true)
+                .put("upload_test_status", if (runtimeConfig.skipUpload) "未执行（仅下载模式）" else "measured")
+                .put("download_variation_pct", variationPct)
+                .put("download_variation_status", variationStatus)
+                .put("download_variation_threshold_pct", runtimeConfig.downloadStableThreshold)
+                .put("test_mode", "native_serial_download_first")
+                .put("low_speed_threshold_bps", runtimeConfig.lowSpeedThresholdBps)
+                .put("low_speed_duration_seconds", runtimeConfig.lowSpeedDurationSeconds)
+                .put("skip_upload", runtimeConfig.skipUpload)
+                .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
+                .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
+                .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
+        } finally {
+            qualityProcess?.let { if (it.isAlive) stopProcess(it) }
+            readerThread?.join(500)
+            qualityConfigFile.delete()
+            outputFile.delete()
+        }
+    }
+
+    private fun parseProgressBitrate(value: String, unit: String): Double {
+        val multiplier = when (unit.lowercase()) {
+            "gbps" -> 1_000_000_000.0
+            "mbps" -> 1_000_000.0
+            "kbps" -> 1_000.0
+            "bps" -> 1.0
+            else -> 1.0
+        }
+        return (value.toDoubleOrNull() ?: 0.0) * multiplier
+    }
+
+    private fun coefficientOfVariationPct(samples: List<Double>): Double {
+        if (samples.isEmpty()) return 0.0
+        val mean = samples.average()
+        if (mean <= 0.0) return 0.0
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        return kotlin.math.sqrt(variance) / mean * 100.0
+    }
+
+    private fun isStableDownload(samples: List<Double>, maxVariationPct: Double = 5.0): Boolean {
+        if (samples.size < 6) return false
+        val mean = samples.average()
+        if (mean <= 0.0) return false
+        val variance = samples.sumOf { (it - mean) * (it - mean) } / samples.size
+        val coefficientOfVariation = kotlin.math.sqrt(variance) / mean
+        val rangeRatio = (samples.maxOrNull()!! - samples.minOrNull()!!) / mean
+        val firstHalfAverage = samples.take(3).average()
+        val secondHalfAverage = samples.takeLast(3).average()
+        val upwardTrend = secondHalfAverage > firstHalfAverage * 1.03
+        return coefficientOfVariation <= maxVariationPct / 100.0 && rangeRatio <= 0.10 && !upwardTrend
+    }
+
+    private fun formatProgressBitrate(bps: Long): String = when {
+        bps >= 1_000_000_000L -> "%.2f Gbps".format(bps / 1_000_000_000.0)
+        bps >= 1_000_000L -> "%.2f Mbps".format(bps / 1_000_000.0)
+        bps >= 1_000L -> "%.2f Kbps".format(bps / 1_000.0)
+        else -> "$bps bps"
+    }
+
+    @Synchronized
+    fun isRunning(): Boolean = process?.isAlive == true
+
+    private fun stopProcess(target: Process) {
+        if (target.isAlive) {
+            target.destroy()
+            if (!target.waitFor(2, TimeUnit.SECONDS)) {
+                target.destroyForcibly()
+                check(target.waitFor(3, TimeUnit.SECONDS) && !target.isAlive) {
+                    "sing-box 进程无法确认退出"
+                }
+            }
+        }
+        check(!target.isAlive) { "sing-box 进程仍在运行" }
+    }
+}
+}{samples.size}；终止当前节点")
+                        earlyResult = partial("failed", reason, elapsed)
+                            .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
+                        break
+                    }
                 }
                 if (downloadPhaseAt == 0L && elapsed >= runtimeConfig.startupTimeoutSeconds * 1000L) {
                     onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
