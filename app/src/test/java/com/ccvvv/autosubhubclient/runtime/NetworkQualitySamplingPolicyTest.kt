@@ -9,7 +9,7 @@ class NetworkQualitySamplingPolicyTest {
     @Test fun averageUsesExactlyTheLastThreeValidOutputsIncludingStartupSamples() {
         val samples = listOf(2.0, 4.0, 6.0, 8.0, 10.0).map { it * 1_000_000.0 }
         val times = listOf(0L, 100L, 250L, 700L, 900L).map { it * 1_000_000L }
-        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times, downloadPhaseAtNanos = 0L)
+        val metrics = NetworkQualitySamplingPolicy.metrics(samples, times)
         assertEquals(6_000_000L, metrics.meanBps)
         assertEquals(10_000_000L, metrics.peakBps)
         assertEquals(8_000_000L, metrics.last3SamplesAverageBps)
