@@ -229,7 +229,7 @@ class SingBoxCoreManager(
         require(runtimeConfig.downloadStableSeconds in 1..10)
         require(runtimeConfig.downloadStableThreshold > 0.0 && runtimeConfig.downloadStableThreshold <= 50.0)
         require(runtimeConfig.downloadDiagnosticThresholdBps > 0L)
-        require(runtimeConfig.startupTimeoutSeconds in 1..300)
+        require(runtimeConfig.startupTimeoutSeconds in 1..120)
         require(runtimeConfig.downloadSampleInactivityTimeoutSeconds in 5..300)
         require(runtimeConfig.concurrency == 1) { "当前仅启用已验证的 serial 模式" }
         val binary = executable
