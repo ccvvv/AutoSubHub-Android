@@ -1048,7 +1048,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                                 "空闲延迟：${if (probeResult.optBoolean("idle_latency_skipped", false)) "已跳过" else "${probeResult.optLong("idle_latency_ms", 0L)} ms"}\n" +
                                 "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
-                                "稳态统计：最近2秒；排除前2个有效采样；稳态样本 ${probeResult.optInt("download_capacity_steady_sample_count", 0)} 个，覆盖 ${probeResult.optLong("download_capacity_steady_observation_ms", 0L)}ms；规则=至少3个有效样本且覆盖2000ms\n" +
+                                "稳态统计：排除下载阶段前3秒；最近3秒有效样本 ${probeResult.optInt(\"download_capacity_last_3s_sample_count\", 0)} 个，覆盖 ${probeResult.optLong(\"download_capacity_last_3s_observation_ms\", 0L)}ms；规则=至少4个有效样本且覆盖3000ms\\n" +
                                 "$uploadSummary\n$responsivenessSummary"
                         )
                     }
