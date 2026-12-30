@@ -187,7 +187,7 @@ object PhoneProbeStagePolicy {
             reason == "download_throughput_stable" -> "下载阶段结束；最终速度按最后3个有效独立吞吐量采样的算术平均判定"
             status != "measured" -> "测速状态为 " + status + "；原因：" + reason.ifBlank { "无" }
             steadyBps <= 0L -> "有效吞吐量采样不足，不能计算最后3个有效速度输出的平均值"
-            steadyBps < referenceThresholdBps -> "稳态下载速度不足，低于参考阈值"
+            steadyBps < referenceThresholdBps -> "最后3个采样平均下载速度不足，低于参考阈值"
             else -> "最后3个采样平均下载速度达到参考阈值"
         }
         return cause + "；" + comparison + measuredSummary + "；" + variationSummary + "（波动率不单独改变速度通过判定）"
