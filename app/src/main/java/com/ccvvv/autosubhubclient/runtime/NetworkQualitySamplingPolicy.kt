@@ -60,8 +60,7 @@ internal object NetworkQualitySamplingPolicy {
     /** Arithmetic mean of the last three positive independent throughput outputs. */
     fun metrics(
         samplesBps: List<Double>,
-        sampleTimesNanos: List<Long>,
-        downloadPhaseAtNanos: Long = sampleTimesNanos.firstOrNull() ?: 0L
+        sampleTimesNanos: List<Long>
     ): Metrics {
         require(samplesBps.size == sampleTimesNanos.size) {
             "Network Quality sample values and timestamps must have the same size"
