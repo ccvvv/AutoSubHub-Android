@@ -472,6 +472,12 @@ class SingBoxCoreManager(
                     onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；状态=$phase；有效采样 ${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}")
                     lastHeartbeatAt = current
                 }
+                if (downloadPhaseAt == 0L && elapsed >= runtimeConfig.startupTimeoutSeconds * 1000L) {
+                    onProgress("启动阶段超时：已等待 " + elapsed + "ms；阈值 " + runtimeConfig.startupTimeoutSeconds + "s；终止当前节点")
+                    earlyResult = partial("timeout_startup", "startup_timeout", elapsed)
+                    earlyResult.put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
+                    break
+                }
             }
 
             if (earlyResult != null) {
