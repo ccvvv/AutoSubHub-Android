@@ -144,7 +144,7 @@ object PhoneProbeStagePolicy {
         val meanMbps = String.format(java.util.Locale.US, "%.2f", meanBps / 1_000_000.0)
         val peakMbps = String.format(java.util.Locale.US, "%.2f", peakBps / 1_000_000.0)
         val measuredSummary = if (steadyBps > 0L || meanBps > 0L || peakBps > 0L) {
-            "；稳态均值 " + steadyMbps + " Mbps（最近2秒；排除前2个有效采样；稳态有效样本 " +
+            "；最近2秒稳态均值 " + steadyMbps + " Mbps（排除前2个有效采样；稳态有效样本 " +
                 steadySamples + " 个，覆盖 " + steadyObservationMs + "ms）；整窗均值 " +
                 meanMbps + " Mbps；峰值 " + peakMbps + " Mbps"
         } else "；稳态均值样本不足"
