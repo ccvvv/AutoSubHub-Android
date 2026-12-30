@@ -61,7 +61,30 @@ class NetworkQualitySamplingPolicyTest {
         assertEquals(10_000_000L, metrics.last2sAverageBps)
     }
 
-    @Test fun sampleLimitIsTen() {
-        assertEquals(10, NetworkQualitySamplingPolicy.MAX_SAMPLES)
+    @Test fun firstThreeSecondsAreExcludedBeforeBuildingSteadyWindow() {
+        val samples = listOf(0.5, 0.8, 1.0, 10.0, 10.0, 10.0, 10.0).map { it * 1_000_000.0 }
+        val times = (0L..6L).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(
+            samples, times, ignoreBeforeNanos = 3_000_000_000L
+        )
+        assertEquals(10_000_000L, metrics.last3sAverageBps)
+        assertEquals(4, metrics.last3sSampleCount)
+        assertEquals(3_000L, metrics.last3sObservationMs)
+        assertTrue(metrics.last3sComplete)
+    }
+
+    @Test fun incompleteSteadyWindowDoesNotFallbackToWholeRunMean() {
+        val samples = listOf(30.0, 30.0, 30.0, 30.0, 1.0, 1.0).map { it * 1_000_000.0 }
+        val times = (0L..5L).map { it * 1_000_000_000L }
+        val metrics = NetworkQualitySamplingPolicy.metrics(
+            samples, times, ignoreBeforeNanos = 3_000_000_000L
+        )
+        assertEquals(15_500_000L, metrics.meanBps)
+        assertEquals(0L, metrics.last3sAverageBps)
+        assertFalse(metrics.last3sComplete)
+    }
+
+    @Test fun sampleBufferAllowsContinuedSamplingBeyondTenSamples() {
+        assertTrue(NetworkQualitySamplingPolicy.MAX_SAMPLES > 10)
     }
 }
