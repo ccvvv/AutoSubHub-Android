@@ -15,7 +15,8 @@ internal object NetworkQualitySamplingPolicy {
         val last3sAverageBps: Long,
         val last3sSampleCount: Int,
         val last3sObservationMs: Long,
-        val last3sComplete: Boolean
+        val last3sComplete: Boolean,
+        val last2sAverageBps: Long = 0L
     )
 
     data class Stability(
@@ -60,7 +61,7 @@ internal object NetworkQualitySamplingPolicy {
             "Network Quality sample values and timestamps must have the same size"
         }
         require(steadyWindowMs > 0L)
-        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, false)
+        if (samplesBps.isEmpty()) return Metrics(0L, 0L, 0L, 0, 0L, false, 0L)
 
         val mean = samplesBps.average().roundToLong().coerceAtLeast(0L)
         val peak = samplesBps.maxOrNull()!!.roundToLong().coerceAtLeast(0L)
@@ -72,6 +73,9 @@ internal object NetworkQualitySamplingPolicy {
         } else 0L
         val complete = steadySamples.size >= MIN_STEADY_SAMPLES && observationMs >= steadyWindowMs
         val steadyMean = if (complete) steadyValues.average().roundToLong().coerceAtLeast(0L) else 0L
-        return Metrics(mean, peak, steadyMean, steadySamples.size, observationMs, complete)
+        val cutoff2s = sampleTimesNanos.last() - 2_000_000_000L
+        val last2s = samplesBps.indices.filter { sampleTimesNanos[it] >= cutoff2s }.map { samplesBps[it] }
+            .takeIf { it.isNotEmpty() }?.average()?.roundToLong()?.coerceAtLeast(0L) ?: 0L
+        return Metrics(mean, peak, steadyMean, steadySamples.size, observationMs, complete, last2s)
     }
 }
