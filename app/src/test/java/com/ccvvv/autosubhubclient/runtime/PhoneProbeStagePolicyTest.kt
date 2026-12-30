@@ -416,4 +416,13 @@ class PhoneProbeStagePolicyTest {
         assertEquals(30, NetworkQualityRuntimeConfig().startupTimeoutSeconds)
     }
 
+    @Test fun downloadSampleInactivityTimeoutIsAFailure() {
+        val result = org.json.JSONObject()
+            .put("status", "failed")
+            .put("early_stop_reason", "download_sample_inactivity_timeout")
+            .put("download_sample_inactivity_timeout_seconds", 15)
+        assertEquals(PhoneProbeStagePolicy.Gate.FAILED, PhoneProbeStagePolicy.networkQualityGate(result))
+        assertTrue(PhoneProbeStagePolicy.networkQualityDecisionReason(result).contains("连续 15 秒"))
+    }
+
 }
