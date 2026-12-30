@@ -457,7 +457,7 @@ class SingBoxCoreManager(
                 val elapsed = TimeUnit.NANOSECONDS.toMillis(current - processStartedAt)
                 // After Download begins, sing-box alone controls the download duration and completion.
                 if (TimeUnit.NANOSECONDS.toMillis(current - lastHeartbeatAt) >= 1000L) {
-                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；状态=$phase；有效采样 ${samples.size}/${NetworkQualitySamplingPolicy.MAX_SAMPLES}")
+                    onProgress("运行心跳：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒；状态=$phase；有效采样 ${samples.size}")
                     lastHeartbeatAt = current
                 }
             }
@@ -474,7 +474,6 @@ class SingBoxCoreManager(
                     .put("download_stable_seconds", runtimeConfig.downloadStableSeconds)
                     .put("download_stable_threshold", runtimeConfig.downloadStableThreshold)
                     .put("download_diagnostic_threshold_bps", runtimeConfig.downloadDiagnosticThresholdBps)
-                    .put("download_sample_inactivity_timeout_seconds", runtimeConfig.downloadSampleInactivityTimeoutSeconds)
                     .put("startup_timeout_seconds", runtimeConfig.startupTimeoutSeconds)
                 return earlyResult
             }
