@@ -1046,7 +1046,7 @@ class PhoneProbeEngine(private val appContext: Context, private val filesDir: Fi
                             "【Network Quality 结果】节点：$name\n判定：$verdict；用时：${String.format(java.util.Locale.US, "%.1f", elapsed / 1000.0)} 秒\n" +
                                 "判定依据：$decisionReason\n" +
                                 "空闲延迟：${if (probeResult.optBoolean("idle_latency_skipped", false)) "已跳过" else "${probeResult.optLong("idle_latency_ms", 0L)} ms"}\n" +
-                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（稳态均值 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
+                                "下载速度：${speedFormat.format(downloadMBps)} MB/s（最后3个有效采样平均 ${String.format(java.util.Locale.US, "%.2f", steadyDownloadBps / 1_000_000.0)} Mbps）\n" +
                                 "整窗均值：${speedFormat.format(meanDownloadMBps)} MB/s（${String.format(java.util.Locale.US, "%.2f", meanDownloadBps / 1_000_000.0)} Mbps）；峰值：${probeResult.optString("download_capacity_peak", "未测量")}\n" +
                                 "速度口径：不排除任何有效采样；取最后3个有效独立吞吐量输出的算术平均；有效采样总数 ${probeResult.optInt("download_stability_samples", 0)}\n" +
                                 "$uploadSummary\n$responsivenessSummary"
