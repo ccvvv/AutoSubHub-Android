@@ -273,7 +273,7 @@ class SingBoxCoreManager(
             val sampleTimes = ArrayList<Long>()
             var downloadPhaseAt = 0L
             fun attachDownloadMetrics(result: JSONObject): JSONObject {
-                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, downloadPhaseAt)
+                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
                 return result
                     .put("download_capacity_bps", metrics.last3SamplesAverageBps)
                     .put("download_capacity", if (metrics.last3SamplesAverageBps > 0L) formatProgressBitrate(metrics.last3SamplesAverageBps) else "样本不足")
@@ -341,7 +341,7 @@ class SingBoxCoreManager(
             }
 
             fun downloadOnlyResult(reason: String, elapsedMs: Long): JSONObject {
-                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes, downloadPhaseAt)
+                val metrics = NetworkQualitySamplingPolicy.metrics(samples, sampleTimes)
                 val stability = NetworkQualitySamplingPolicy.stability(samples, sampleTimes, runtimeConfig.downloadStableSeconds, runtimeConfig.downloadStableThreshold)
                 val hasSteadySample = metrics.steadySampleCount >= 3 && metrics.last3SamplesAverageBps > 0L
                 logDownloadMetrics(metrics)
