@@ -72,6 +72,8 @@ class NetworkQualitySamplingPolicyTest {
         assertEquals(16_000_000L, metrics.last2sAverageBps)
         assertEquals(3, metrics.steadySampleCount)
         assertEquals(2000L, metrics.steadyObservationMs)
+        assertEquals(listOf(14.0, 16.0, 18.0).map { it * 1_000_000.0 }, metrics.steadySamplesBps)
+        assertEquals(listOf(4000L, 5000L, 6000L), metrics.steadySampleOffsetsMs)
     }
 
     @Test fun insufficientPostWarmupWindowDoesNotProduceSteadyMean() {
