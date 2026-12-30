@@ -2,6 +2,10 @@ name: Android APK Release
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "app/build.gradle.kts"
     tags:
       - "newapp-v*"
   workflow_dispatch:
@@ -25,6 +29,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(github.event.head_commit.message, 'Bump NewApp release to')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release commit
@@ -38,6 +43,10 @@ jobs:
           TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
         run: |
           set -euo pipefail
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' app/build.gradle.kts | head -n 1)"
+          if [[ "$TAG_NAME" == "main" ]]; then
+            TAG_NAME="newapp-v$VERSION_NAME"
+          fi
           if [[ ! "$TAG_NAME" =~ ^newapp-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
             echo "Invalid tag. Expected newapp-vX.Y.Z with an optional suffix."
             exit 1
