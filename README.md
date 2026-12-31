@@ -15,6 +15,12 @@ Native Android client for testing candidate proxy nodes from AutoSubHub and uplo
 - Automate the existing probe and receipt-upload workflow.
 - Display task status and execution logs.
 
+### 3. Log window and error reporting
+- Improve the log window and error messages for clearer troubleshooting.
+
+### 4. Receipt information
+- Improve the information recorded in test receipts.
+
 These are planned features, not currently implemented.
 
 ## Bundled sing-box core
