@@ -2,6 +2,21 @@
 
 Native Android client for testing candidate proxy nodes from AutoSubHub and uploading phone-test receipts. The production probe runtime is the official sing-box Android ARM64 core; Mihomo is no longer part of the Android runtime or APK packaging.
 
+## Future feature roadmap
+
+### 1. Subscription source management
+- Add a subscription source management interface.
+- Automatically detect each source's update frequency and verify its valid nodes.
+- Promote or demote source tiers based on update frequency and valid-node performance.
+- Display source tiers, update history and valid-node statistics.
+
+### 2. Scheduled automation
+- Schedule subscription updates and node testing.
+- Automate the existing probe and receipt-upload workflow.
+- Display task status and execution logs.
+
+These are planned features, not currently implemented.
+
 ## Bundled sing-box core
 
 - Core: official [SagerNet/sing-box](https://github.com/SagerNet/sing-box), v1.14.11, Android ARM64.
