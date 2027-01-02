@@ -10,18 +10,32 @@ Native Android client for testing candidate proxy nodes from AutoSubHub and uplo
 - Promote or demote source tiers based on update frequency and valid-node performance.
 - Display source tiers, update history and valid-node statistics.
 
-### 2. Scheduled automation
+### 2. AutoSubHub Relay (in progress)
+Build a lightweight, stateless HTTPS relay so scheduled NewApp tasks can download subscriptions and upload receipts without requiring Hiddify to be connected.
+
+- The phone requests a subscription from the relay; the relay fetches the requested source from the existing GitHub repository and streams the response back to the phone.
+- The phone sends its original receipt to the relay; the relay forwards it to the existing GitHub receipt destination.
+- The relay does not persist subscription or receipt files, maintain a cache or database, interpret receipt contents, run receipt validation, or perform AutoSubHub business processing.
+- Preserve receipt bytes, file names, directory paths and required metadata. Existing GitHub-side receipt validation and processing remain authoritative and unchanged.
+- Keep the existing SSH receipt-upload path and all existing workflows available as fallback. This is an additional transport path, not a replacement.
+- Keep GitHub credentials on the relay server only; never embed them in the Android app or return them to the phone.
+- Restrict relay routes to the configured repository and required operations; apply request-size limits, timeouts and clear upstream error handling.
+- The relay is intended to remove the Hiddify dependency for subscription retrieval and receipt transfer. Actual node probing continues to use the existing phone-side runtime and network behavior.
+
+### 3. Scheduled automation
 - Schedule subscription updates and node testing.
 - Automate the existing probe and receipt-upload workflow.
+- Use the relay as the preferred direct transport when available, without removing the existing GitHub/SSH paths.
+- Handle unavailable network/relay conditions with retryable task states; retain locally pending receipts until upload is confirmed.
 - Display task status and execution logs.
 
-### 3. Log window and error reporting
+### 4. Log window and error reporting
 - Improve the log window and error messages for clearer troubleshooting.
 
-### 4. Receipt information
+### 5. Receipt information
 - Improve the information recorded in test receipts.
 
-These are planned features, not currently implemented.
+The AutoSubHub Relay is currently in progress. The other roadmap items remain planned features unless explicitly marked otherwise; roadmap status does not imply that a feature is already implemented.
 
 ## Bundled sing-box core
 
